@@ -16,6 +16,7 @@ export function overrideDatabaseError(error:unknown,path:string):OvokoError {
   const missing=error.databaseCode&&["42883","42P01","42703","PGRST202","PGRST204","PGRST205"].includes(error.databaseCode);
   const vehicleBusy=error.databaseReason==="vehicle operation in progress";
   const vehicleFunctionMissing=path==="rpc/release_ovoko_vehicle_attempt"&&["42883","PGRST202"].includes(error.databaseCode||"");
+  if(missing&&path==="rpc/release_stale_ovoko_attempt")return new OvokoError(409,`Schemat odblokowania wymaga aktualizacji. Wymagana jednorazowa poprawka bazy 029_optional_recovery_dependencies.sql w Supabase SQL Editor. Sam Push origin nie aktualizuje bazy. Kod bazy: ${error.databaseCode}. Nie wyslano czesci.`,"override_database");
   const message=vehicleBusy?"Tworzenie auta jeszcze trwa. Nie przerwano wysylki; sprawdz ponownie po 5 minutach.":vehicleFunctionMissing?"Baza nie ma jeszcze poprawki odblokowania aut (025). Wklej poprawke SQL w Supabase; sam Push origin nie aktualizuje bazy.":error.databaseReason?reasons[error.databaseReason]:missing?`W bazie brakuje ${path==="rpc/release_stale_ovoko_attempt"?"funkcji zwalniania starej proby. Wymagana jednorazowa poprawka bazy":"wymaganej funkcji, tabeli lub kolumny"}.`:error.databaseCode==="42501"?"Serwer bazy odmowil uprawnien do odblokowania.":"Baza nie potwierdzila operacji. Nie uznano tego automatycznie za brak migracji.";
   return new OvokoError(409,`${message} Etap: ${stage}. Kod bazy: ${error.databaseCode||`HTTP ${error.databaseStatus}`}. Nie wyslano czesci.`,"override_database");
  }
@@ -90,14 +91,8 @@ export async function manualOvokoOverride(owner:string,env:SalesSyncEnv,input:Da
  const reason=input.confirmManual===true?"Reczne odblokowanie potwierdzone przez uzytkownika; zaakceptowano ryzyko duplikatu.":String(input.reason).trim();
  const staleOnly=!found&&["sending","uncertain","created"].includes(String(p.row.state));
  const decision=syncJson({p_owner:owner,p_id:p.id,p_kind:p.kind,p_account:p.account,p_seller:p.seller,p_offer:p.offer,p_model:p.model,p_year:p.year,p_expected:p.row,p_found:found,p_reason:reason,p_allegro:c.allegroSealed,p_ovoko:c.ovokoSealed});
- let applied:unknown;
- const endpoint=p.kind==="vehicle"&&!found?"rpc/release_ovoko_vehicle_attempt":"rpc/apply_ovoko_manual_override";
- try{applied=await raw(endpoint,decision);}
- catch(error){
-  // Only a known rolled-back guard failure permits the narrower release. Never retry a lost acknowledgement.
-  if(p.kind==="part"&&staleOnly&&error instanceof SyncDbError&&error.databaseCode==="P0001"&&["physical account ownership conflict","pause synchronization and settle writes"].includes(error.databaseReason||"")) applied=await db("rpc/release_stale_ovoko_attempt",decision);
-  else throw overrideDatabaseError(error,endpoint);
- }
+ const endpoint=p.kind==="vehicle"&&!found?"rpc/release_ovoko_vehicle_attempt":p.kind==="part"&&staleOnly?"rpc/release_stale_ovoko_attempt":"rpc/apply_ovoko_manual_override";
+ const applied=await db(endpoint,decision);
  const rows=syncRows<Data>(applied);
  if(rows.length!==1||rows[0].id!==p.id)throw new OvokoError(503,"Nie potwierdzono zapisu decyzji. Sprawdz status przed kolejna proba; nie wyslano czesci.");
  return{resolved:true,kind:p.kind,action:rows[0].action,foundId:found,modelId:p.model,year:p.year,message:found?"Naprawiono rejestr istniejacego rekordu. Niczego nie utworzono i nie zmieniono Allegro.":"Zwolniono stara blokade na Twoje jawne zlecenie, zachowujac historie. Niczego nie wystawiono. Sprawdz formularz i osobno kliknij Wystaw; wszystkie kontrole danych nadal obowiazuja."};

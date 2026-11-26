@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
 import type { salesSyncControl } from "@/lib/sales-sync";
+import {InfoTip} from "./info-tip";
 
 type Status = Awaited<ReturnType<typeof salesSyncControl>>;
 const button = "rounded border border-white/20 px-2 py-1 text-xs disabled:opacity-40";
@@ -33,10 +34,9 @@ export function SalesSyncPanel() {
   return <details open className="rounded border border-white/15 p-2 text-xs" onToggle={event => { if (event.currentTarget.open && !status && !lock.current) void request("status"); }}>
     <summary className="cursor-pointer font-semibold">Synchronizacja Allegro → Ovoko{status ? `: ${status.enabled && status.configured ? fresh && status.caughtUp && !status.lastError ? "ostatnia kontrola OK" : "wlaczona - sprawdz wynik" : "wylaczona"}` : ""}</summary>
     <div className="mt-2 space-y-2">
-      <p>Nowe zakupy Allegro wycofuja odpowiednie egzemplarze Ovoko. W trybie jednej pozycji dla calego zapasu wycofujemy Ovoko dopiero po ostatniej sztuce Allegro. W trybie osobnych pozycji rozliczamy kazdy egzemplarz. Bez usuwania zdjec i bez wznawiania po anulowaniu. Dziala w tle, bez gwarancji natychmiastowej ochrony przed jednoczesnym zakupem.</p>
-      <p className="text-amber-200">Reczne wycofanie nie oznacza sprzedazy. Kazdy kierunek ma osobna zgode. Przy obu wlaczonych kierunkach kontrole sa naprzemienne, zwykle co ok. 2 minuty dla jednego konta; kolejki i bledy wydluzaja czas.</p>
-      <p>Jedna synchronizacja dla kont Allegro i Ovoko, niezaleznie od liczby kart. Przy zmianie konta Wystawiacza wylacz oba kierunki na starym koncie i zwolnij powiazanie. Nie przenosi to historii publikacji ani rezerwacji.</p>
-      <button className={button} disabled={busy || status?.enabled !== false} onClick={() => { if (window.confirm("Zwolnic konta do podlaczenia na innym koncie Wystawiacza? Oba kierunki musza byc wylaczone; trwajace i niepewne operacje blokuja zwolnienie.")) void request("release"); }}>Zwolnij konta po wylaczeniu obu kierunkow</button>
+      <div>Po sprzedazy Allegro wycofujemy powiazane Ovoko. <InfoTip text="W trybie wspolnego zapasu wycofujemy Ovoko po ostatniej sztuce Allegro. W trybie osobnych pozycji rozliczamy kazdy egzemplarz. Bez usuwania zdjec i wznawiania po anulowaniu. Reczne wycofanie nie oznacza sprzedazy." /></div>
+      <p className="text-amber-200">Kontrola okresowa, bez gwarancji ochrony przed jednoczesnym zakupem. <InfoTip text="Kazdy kierunek wymaga osobnej zgody. Przy obu wlaczonych kierunkach kontrole sa naprzemienne, zwykle co ok. 2 minuty dla konta. Kolejki i bledy wydluzaja czas." /></p>
+      <div><button className={button} disabled={busy || status?.enabled !== false} onClick={() => { if (window.confirm("Zwolnic konta do podlaczenia na innym koncie Wystawiacza? Oba kierunki musza byc wylaczone; trwajace i niepewne operacje blokuja zwolnienie.")) void request("release"); }}>Zwolnij konta</button> <InfoTip text="Jedna synchronizacja dla fizycznych kont Allegro i Ovoko, niezaleznie od liczby kart. Przed zmiana konta Wystawiacza wylacz oba kierunki na starym koncie i zwolnij powiazanie. Nie przenosi to historii publikacji ani rezerwacji." /></div>
       {status && <p>Ostatni odczyt: {status.lastChecked ? new Date(status.lastChecked).toLocaleString("pl-PL", { timeZone: "Europe/Warsaw" }) : "jeszcze nie wykonano kontroli w tle"}. {!status.caughtUp && status.enabled && "Odczyt zaleglych zdarzen - zapisy wstrzymane."}</p>}
       {status?.stock && <div><p>Oferty wielosztukowe: {status.stock.groups}. Pozycje Ovoko: {status.stock.units}. W kolejce: {status.stock.pending}. Do sprawdzenia: {status.stock.review}. Wstrzymane recznie: {status.stock.paused}.</p>{status.stock.recent.map(job => <p className="border-t border-white/10 py-1" key={String(job.id)}>Allegro {String(job.offer_id)} / Ovoko {String(job.part_id)}: {String(job.state)} {job.diagnostic ? `(${String(job.diagnostic)})` : ""}</p>)}</div>}
       {status && !status.configured && <p className="text-amber-200">Wymagana migracja 016, SALES_SYNC_ENABLED=true i harmonogram Cloudflare co minute.</p>}

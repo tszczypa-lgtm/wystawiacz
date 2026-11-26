@@ -50,7 +50,7 @@ try {
     }
     throw new Error(`Unexpected endpoint ${url.pathname}`);
   });
-  async function open() { identityReads = 0; await page.goto("https://combined.test/panel/inventory"); await page.addStyleTag({ content: css.css }); await page.addScriptTag({ content: bundle.outputFiles[0].text }); await page.locator('[data-part-key="o:11"]').waitFor(); await page.getByText(/Odczyt niepelny/).waitFor({ state: "hidden" }); }
+  async function open() { identityReads = 0; await page.goto("https://combined.test/panel/inventory"); await page.addStyleTag({ content: css.css }); await page.addScriptTag({ content: bundle.outputFiles[0].text }); await page.locator('[data-part-key="a:1"]').waitFor(); assert.equal(await page.getByLabel("Czesci na stronie").inputValue(),"20"); await page.getByLabel("Czesci na stronie").selectOption("100"); await page.locator('[data-part-key="o:11"]').waitFor(); await page.getByText(/Odczyt niepelny/).waitFor({ state: "hidden" }); }
   await open();
   assert.equal(await page.getByRole("link", { name: "Administrator", exact: true }).count(), 0, "Ordinary users get inventory tools, not administrator privileges");
   await page.getByLabel("Szukaj czesci").fill("abc123 radio"); assert.equal(await page.getByRole("table", { name: "Czesci Allegro i Ovoko" }).locator("tbody tr").count(),44); await page.getByLabel("Szukaj czesci").fill("");
@@ -83,7 +83,7 @@ try {
   await batch.getByRole("button", { name: "Zamknij", exact: true }).click();
   await table.locator('[data-part-key="a:1"]').locator("summary").click();
   assert.equal(await table.locator('[data-part-key="a:1"]').getByRole("link",{name:"Edytuj w Allegro",exact:true}).getAttribute("href"),"https://allegro.pl/offer/1/edit");
-  assert.match(await table.locator('[data-part-key="a:1"]').getByRole("link",{name:"Edytuj w Wystawiaczu",exact:true}).getAttribute("href"),/editAllegro=1/);
+  assert.equal(await table.getByRole("link",{name:"Edytuj w Wystawiaczu",exact:true}).count(),0);
   await table.locator('[data-part-key="a:1"]').getByRole("button", { name: "Wycofaj", exact: true }).click();
   const withdraw = page.getByRole("dialog", { name: "Wycofaj ze sprzedazy" });
   await withdraw.getByLabel("Zakres wycofania").selectOption("both");

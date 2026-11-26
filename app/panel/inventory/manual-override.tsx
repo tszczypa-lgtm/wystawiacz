@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { resolveManualOvokoOverride, type OverrideResult } from "@/lib/ovoko-manual-client";
+import {InfoTip} from "./info-tip";
 
 export type { OverrideResult } from "@/lib/ovoko-manual-client";
 export function ManualOvokoOverride({ offerId, brandId, modelId, year, disabled, continueTransfer = false, onBusyChange, onResolved }: {
@@ -25,10 +26,10 @@ export function ManualOvokoOverride({ offerId, brandId, modelId, year, disabled,
   }
   const button = "rounded border border-orange-300/40 px-3 py-1.5 text-xs disabled:opacity-40";
   return <div className="space-y-2 rounded border border-orange-300/25 p-3 text-sm">
-    <p className="text-xs text-white/65">Problem z poprzednia proba? Reczne odblokowanie na Twoja odpowiedzialnosc. Trwajacych wysylek nie przerywamy.</p>
-    <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <button type="button" className={button} disabled={disabled || busy} onClick={() => void run("part")}>{busy ? "Sprawdzam..." : continueTransfer ? "Odblokuj i przenies te oferte" : "Odblokuj te oferte"}</button>
       <button type="button" className={button} disabled={disabled || busy || !brandId || !modelId || !year} onClick={() => void run("vehicle")}>{continueTransfer ? "Odblokuj auto i przenies te oferte" : "Odblokuj wybrane auto"}</button>
+      <InfoTip text="Reczne odblokowanie na Twoja odpowiedzialnosc. Najpierw sprawdzamy Ovoko; istniejacy rekord wykorzystamy zamiast tworzyc drugi. Trwajacych wysylek nie przerywamy." />
     </div>
     {message && <p role="status" className="text-xs text-amber-200">{message}</p>}
   </div>;

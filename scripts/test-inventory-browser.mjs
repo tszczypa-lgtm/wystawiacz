@@ -10,7 +10,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const css = await postcss([tailwind({ base: root })]).process(await readFile(new URL("../app/globals.css", import.meta.url), "utf8"), { from: fileURLToPath(new URL("../app/globals.css", import.meta.url)) });
 const bundle = await build({ stdin: { contents: 'import React from "react"; import { createRoot } from "react-dom/client"; import { InventoryPanel } from "./app/panel/inventory/inventory-panel"; import { OvokoTransferWindow } from "./app/panel/inventory/transfer-ovoko/transfer-window"; createRoot(document.getElementById("root")).render(location.pathname.endsWith("/transfer-ovoko") ? <OvokoTransferWindow /> : <InventoryPanel />);', resolveDir: root, loader: "tsx" }, bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' }, plugins: [{ name: "mock-session", setup(builder) {
   builder.onResolve({ filter: /^(\.\/supabase|@\/lib\/supabase)$/ }, () => ({ path: "supabase", namespace: "fixture" }));
-  builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ contents: 'export function createSupabaseBrowserClient(){return {auth:{getSession:async()=>({data:{session:{access_token:"test-only"}}})}}}', loader: "js" }));
+  builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ contents: 'export function createSupabaseBrowserClient(){return {auth:{getSession:async()=>({data:{session:{access_token:"test-only",user:{id:"fixture-owner"}}}})}}}', loader: "js" }));
 } }] });
 const browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || "chrome" });
 try {
@@ -84,7 +84,9 @@ try {
   await page.getByText("Strona 1 z 501", { exact: true }).waitFor();
   const ranged = requests.filter(req => req.url.pathname.endsWith("/inventory")).at(-1).url.searchParams;
   assert.equal(ranged.get("priceFrom"), "48"); assert.equal(ranged.get("priceTo"), "52"); assert.equal(ranged.get("limit"), "200");
-  await page.getByRole("button", { name: "Wyczysc filtry", exact: true }).click(); await page.getByText("Strona 1 z 2003", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Wyczysc filtry", exact: true }).click(); await page.getByText("Strona 1 z 5007", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Ofert na stronie", {exact:true}).inputValue(),"20");
+  await page.getByLabel("Ofert na stronie", {exact:true}).selectOption("50");await page.getByRole("button", {name:"Pokaz oferty",exact:true}).click();await page.getByText("Strona 1 z 2003", {exact:true}).waitFor();
   await page.getByRole("checkbox", { name: "Zaznacz widoczna strone" }).check();
   assert.equal(await page.locator('tbody input:checked').count(), 2);
   await page.getByRole("button", { name: "Nastepna", exact: true }).click();
@@ -159,7 +161,7 @@ try {
   assert.equal(await transfer.getByText("198.00 PLN", { exact: true }).count(), 2);
   await transfer.screenshot({ path: fileURLToPath(new URL("../outputs/inventory-preview/bulk-prices.png", import.meta.url)), fullPage: true });
   await transfer.getByRole("button", { name: "Przenies zaznaczone do Ovoko", exact: true }).click();
-  await transfer.getByText(/Partia zakonczona/).waitFor();
+  await transfer.getByText(/Partia zakonczona/).waitFor({timeout:45000}).catch(async error=>{console.error('Batch fixture state:',await transfer.locator('body').innerText(),JSON.stringify(bulkCalls));throw error;});
   assert.ok(await transfer.getByText(/Przeniesiono: 1; pominieto: 1; bledy: 0/).isVisible());
   assert.equal(bulkCalls.filter(call => call.operation === "item").length, 1, "An already transferred offer is skipped before publication");
   assert.ok(bulkCalls.filter(call => call.operation === "prepare").every(call => call.fallbackVehicle?.brandId === "1" && call.fallbackVehicle.modelId === "11"), "The chosen fallback is frozen into the preparation batch");
@@ -174,10 +176,10 @@ try {
   await page.getByRole("checkbox", { name: "Zaznacz widoczna strone" }).check();
   const uncertainWindow = await openTransfer();
   await uncertainWindow.getByRole("button", { name: "Przenies zaznaczone do Ovoko", exact: true }).click();
-  await uncertainWindow.getByText(/Partia zatrzymana: Niepewny wynik/).waitFor();
+  await uncertainWindow.getByText(/Partia zakonczona.*Przeniesiono: 0; pominieto: 1; bledy: 1/).waitFor();
   assert.equal(await uncertainWindow.getByText("Uzupelnij i przenies", { exact: true }).count(), 0, "An uncertain write never gets an inline retry");
-  assert.equal(bulkCalls.filter(call => call.operation === "prepare").length, 1);
-  assert.equal(bulkCalls.filter(call => call.operation === "item").length, 1, "Uncertain writes are not retried and stop the remainder");
+  assert.equal(bulkCalls.filter(call => call.operation === "prepare").length, 2,"A failed item does not stop independent offers");
+  assert.equal(bulkCalls.filter(call => call.operation === "item").length, 1, "The uncertain item is never retried; the other offer was already created");
   await uncertainWindow.close();
   for (const lockMode of ["vehicle-locked", "publication-locked"]) {
   bulkCalls.length = 0; bulkMode = lockMode;
@@ -260,5 +262,5 @@ try {
   await detached.getByText(/Otworz to okno przyciskiem/).waitFor();
   assert.equal(bulkCalls.length, beforeDetached, "Direct navigation without a trusted selection cannot start a batch");
   assert.deepEqual(errors, []);
-  console.log("Inventory browser: popup selection handoff, launcher-only list, formatted-money transfer, true-price-change block, result counts, duplicate skip, uncertain-result stop and pause passed. All network mocked.");
+  console.log("Inventory browser: default 20/page, popup selection handoff, formatted-money transfer, true-price-change block, result counts, duplicate skip, uncertain-item isolation and pause passed. All network mocked.");
 } finally { await browser.close(); }

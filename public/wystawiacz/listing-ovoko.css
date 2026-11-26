@@ -22,3 +22,15 @@ dialog.workspace-ovoko-panel, #workspaceCarsDialog { margin: auto; width: min(70
 #workspaceCarsDialog { border: 1px solid var(--line); background: #fff; color: var(--ink); box-shadow: 0 24px 80px #14213d33; }
 #workspaceCarsDialog::backdrop { background: #14213d88; }
 .summary-actions [hidden], #listingWheelFields[hidden] { display: none !important; }
+.product-card .product-row-actions { display: flex; flex-direction: row; flex-wrap: wrap; align-content: center; align-items: center; gap: 4px; max-width: 240px; }
+.product-card .product-row-actions button { min-height: 26px; padding: 4px 7px; font-size: 11px; line-height: 1.25; width: auto; }
+.product-card p.ovoko-field { color: #edf4ff; }
+@media (min-width: 1100px) {
+ body.auction-list-left .product-card { min-height: 110px; }
+ body.auction-list-left .product-row-actions { grid-column: 1 / -1; grid-row: 2; margin-top: 0; max-width: none; }
+ body.auction-list-left .product-row-actions .publish-button { margin-top: 0; width: auto; }
+}
+.info-help { display: inline-flex; vertical-align: middle; font-size: 12px; font-weight: normal; }
+.info-help > button { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; padding: 0; border: 1px solid #6c7e97; border-radius: 50%; background: transparent; color: inherit; font-size: 11px; cursor: help; }
+.info-help [role=tooltip] { position: fixed; z-index: 9999; width: min(288px,calc(100vw - 16px)); padding: 10px; border: 1px solid #5375a1; border-radius: 7px; background: #14223a; color: #fff; font-size: 12px; line-height: 1.5; text-align: left; box-shadow: 0 4px 24px #0005; }
+.info-help [hidden] { display: none; }

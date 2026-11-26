@@ -23,7 +23,7 @@ const db=async(path,init={})=>{
  const b=JSON.parse(init.body);assert.ok(["rpc/release_ovoko_vehicle_attempt","rpc/release_stale_ovoko_attempt","rpc/apply_ovoko_manual_override"].includes(path));assert.equal(b.p_owner,owner);assert.equal(b.p_allegro,"a-sealed");assert.equal(b.p_ovoko,"o-sealed");assert.deepEqual(b.p_expected,journal||{});
  if(b.p_kind==="vehicle")assert.equal(path,"rpc/release_ovoko_vehicle_attempt","Vehicle release must not depend on optional sales/recovery tables");
  if(mode==="foreign-owner-lock"&&path==="rpc/apply_ovoko_manual_override")throw new store.SyncDbError(400,"P0001","physical account ownership conflict");
- if(path==="rpc/release_stale_ovoko_attempt"){assert.equal(mode,"foreign-owner-lock");assert.equal(b.p_found,null);}
+ if(path==="rpc/release_stale_ovoko_attempt"){assert.equal(b.p_kind,"part");assert.equal(b.p_found,null);}
  applies++;const row={id:b.p_id,kind:b.p_kind,action:b.p_found?"reconciled":"released",found_id:b.p_found};decisions=[row];if(mode==="lost-ack")throw new Error("lost acknowledgment");return[row];
 };
 const {manualOvokoOverride:run,overrideDatabaseError:diagnose}=load("ovoko-manual-override",name=>{

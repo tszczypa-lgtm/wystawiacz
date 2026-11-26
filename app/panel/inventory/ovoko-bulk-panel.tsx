@@ -11,6 +11,7 @@ import type { OvokoRepairHint } from "@/lib/ovoko-read";
 import { ManualOvokoLauncher } from "./manual-ovoko-launcher";
 import { ManualOvokoOverride } from "./manual-override";
 import { resolveManualOvokoOverride, ManualOverrideClientError } from "@/lib/ovoko-manual-client";
+import {InfoTip} from "./info-tip";
 
 export type BulkOffer = { id: string; name: string; price: { amount: string; currency: string } | null };
 type StockMode = "shared" | "separate";
@@ -210,25 +211,20 @@ export function OvokoBulkPanel({ offers, onFinished }: { offers: BulkOffer[]; on
     finally { finish(); }
   }
   return <section className="space-y-2 rounded-xl border border-orange-400/30 bg-orange-500/5 p-3" aria-label="Masowe przenoszenie do Ovoko">
-    <h2 className="text-base font-bold">{running ? `Trwa przenoszenie partii (${jobs.length})` : `Przenies zaznaczone do Ovoko (${offers.length})`}</h2>
-    <p className="text-xs text-white/65">Kopie ze zdjeciami. Allegro bez zmian. Wysylka wedlug Ovoko. Automat sprzedazy ma osobny wlacznik na liscie czesci. Do 200 pozycji, maks. 10 na minute.</p>
+    <h2 className="text-base font-bold">{running ? `Trwa przenoszenie partii (${jobs.length})` : `Przenies zaznaczone do Ovoko (${offers.length})`} <InfoTip text="Kopie ze zdjeciami. Allegro bez zmian. Wysylka wedlug Ovoko. Synchronizacja sprzedazy ma osobny wlacznik. Do 200 pozycji, maks. 10 na minute. Zostaw okno otwarte." /></h2>
     <fieldset disabled={running || recovering} className="space-y-1 text-sm"><legend className="font-bold">Oferty z wieloma sztukami</legend>
-      <label className="block"><input type="radio" name="bulk-stock-mode" checked={stockMode === "shared"} onChange={() => setStockMode("shared")} /> Jedna pozycja dla calego zapasu (zalecane)</label>
-      <label className="block"><input type="radio" name="bulk-stock-mode" checked={stockMode === "separate"} onChange={() => setStockMode("separate")} /> Kazda sztuka osobno</label>
-      <p className="text-xs text-white/70">{stockMode === "shared" ? "Kupujacy Ovoko kupuje jedna sztuke naraz." : "Kazdy egzemplarz ma osobna pozycje."}</p>
-      <p className="text-xs text-white/60">Jedna oferta Allegro = jeden wspolny rekord albo N rekordow Ovoko. Identyczne wspolne zdjecia, cena za sztuke. Trybu rozpoczetego transferu nie mozna zmienic. W trybie wspolnym automat sprzedazy moze ponownie uaktywnic ten sam rekord po sprzedazy, gdy pozostaje zapas; nie tworzy nowego rekordu.</p>
+      <div><label><input type="radio" name="bulk-stock-mode" checked={stockMode === "shared"} onChange={() => setStockMode("shared")} /> Jedna pozycja dla calego zapasu</label> <InfoTip text="Kupujacy Ovoko kupuje jedna sztuke naraz. Przy pozostajacym zapasie synchronizacja moze uaktywnic ten sam rekord po sprzedazy. Trybu rozpoczetego transferu nie mozna zmienic." /></div>
+      <div><label><input type="radio" name="bulk-stock-mode" checked={stockMode === "separate"} onChange={() => setStockMode("separate")} /> Kazda sztuka osobno</label> <InfoTip text="Kazdy egzemplarz ma osobna pozycje Ovoko. Wspolne zdjecia, cena za sztuke. Trybu rozpoczetego transferu nie mozna zmienic." /></div>
     </fieldset>
-    <details className="text-xs text-white/65"><summary className="cursor-pointer">Dopasowanie i bezpieczenstwo</summary><p className="mt-1">Automat sprawdza tytul, Pasuje do i katalog po pelnym numerze. Model roboczy to tylko przypisanie techniczne do marki, nie potwierdzenie zgodnosci czesci. Blokady duplikatow i niepewnych zapisow pozostaja aktywne.</p></details>
     <OvokoFallbackVehicle disabled={running} onChange={setFallbackVehicle} />
     <div className="flex flex-wrap items-end gap-2">
-      <label className="flex flex-col gap-1 text-sm">Cena w Ovoko<select aria-label="Cena w Ovoko" className={field} value={mode} disabled={running} onChange={event => setMode(event.target.value as OvokoPriceAdjustment["mode"])}><option value="none">Bez zmiany</option><option value="amount">Zmien o kwote</option><option value="percent">Zmien procentowo</option><option value="fixed">Ustaw cene</option></select></label>
+      <div><div className="text-sm">Cena w Ovoko <InfoTip text="Waluta oferty PLN/EUR, bez przewalutowania. Minus obniza; procent zaokraglamy do 2 miejsc. Ustaw cene oznacza te sama konkretna cene dla kazdej kopii." /></div><select aria-label="Cena w Ovoko" className={field} value={mode} disabled={running} onChange={event => setMode(event.target.value as OvokoPriceAdjustment["mode"])}><option value="none">Bez zmiany</option><option value="amount">Zmien o kwote</option><option value="percent">Zmien procentowo</option><option value="fixed">Ustaw cene</option></select></div>
       {mode !== "none" && <label className="flex flex-col gap-1 text-sm">{priceLabel}<input aria-label={priceLabel} className={`${field} w-44`} inputMode="decimal" value={value} disabled={running} onChange={event => setValue(event.target.value)} placeholder={mode === "fixed" ? "np. 100" : "np. -10 lub 15"} /></label>}
       <button className={`${button} bg-[#ff5a00]`} disabled={running || recovering || !offers.length || offers.length > 200} onClick={() => void start()}>{running ? "Przenoszenie trwa..." : "Przenies zaznaczone do Ovoko"}</button>
       {running && <button className={button} onClick={() => { stop.current = true; setMessage("Zatrzymuje po biezacym zadaniu. Nie przerywamy wysylki w trakcie."); }}>Zatrzymaj po biezacej</button>}
       {jobs.some(job => vehicleKey(job)) && <button className={`${button} border-orange-300/50`} disabled={recovering || !jobs.some(job => vehicleKey(job) && !queuedRecovery.includes(job.id))} onClick={queueVehicleRecovery}>Odblokuj auta z bledow ({new Set(jobs.filter(job => !queuedRecovery.includes(job.id)).map(vehicleKey).filter(Boolean)).size})</button>}
     </div>
-    <label className="flex items-center gap-2 text-xs text-white/70"><input type="checkbox" checked={technical} disabled={running} onChange={event => setTechnical(event.target.checked)} />Gdy brak dopasowania, uzyj modelu roboczego rozpoznanej marki</label>
-    <p className="text-xs text-white/50">Kwota dotyczy waluty oferty (PLN/EUR), bez przewalutowania. Minus obniza; procent zaokraglamy do 2 miejsc. Ustaw cene = jedna konkretna cena dla kazdej kopii. Zostaw okno otwarte.</p>
+    <div className="flex items-center gap-2 text-xs text-white/70"><label><input type="checkbox" checked={technical} disabled={running} onChange={event => setTechnical(event.target.checked)} /> Model roboczy przy braku dopasowania</label><InfoTip text="Sprawdzamy dane oferty i katalog po pelnym numerze. Model roboczy to tylko przypisanie techniczne do rozpoznanej marki, nie potwierdzenie zgodnosci czesci. Ochrona przed duplikatami i niepewnymi zapisami pozostaje aktywna." /></div>
     {!jobs.length && !!offers.length && <div className="max-h-[50vh] overflow-auto text-sm"><table className="w-full text-left"><thead className="sticky top-0 bg-[#19191b]"><tr><th>Oferta</th><th>Allegro</th><th>Ovoko po korekcie</th></tr></thead><tbody>{offers.map(offer => <tr key={offer.id}><td className="max-w-md truncate py-1" title={offer.name}>{offer.name}</td><td className="whitespace-nowrap px-3">{offer.price?.amount} {offer.price?.currency}</td><td className="whitespace-nowrap">{price(offer)} {offer.price?.currency}</td></tr>)}</tbody></table></div>}
     {message && <p role="status" className="text-xs text-amber-200">{message} {summary}</p>}
     {!!jobs.length && <div className="max-h-[calc(100vh-330px)] min-h-48 divide-y divide-white/10 overflow-auto rounded border border-white/10 text-sm" aria-live="polite">{jobs.map(job => <div key={job.id} className="px-2 py-1.5" data-offer-id={job.id}>

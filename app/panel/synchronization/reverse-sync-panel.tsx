@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
 import type { reverseSyncControl } from "@/lib/reverse-sales-sync";
+import {InfoTip} from "../inventory/info-tip";
 
 type Status = Awaited<ReturnType<typeof reverseSyncControl>>;
 async function fetchStatus(operation: string) {
@@ -24,9 +25,9 @@ export function ReverseSyncPanel() {
   }, []);
   return <section className="space-y-2 rounded border border-white/15 p-3 text-xs" aria-label="Synchronizacja Ovoko do Allegro">
     <h2 className="font-bold">Synchronizacja Ovoko → Allegro: {data ? data.enabled ? "wlaczona" : "wylaczona" : "status niepotwierdzony"}</h2>
-    <p>Zakres: wszystkie powiazane czesci Allegro i Ovoko. Nowe przeniesienia dolaczaja automatycznie, bez ponownego wlaczania synchronizacji. Nie ma limitu 5 ani 499 czesci.</p>
-    <p>Nowe zamowienie Ovoko i potwierdzony status Sprzedano zmniejszaja Allegro o jedna sztuke. Po ostatniej sztuce konczymy Allegro. W trybie jednej pozycji Ovoko przy pozostajacym zapasie ponownie udostepniamy te pozycje po potwierdzeniu zmniejszenia Allegro. Reczne wycofanie, anulowanie i zwrot nie uruchamiaja ponownego wystawienia.</p>
-    <p className="text-amber-200">Obslugujemy potwierdzony status zamowienia NEW. Inne statusy i konflikty trafiaja do sprawdzenia. Dotychczasowe zamowienia pozostaja pominiete; nie wycofujemy ponownie historii. Czesc bez potwierdzonego powiazania nie moze automatycznie zakonczyc obcej aukcji.</p>
+    <div>Zakres: wszystkie powiazane czesci. <InfoTip text="Nowe przeniesienia dolaczaja automatycznie, bez ponownego wlaczania synchronizacji. Nie ma limitu 5 ani 499 czesci." /></div>
+    <div>Sprzedaz Ovoko zmniejsza zapas Allegro; ostatnia sztuka konczy oferte. <InfoTip text="Wymagamy nowego zamowienia i potwierdzonego statusu Sprzedano. Przy wspolnym zapasie mozemy ponownie udostepnic te sama pozycje Ovoko po potwierdzeniu zmniejszenia Allegro. Reczne wycofanie, anulowanie i zwrot nie uruchamiaja wznowienia." /></div>
+    <div>Potwierdzone zamowienia NEW <InfoTip text="Inne statusy i konflikty trafiaja do sprawdzenia. Dotychczasowe zamowienia pomijamy. Czesc bez potwierdzonego powiazania nie moze automatycznie zakonczyc obcej aukcji." /></div>
     {data && <p>Powiazania w rejestrze tych kont: <strong>{data.linkedCount ?? "niepotwierdzone"}</strong>. Niepotwierdzone przeniesienia: {data.blockedCount ?? "niepotwierdzone"}. Ostatnia kontrola: {data.lastChecked ? new Date(data.lastChecked).toLocaleString("pl-PL", { timeZone: "Europe/Warsaw" }) : "oczekuje"}.</p>}
     {data?.stock && <div><p>Oferty wielosztukowe: {data.stock.groups}. Pozycje Ovoko: {data.stock.units}. W kolejce: {data.stock.pending}. Do sprawdzenia: {data.stock.review}. Wstrzymane recznie: {data.stock.paused}.</p>{data.stock.recent.map(job => <p className="border-t border-white/10 py-1" key={String(job.id)}>Allegro {String(job.offer_id)} / Ovoko {String(job.part_id)}: {String(job.state)} {job.diagnostic ? `(${String(job.diagnostic)})` : ""}</p>)}</div>}
     {(error || data?.lastError) && <p role="alert" className="text-amber-200">{error || data?.lastError}</p>}

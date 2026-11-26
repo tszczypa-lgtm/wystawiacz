@@ -17,7 +17,7 @@ export function CombinedInventoryPanel({ portal }: { portal?: "ovoko" }) {
   const [filter, setFilter] = useState({ ...initial, ...(portal ? { allegro: false } : {}) });
   const [snapshot, setSnapshot] = useState<CombinedSnapshot>(emptyCombinedSnapshot);
   const [busy, setBusy] = useState(true), [progress, setProgress] = useState("Pobieram czesci..."), [error, setError] = useState("");
-  const [page, setPage] = useState(1), [limit, setLimit] = useState(100), [sort, setSort] = useState("source"), [selected, setSelected] = useState(new Set<string>());
+  const [page, setPage] = useState(1), [limit, setLimit] = useState(20), [sort, setSort] = useState("source"), [selected, setSelected] = useState(new Set<string>());
   const [request, setRequest] = useState({ revision: 0, more: false });
   const current = useRef(snapshot);
   useEffect(() => { current.current = snapshot; }, [snapshot]);
@@ -88,7 +88,6 @@ function PartRow({ row, snapshot, selected, onSelect }: { row: CombinedPart; sna
         <summary className="list-none cursor-pointer text-white/75 underline">Edytuj</summary>
         <div data-edit-menu className="fixed z-50 grid w-44 gap-2 rounded border border-white/20 bg-[#14223a] p-3 shadow-xl">
           {a&&<a className="text-orange-200 underline" href={`https://allegro.pl/offer/${a.id}/edit`} target="_blank" rel="noopener noreferrer">Edytuj w Allegro</a>}
-          {(a||o)&&<a className="text-white/85 underline" href={a?`/panel/offers?editAllegro=${a.id}${o?`&ovokoPartId=${o.id}`:""}`:`/panel/offers?editOvoko=${o!.id}`} target="_blank" rel="noopener noreferrer">Edytuj w Wystawiaczu</a>}
           {o&&<OvokoEditButton partIds={(row.ovokoUnits?.length?row.ovokoUnits:[o]).map(item=>item.id)}/>}
           {a && snapshot.admin && !row.conflict && !isStockGroup(row) && <ManualWithdrawal offerId={a.id} partId={o?.id} name={row.name} />}
         </div>

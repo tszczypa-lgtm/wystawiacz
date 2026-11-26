@@ -8,12 +8,7 @@ import { LogoutButton } from "./logout-button";
 export function OriginalWystawiacz() {
   const frame = useRef<HTMLIFrameElement>(null);
   const [navigation, setNavigation] = useState<HTMLElement | null>(null);
-  const [frameSrc,setFrameSrc]=useState("/wystawiacz/index.html");
-  useEffect(()=>{
-    const query=new URLSearchParams(window.location.search),id=query.get("editAllegro"),partId=query.get("ovokoPartId"),ovoko=query.get("editOvoko");
-    if(id&&/^\d{1,30}$/.test(id))setFrameSrc(`/wystawiacz/index.html?editAllegro=${id}${partId&&/^[1-9]\d{0,11}$/.test(partId)?`&ovokoPartId=${partId}`:""}`);
-    else if(ovoko&&/^[1-9]\d{0,11}$/.test(ovoko))setFrameSrc(`/wystawiacz/index.html?editOvoko=${ovoko}`);
-  },[]);
+  const frameSrc="/wystawiacz/index.html";
 
   useEffect(() => {
     const client = createSupabaseBrowserClient();

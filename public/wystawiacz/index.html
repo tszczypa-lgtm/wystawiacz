@@ -91,7 +91,7 @@
             <h2 id="vehiclesDialogTitle">Moje auta w tej sesji</h2>
             <button id="closeVehiclesButton" class="secondary-button" type="button">Zamknij</button>
           </div>
-          <p>Dodaj auta przed pracą. Krótka nazwa trafi do tytułu, a pełna informacja do opisu aukcji.</p>
+          <p data-help>Dodaj auta przed pracą. Krótka nazwa trafi do tytułu, a pełna informacja do opisu aukcji.</p>
         </div>
         <div class="vehicle-form">
           <input id="vehicleManufacturerInput" aria-label="Producent OE" type="text" list="vehicleManufacturerOptions" placeholder="Producent OE, np. Volkswagen" />
@@ -181,7 +181,7 @@
                 <strong id="mainPhotoStatus"></strong>
               </div>
             </div>
-            <small class="photo-typing-hint">Najedź na zdjęcie i zacznij pisać numer części.</small>
+            <small data-help class="photo-typing-hint">Najedź na zdjęcie i zacznij pisać numer części.</small>
             <div class="photo-controls photo-navigation" aria-label="Przeglądanie i wybór zdjęć">
               <button id="previousPhotoButton" class="secondary-button" type="button" title="Poprzednie zdjęcie" aria-label="Poprzednie zdjęcie">&larr;<span class="photo-nav-label"> Poprzednie</span></button>
               <button id="togglePhotoButton" class="primary-button compact-button" type="button">Zaznacz zdjęcie</button>
@@ -249,7 +249,7 @@
               <span>Analiza tytułu</span>
               <span class="magic-label">uzupełniona automatycznie</span>
             </div>
-            <p class="helper-text">
+            <p data-help class="helper-text">
               Producent, numer katalogowy części i stan uzupełnią się automatycznie w parametrach Allegro.
             </p>
           </div>
@@ -293,7 +293,7 @@
           </div>
           <div class="parameters-grid" id="parametersGrid"></div>
           <div class="parameters-grid listing-details">
-            <label class="parameter-field safety-field gpsr-date"><span><input id="marketedBeforeGpsrInput" type="checkbox" checked /> Produkt wprowadzony do obrotu w UE przed 13.12.2024</span><small>Odznacz, jesli nie dotyczy tej czesci. Rok produkcji sam w sobie nie potwierdza daty wejscia na rynek UE.</small></label>
+            <label class="parameter-field safety-field gpsr-date"><span><input id="marketedBeforeGpsrInput" type="checkbox" checked /> Produkt wprowadzony do obrotu w UE przed 13.12.2024</span><small data-help>Odznacz, jesli nie dotyczy tej czesci. Rok produkcji sam w sobie nie potwierdza daty wejscia na rynek UE.</small></label>
             <label class="parameter-field"><span>Liczba dostepnych jednostek</span><input id="stockInput" type="number" min="1" step="1" value="1" /></label>
             <label class="parameter-field"><span>Jednostka sprzedazy</span><select id="stockUnitInput"><option value="UNIT">Sztuki</option><option value="PAIR">Pary</option><option value="SET">Komplety</option></select></label>
             <details class="safety-field" id="gpsrDetails"><summary>Dane producenta i bezpieczenstwa (GPSR)</summary><div class="parameters-grid listing-details">
@@ -314,7 +314,7 @@
         <div class="description-panel">
           <div class="parameters-heading">
             <span>Opis aukcji - edytuj bezposrednio</span>
-            <small>Jedno okno edycji. Ty wybierasz miejsce tytulu i pelnych danych auta.</small>
+            <small data-help>Jedno okno edycji. Ty wybierasz miejsce tytulu i pelnych danych auta.</small>
           </div>
           <div class="description-preview">
             <div class="description-image-wrap">
@@ -381,8 +381,8 @@
           <label><input type="radio" name="afterProduct" value="keep" /> Zostaw dane, wybierz nowe zdjecia</label>
         </fieldset>
         <div class="summary-actions">
-          <p>
-            Wystaw dodaje produkt do listy i publikuje go na Allegro.
+          <p data-help>
+            Wystaw dodaje produkt do listy i publikuje na wybranym portalu. Na obu publikuje na Allegro i Ovoko; wyniki kazdego portalu sa osobne.
           </p>
           <button class="primary-button" id="addButton" type="button">
             Dodaj do listy
@@ -422,7 +422,7 @@
           </div>
           <button class="close-button" id="closeLocationModalButton" type="button" aria-label="Zamknij">×</button>
         </div>
-        <p class="modal-copy">Te dane program zapamięta i będzie podstawiał przy każdej aukcji.</p>
+        <p data-help class="modal-copy">Te dane program zapamięta i będzie podstawiał przy każdej aukcji.</p>
         <label class="field">
           <span>Miasto</span>
           <input id="locationCityInput" type="text" placeholder="np. Żnin" />
@@ -466,10 +466,11 @@
     <script src="description-editor.js?v=vehicle-bold-13"></script>
     <script src="photo-upload.js?v=1"></script>
     <script src="price-search.js?v=repeat-workflow-11"></script>
-    <link rel="stylesheet" href="listing-ovoko.css?v=3">
-    <script src="ovoko-editor.js?v=1"></script>
-    <script src="listing-ovoko.js?v=3"></script>
-    <script src="app.js?v=listing-ovoko-3"></script>
+    <link rel="stylesheet" href="listing-ovoko.css?v=4">
+    <script src="info-help.js?v=1"></script>
+    <script src="ovoko-editor.js?v=2"></script>
+    <script src="listing-ovoko.js?v=4"></script>
+    <script src="app.js?v=listing-ovoko-4"></script>
     <script src="workspace-layout.js?v=list-layout-8"></script>
   </body>
 </html>

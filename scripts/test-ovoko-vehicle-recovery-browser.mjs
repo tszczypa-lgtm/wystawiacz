@@ -32,7 +32,7 @@ try{
  await page.goto("https://vehicles.test");await page.addScriptTag({content:bundle.outputFiles[0].text});
  await page.getByLabel("Cena w Ovoko").selectOption("percent");await page.getByLabel("Procent (%)").fill("20");
  await page.getByRole("button",{name:"Przenies zaznaczone do Ovoko",exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('[data-offer-id="3"]')?.textContent.includes("Sprawdzam i przenosze"),{timeout:30000});
+ await page.waitForFunction(()=>document.querySelector('[data-offer-id="3"]')?.textContent.includes("Sprawdzam model i rok"),{timeout:30000});
  const recover=page.getByRole("button",{name:"Odblokuj auta z bledow (1)",exact:true});await recover.waitFor();
  page.once("dialog",dialog=>dialog.dismiss());await recover.click();assert.equal(calls.filter(call=>call.path.endsWith("manual-override")).length,0);
  page.once("dialog",dialog=>dialog.accept());await recover.click();

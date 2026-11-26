@@ -83,7 +83,6 @@ window.ListingOvoko = (() => {
     $("titleInput").addEventListener("input",scheduleCategory);
     const actions=$("publishCurrentButton").parentElement;
     $("publishCurrentButton").textContent="Wystaw Allegro";
-    actions.querySelector("p").textContent="";
     for(const [id,label,target] of [["publishOvokoCurrentButton","Wystaw Ovoko","ovoko"],["publishBothCurrentButton","Wystaw Allegro i Ovoko","both"]]){
       const button=document.createElement("button");button.id=id;button.type="button";button.className="primary-button ovoko-button";button.textContent=label;button.onclick=()=>hooks.publishCurrent(target);actions.append(button);
     }
@@ -100,8 +99,6 @@ window.ListingOvoko = (() => {
     $("addVehicleButton").before(form);
     form.ontoggle=()=>{if(form.open)brands().catch(showError);};
     $("workspaceCarBrandId").onchange=()=>models().catch(showError);
-    const editId=new URLSearchParams(location.search).get("editOvoko");
-    if(editId&&/^[1-9]\d{0,11}$/.test(editId))request("/api/ovoko/editor",{partId:editId,includeDraft:true}).then(result=>{if(result.draft)hooks.importOvoko(editId,result.draft);}).catch(error=>hooks.toast(error.message));
   }
   function editorReset(){
     pendingVehicleId="";
@@ -260,11 +257,6 @@ window.ListingOvoko = (() => {
     }catch(error){status.textContent=error.message;}
   }
   function refreshWheels(){if($("listingWheelFields"))$("listingWheelFields").hidden=!/opon|felg|\btire|\btyre|\brim/i.test($("titleInput").value+" "+$("listingOvokoCategory").selectedOptions[0]?.textContent);}
-  function localEditing(enabled){
-    for(const id of ["publishCurrentButton","publishOvokoCurrentButton","publishBothCurrentButton"])if($(id))$(id).hidden=enabled;
-    let notice=$("listingLocalEditNotice");if(!notice){notice=document.createElement("small");notice.id="listingLocalEditNotice";$("addButton").before(notice);}
-    notice.textContent=enabled?"Zapis lokalny. Portale edytujesz osobnymi przyciskami.":"";notice.hidden=!enabled;
-  }
   function openEditor(product){if(product)window.OvokoEditor.open({partIds:product.ovokoResult?.partIds||[product.ovokoResult?.partId],request,notify:hooks.toast});}
-  return {mount,capture,restore,refreshVehicle,editorReset,editorRestore,saveVehicle,preflight,publish,publishNative,notes,editPublished,scheduleCategory,localEditing,openEditor};
+  return {mount,capture,restore,refreshVehicle,editorReset,editorRestore,saveVehicle,preflight,publish,publishNative,notes,editPublished,scheduleCategory,openEditor};
 })();
