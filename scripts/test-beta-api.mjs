@@ -108,6 +108,22 @@ try {
   customProposal.vehicleId="other-account-car";user++;assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify(payload)),env)).status,502);
   customProposal=null;user++;assert.equal((await handleBetaApi(request("/suggest","POST","null"),env)).status,400);
   user++;assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify({comment:"Pompa",useWeb:false})),env)).status,200);
+  const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Warsaw",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const remembered={...payload,comment:"Dzisiaj wystawiamy uzywane. Pompa 1234567",context:{...payload.context,memory:{date,today:"Czesci uzywane",permanent:"Krotki opis",styleExamples:[{id:"11",title:"Stary numer 999",description:"Krotki opis poprzedniej czesci"}]},fixedRules:{catalogMode:"number",catalogSuffix:"TEST",lockedParameterIds:["p1"]}}};
+  customProposal={...proposal(),conditionNotes:"Uzywana",evidence:[...proposal().evidence,{field:"conditionNotes",source:"memory",detail:"Dzisiejsze ustalenie",url:null},{field:"parameter:p1",source:"memory",detail:"Rule",url:null}],parameters:[{id:"p1",values:[],valueIds:["left"]}],memorySuggestions:[{scope:"today",text:"Dzisiaj wystawiamy uzywane.",quote:"Dzisiaj wystawiamy uzywane."},{scope:"permanent",text:"Invented rule",quote:"This quote is not in the comment"}]};
+  user++;const withMemory=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env)).json();
+  assert.equal(withMemory.proposal.conditionNotes,"Uzywana");assert.deepEqual(withMemory.proposal.parameters,[],"Model cannot change protected catalog parameters");
+  assert.equal(withMemory.proposal.memorySuggestions.length,1,"Only exact user quotes can propose memory updates");
+  const sent=JSON.parse(JSON.parse(calls.at(-1).options.body).input);
+  assert.equal(sent.context.memory.today,"Czesci uzywane");assert.equal(sent.context.fixedRules.catalogSuffix,"TEST");
+  assert.match(JSON.parse(calls.at(-1).options.body).instructions,/WYLACZNIE wzorce tonu/);
+  remembered.context.memory.date="2000-01-01";user++;
+  await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env);
+  assert.equal(JSON.parse(JSON.parse(calls.at(-1).options.body).input).context.memory.today,"","Expired daily instructions never reach model");
+  customProposal.description="Old part facts copied from style";customProposal.evidence.push({field:"description",source:"style",detail:"Old listing",url:null});user++;
+  const copied=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env)).json();
+  assert.equal(copied.proposal.description,null,"Style examples alone cannot establish facts in a new description");
+  customProposal=null;
   assert.ok(calls.every(call => call.url.hostname === "api.openai.com"), "AI has no Allegro or workspace mutation capability");
   console.log("Beta API: admin-only access, kill switches, CSRF, size/rate limits, schema validation, audio and no listing mutations passed. Provider calls mocked.");
 } finally { globalThis.fetch = originalFetch; }

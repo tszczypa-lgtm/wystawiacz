@@ -7,6 +7,11 @@
 .beta-mode-switch #betaModeAI[aria-pressed="true"] { background: #6d28d9; color: white; border-color: #6d28d9; }
 .beta-mode-switch button:disabled { opacity: .5; cursor: not-allowed; }
 .beta-workflow[hidden], .beta-qr-tools[hidden] { display: none !important; }
+#betaMemory { margin-top: 8px; font-size: 12px; }
+#betaMemory label { display: block; margin: 6px 0; }
+#betaMemory input[type="checkbox"] { width: auto; display: inline-block; margin: 0 4px 0 0; }
+#betaMemory textarea { display: block; width: 100%; min-width: 0; min-height: 48px; margin-top: 4px; padding: 6px; resize: vertical; font: inherit; }
+#betaMemoryStatus { display: block; line-height: 1.4; overflow-wrap: anywhere; }
 .beta-actions, .beta-qr-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
 .beta-workflow button, .beta-qr-tools button, .beta-session-tools button, #betaQrDialog button, #betaSplitDialog button { border: 1px solid #cbd5e1; padding: 7px 9px; border-radius: 8px; background: white; color: #17202a; cursor: pointer; font: inherit; font-size: 12px; }
 .beta-workflow button[aria-pressed="true"], .beta-qr-tools button[aria-pressed="true"] { border-color: #ff5a00; background: #fff1e5; }

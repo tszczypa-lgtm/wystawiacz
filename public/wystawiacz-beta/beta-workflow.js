@@ -9,7 +9,7 @@
   storage.innerHTML = '<button id="betaSave" type="button">Zapisz bete lokalnie</button><button id="betaRestore" type="button" hidden>Przywroc zapis bety</button><small id="betaStorageStatus" class="beta-status" role="status"></small>';
   document.querySelector(".session-actions").append(storage);
   const el = id => document.getElementById(id);
-  el("betaConsent").nextElementSibling.textContent="Zgadzam sie wyslac komentarz, dane wybranego auta/listy aut i widoczne pola do OpenAI oraz wyszukiwac publiczne informacje o czesci. Bez zdjec i nagran innych aukcji. Nie wpisuj danych klientow ani hasel. API jest platne; analiza w tle jest przechowywana u dostawcy.";
+  el("betaConsent").nextElementSibling.textContent="Zgadzam sie wyslac komentarz, pamiec ustalen, wzorce moich opisow, dane listy aut i widoczne pola do OpenAI oraz wyszukiwac publiczne informacje o czesci. Bez zdjec i nagran innych aukcji. Nie wpisuj danych klientow ani hasel. API jest platne; analiza w tle jest przechowywana u dostawcy.";
   const intelligence=document.createElement("div");intelligence.className="beta-actions";
   intelligence.innerHTML='<label><input id="betaUseWeb" type="checkbox" checked> Internet</label><label><input id="betaFillEmpty" type="checkbox" checked> Wypelniaj puste pola</label>';
   el("betaSuggest").before(intelligence);el("betaSuggest").textContent="AI: wypelnij pola";
@@ -34,6 +34,7 @@
   const aiStatus = document.createElement("small"); aiStatus.id = "betaAIStatus"; aiStatus.textContent = "Sprawdzam konfiguracje AI..."; el("betaConsent").closest("label").before(aiStatus);
   const recordings = new Map(), persistedPhotos = new Map(), persistedAudio = new Map();
   let db, existing, ready = false, saving = false, dirty = false, timer, recording = false, pending = false, recorder, stream, audioUrl = "", lastId = "", controller, proposal = null, aiAvailable = false, qrControl;
+  const memory = window.BetaMemory.mount({ container: panel, blocked: () => !ready || recording || pending || Boolean(qrControl?.busy), request: apiRequest, connected: () => state.allegroConnected, notify: status });
   const current = () => state.products.find(product => product.id === activeProductId);
   function status(message, error = false) { el("betaStatus").textContent = message; el("betaStatus").classList.toggle("error", error); }
   function storageStatus(message, error = false) { el("betaStorageStatus").textContent = message; el("betaStorageStatus").classList.toggle("error", error); }
@@ -59,6 +60,7 @@
     el("betaUseWeb").disabled = el("betaFillEmpty").disabled = pending;
     el("betaModeStandard").disabled = el("betaModeAI").disabled = recording || pending || Boolean(qrControl?.busy);
     qrControl?.refresh();
+    memory.refresh();
     document.querySelectorAll("#publishCurrentButton,#publishSelectedProducts,[data-publish-product-id]").forEach(button => { button.disabled = true; button.title = "Publikacja w becie jest zablokowana"; });
   }
   const originalEdit = editProduct;
@@ -113,6 +115,7 @@
   async function process(transcribe) {
     if (window.BetaMode !== "ai") return;
     const product = current(); if (!product || !writable()) return;
+    if(!el("betaConsent").checked){status("Najpierw zaznacz zgode na wyslanie wybranego komentarza do AI.",true);return;}
     pending = true; controller = new AbortController(); sync(); clearProposal();
     status(transcribe ? "Przepisuje wybrane nagranie..." : "AI przygotowuje propozycje. Pola nie zostana nadpisane bez zatwierdzenia.");
     try {
@@ -123,8 +126,10 @@
         if (product.betaComment && !confirm("Zastapic obecny komentarz transkrypcja nagrania?")) { status("Komentarz pozostawiono bez zmian."); return false; }
         product.betaComment = data.text; el("betaComment").value = data.text; status("Przepisano nagranie. Sprawdz szczegolnie numer czesci, potem kliknij AI: przygotuj pola."); schedule();
       } else {
+        const styleExamples=await memory.loadStyle(false,controller.signal);
+        if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
         const selected=getSelectedVehicle();
-        const buildPayload=()=>({comment:el("betaComment").value,useWeb:el("betaUseWeb").checked,context:{selectedVehicleId:selected?.id||"",vehicles:[...(selected?[selected]:[]),...state.vehicles.filter(v=>v.id!==selected?.id)].slice(0,100).map(v=>({id:v.id,manufacturer:v.manufacturer,short:v.short,full:v.full})),categoryId:state.categoryId,categories:[...categoryInput.options].filter(o=>/^\d+$/.test(o.value)).slice(0,100).map(o=>({id:o.value,name:o.textContent})),parameters:state.requiredParameters.slice(0,80).map(p=>({id:p.id,name:p.name,type:p.type,multiple:p.restrictions?.multipleChoices===true,dictionary:p.dictionary?.slice(0,300)})),current:{title:titleInput.value,partNumber:partNumber.value,pricePLN:priceInput.value,description:state.descriptionText}}});
+        const buildPayload=()=>({comment:el("betaComment").value,useWeb:el("betaUseWeb").checked,context:{memory:memory.context(styleExamples),fixedRules:{catalogMode:el("catalogNumberFullTitle").checked?"title":el("catalogNumberWithSuffix").checked?"number":"off",catalogSuffix:el("catalogNumberSuffix").value,lockedParameterIds:state.requiredParameters.filter(p=>isCatalogNumberParameter(normalizeText(p.name))).map(p=>p.id)},selectedVehicleId:selected?.id||"",vehicles:[...(selected?[selected]:[]),...state.vehicles.filter(v=>v.id!==selected?.id)].slice(0,100).map(v=>({id:v.id,manufacturer:v.manufacturer,short:v.short,full:v.full})),categoryId:state.categoryId,categories:[...categoryInput.options].filter(o=>/^\d+$/.test(o.value)).slice(0,100).map(o=>({id:o.value,name:o.textContent})),parameters:state.requiredParameters.slice(0,80).map(p=>({id:p.id,name:p.name,type:p.type,multiple:p.restrictions?.multipleChoices===true,dictionary:p.dictionary?.slice(0,300)})),current:{title:titleInput.value,partNumber:partNumber.value,pricePLN:priceInput.value,description:state.descriptionText}}});
         async function analyze(payload){
         const inputKey=JSON.stringify(payload);let job=product.betaAIJob?.inputKey===inputKey&&product.betaAIJob.expires>Date.now()?product.betaAIJob.job:undefined;
         let data=await ai("suggest",JSON.stringify({...payload,...(job?{job}:{})}),"application/json");
@@ -166,7 +171,7 @@
       { id: "vehicle", label: "Samochod z Twojej listy", value: state.vehicles.find(v=>v.id===values.vehicleId)?.full, current: getSelectedVehicle()?.full, empty: !state.selectedVehicleId },
       { id: "category", label: "Kategoria Allegro", value: [...categoryInput.options].find(o=>o.value===values.categoryId)?.textContent, current:state.categoryId, empty:!state.categoryId },
       { id: "location", label: "Lokalizacja magazynowa (notatka)", value: values.location, current: current()?.betaLocation || "", empty: !current()?.betaLocation }
-    ].concat((values.parameters||[]).flatMap(p=>{const definition=state.requiredParameters.find(d=>d.id===p.id);if(!definition)return[];const current=state.parameterValues[p.id];return[{id:`parameter:${p.id}`,label:definition.name,value:(p.valueIds?.length?p.valueIds.map(id=>definition.dictionary?.find(d=>d.id===id)?.value||id):p.values).join(", "),current,empty:!current||Array.isArray(current)&&!current.length}];})).filter(field => typeof field.value === "string" && field.value.trim());
+    ].concat((values.parameters||[]).flatMap(p=>{const definition=state.requiredParameters.find(d=>d.id===p.id);if(!definition||isCatalogNumberParameter(normalizeText(definition.name)))return[];const current=state.parameterValues[p.id];return[{id:`parameter:${p.id}`,label:definition.name,value:(p.valueIds?.length?p.valueIds.map(id=>definition.dictionary?.find(d=>d.id===id)?.value||id):p.values).join(", "),current,empty:!current||Array.isArray(current)&&!current.length}];})).filter(field => typeof field.value === "string" && field.value.trim());
   }
   function showProposal() {
     const box = el("betaProposal"); box.replaceChildren(); box.hidden = false;
@@ -178,6 +183,7 @@
     }
     const warning = document.createElement("p"); warning.textContent = ["Numer i stan czesci wymagaja Twojego sprawdzenia.", ...(proposal.values.warnings || [])].join("\n"); box.append(warning);
     for(const question of proposal.values.questions||[]){const text=document.createElement("p");text.textContent=`Do wyjasnienia: ${question}`;box.append(text);}
+    for(const suggestion of proposal.values.memorySuggestions||[]){if(memory.has(suggestion))continue;const row=document.createElement("p"),button=document.createElement("button");row.textContent=`Ustalenie: ${suggestion.text} `;button.type="button";button.textContent=suggestion.scope==="today"?"Zapamietaj na dzis":"Zapamietaj na stale";button.onclick=()=>{if(memory.remember(suggestion)){button.disabled=true;button.textContent="Zapamietano";status("Zapisano ustalenie. Kolejna analiza uwzgledni je takze przy innych czesciach.");}};row.append(button);box.append(row);}
     const evidence=document.createElement("details"),heading=document.createElement("summary");heading.textContent="Dlaczego AI tak uzupelnilo / zrodla";evidence.append(heading);
     for(const item of proposal.values.evidence||[]){const row=document.createElement("p");row.textContent=`${item.field} (${item.source}): ${item.detail} `;if(item.source==="web"&&item.url){try{const url=new URL(item.url);if(url.protocol==="https:"&&!url.username&&!url.password){const link=document.createElement("a");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Zrodlo";row.append(link);}}catch{}}evidence.append(row);}box.append(evidence);
     const apply = document.createElement("button"); apply.type = "button"; apply.textContent = "Zastosuj zaznaczone propozycje"; apply.onclick = applyProposal; box.append(apply);
@@ -199,7 +205,9 @@
     if(chosen.has("vehicle")&&state.vehicles.some(v=>v.id===values.vehicleId))useVehicle(values.vehicleId);
     const categoryChanged=chosen.has("category")&&state.categoryId!==values.categoryId;
     if(categoryChanged){categoryInput.value=values.categoryId;categoryInput.dispatchEvent(new Event("change",{bubbles:true}));}
-    if(!categoryChanged)for(const p of values.parameters||[])if(chosen.has(`parameter:${p.id}`)&&state.requiredParameters.some(d=>d.id===p.id)){const definition=state.requiredParameters.find(d=>d.id===p.id),items=definition.type==="dictionary"?p.valueIds:p.values;if(items?.length)state.parameterValues[p.id]=definition.restrictions?.multipleChoices?items:items[0];}
+    if(!categoryChanged)for(const p of values.parameters||[])if(chosen.has(`parameter:${p.id}`)&&state.requiredParameters.some(d=>d.id===p.id)){const definition=state.requiredParameters.find(d=>d.id===p.id);if(isCatalogNumberParameter(normalizeText(definition.name)))continue;const items=definition.type==="dictionary"?p.valueIds:p.values;if(items?.length)state.parameterValues[p.id]=definition.restrictions?.multipleChoices?items:items[0];}
+    // Catalog format and seller suffix are program rules, never model suggestions.
+    for(const definition of state.requiredParameters){const name=normalizeText(definition.name);if(!isCatalogNumberParameter(name))continue;const value=isOriginalCatalogNumberParameter(name)?partNumber.value.trim():window.CatalogNumberOptions.value(partNumber.value,titleInput.value);if(value!==null)state.parameterValues[definition.id]=value;}
     renderRequiredParameters();
     if (chosen.has("location")) product.betaLocation = values.location;
     saveActiveProductDraft(); updateSummary(); if(automatic)showProposal();else clearProposal(); schedule(); status("Uzupelniono zaznaczone pola. Sprawdz tytul, numer i opis. Niczego nie wystawiono.");

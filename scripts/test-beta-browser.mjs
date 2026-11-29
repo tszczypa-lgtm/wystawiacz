@@ -14,6 +14,9 @@ const server = createServer(async (req, res) => {
     requests.push({ path, method: req.method });
     res.setHeader("Content-Type", "application/json");
     if (path === "/api/beta/status") { res.end(JSON.stringify({ allowed: true, aiEnabled: true })); return; }
+    if(path.endsWith("/seller-identity")){res.end(JSON.stringify({sellerId:"999"}));return;}
+    if(path.endsWith("/inventory")){res.end(JSON.stringify({offers:[{id:"11"},{id:"12"},{id:"13"}]}));return;}
+    if(/\/own-offers\/1[123]$/.test(path)){res.end(JSON.stringify({name:"Starsza czesc 999999",description:{sections:[{items:[{type:"TEXT",content:"<p><b>Starsza czesc</b></p><p>Krotki opis wzorcowy.</p><ul><li>Stary numer: 999999</li></ul>"}]}]}}));return;}
     if(path.endsWith("/matching-categories")){res.end(JSON.stringify({matchingCategories:[{id:"123",name:"Moduly PDC"}]}));return;}
     if(path.endsWith("/category-path")){res.end(JSON.stringify({categories:[{id:"123",name:"Moduly PDC"}]}));return;}
     if(path.endsWith("/category-parameters/123")){res.end(JSON.stringify({parameters:[{id:"fixture-side",name:"Strona",type:"dictionary",required:true,dictionary:[{id:"left",value:"lewa"}]}]}));return;}
@@ -22,7 +25,7 @@ const server = createServer(async (req, res) => {
       let body="";for await(const chunk of req)body+=chunk;const payload=JSON.parse(body);aiPayloads.push(payload);
       aiCalls++; if (aiFailure) { res.statusCode = 502; res.end(JSON.stringify({ message: "OpenAI odrzucilo klucz API. Sprawdz sekret OPENAI_API_KEY. [pola; HTTP 401; invalid_api_key] Dane aukcji pozostaly bez zmian." })); return; }
       if(pendingAI&&!payload.job){res.end(JSON.stringify({pending:true,job:"fixture-job",retryAfter:3}));return;}
-      res.end(JSON.stringify({model:"fixture-model", proposal: { partName: "Pompa ABS", partNumber: advancedAI?"DV4T-15K866-BJ":"1234567", side: "lewy przod", conditionNotes: "Pekniety uchwyt, nie sprawdzono dzialania.", pricePLN: "200", location: "B3", warnings: ["Sprawdz numer"],...(advancedAI?{description:"Modul PDC. Uchwyt uszkodzony.",vehicleId:"car-fixture",parameters:[{id:"fixture-side",values:[],valueIds:["left"]}],evidence:[{field:"description",source:"web",detail:"Pelny numer",url:"https://example.com/part"}],questions:["Czy sprawdzono dzialanie?"]}:{}) } })); return;
+      res.end(JSON.stringify({model:"fixture-model", proposal: { partName: "Pompa ABS", partNumber: advancedAI?"DV4T-15K866-BJ":"1234567", side: "lewy przod", conditionNotes: "Pekniety uchwyt, nie sprawdzono dzialania.", pricePLN: "200", location: "B3", warnings: ["Sprawdz numer"],...(advancedAI?{description:"Modul PDC. Uchwyt uszkodzony.",vehicleId:"car-fixture",parameters:[{id:"fixture-side",values:[],valueIds:["left"]},{id:"fixture-number",values:["AI-BAD"],valueIds:[]}],evidence:[{field:"description",source:"web",detail:"Pelny numer",url:"https://example.com/part"}],questions:["Czy sprawdzono dzialanie?"],memorySuggestions:[{scope:"today",text:"Dzisiaj wystawiamy uzywane.",quote:"Dzisiaj wystawiamy uzywane."}]}:{}) } })); return;
     }
     if (path === "/api/allegro/health") { res.end(JSON.stringify({ connected: false })); return; }
     res.statusCode = 409; res.end(JSON.stringify({ message: "Fixture: brak polaczenia" })); return;
@@ -39,7 +42,8 @@ await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 let browser;
 try {
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || "chrome" });
-  const page = await browser.newPage({ viewport: { width: 1500, height: 1050 } });
+  const context = await browser.newContext({ viewport: { width: 1500, height: 1050 } });
+  const page = await context.newPage();
   const errors = []; page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => {
     window.confirm = () => true;
@@ -106,7 +110,7 @@ try {
   await page.evaluate(() => { productList.style.height = ""; productList.style.maxHeight = ""; productList.style.overflowY = ""; });
   await page.locator("#betaComment").fill("Pierwsza czesc - pompa");
   await page.locator("#betaRecord").click();
-  await page.waitForFunction(() => document.querySelector("#betaRecord").getAttribute("aria-pressed") === "true" && !document.querySelector("#betaRecord").disabled);
+  await page.waitForFunction(() => document.querySelector("#betaRecord").getAttribute("aria-pressed") === "true" && !document.querySelector("#betaRecord").disabled).catch(async error=>{console.error({status:await page.locator("#betaStatus").textContent(),errors});throw error;});
   assert.equal(await page.locator("#betaModeStandard").isDisabled(), true, "Cannot hide an ongoing recording by switching mode");
   await page.locator("#productList .edit-button").nth(1).click();
   assert.equal(await page.evaluate(() => activeProductId), await page.evaluate(() => state.products[0].id), "Cannot switch parts while recording");
@@ -176,12 +180,17 @@ try {
     state.vehicles=[{id:"car-fixture",manufacturer:"Ford",short:"Focus MK3",full:"Ford Focus MK3, rok 2015"}];
     state.selectedVehicleId="car-fixture";
     state.categoryId="123";categoryInput.innerHTML='<option value="123">Moduly PDC</option>';
-    state.requiredParameters=[{id:"fixture-side",name:"Strona",type:"dictionary",dictionary:[{id:"left",value:"lewa"}]}];state.parameterValues={};renderRequiredParameters();
+    state.requiredParameters=[{id:"fixture-side",name:"Strona",type:"dictionary",dictionary:[{id:"left",value:"lewa"}]},{id:"fixture-number",name:"Numer katalogowy czesci",type:"string"}];state.parameterValues={};renderRequiredParameters();
+    document.querySelector("#catalogNumberWithSuffix").checked=true;document.querySelector("#catalogNumberWithSuffix").dispatchEvent(new Event("change",{bubbles:true}));
+    document.querySelector("#catalogNumberSuffix").value="TEST";document.querySelector("#catalogNumberSuffix").dispatchEvent(new Event("input",{bubbles:true}));
     priceInput.value="333";titleInput.value="Moja wlasna nazwa";descriptionTextInput.value="Moj opis. Stan do sprawdzenia.";descriptionTextInput.dispatchEvent(new Event("input",{bubbles:true}));
   });
   await page.locator("#betaAIDetails").evaluate(details=>{details.open=true;});
   await page.locator("#betaConsent").check();
-  await page.locator("#betaFillEmpty").check();await page.locator("#betaComment").fill("Modul DV4T-15K866-BJ, cena 200 zl, pekniety uchwyt.");
+  await page.locator("#betaMemory").evaluate(details=>{details.open=true;});
+  await page.locator("#betaMemoryToday").fill("Bez deklaracji sprawnosci.");
+  await page.locator("#betaMemoryPermanent").fill("Krotkie opisy, bez marketingu.");
+  await page.locator("#betaFillEmpty").check();await page.locator("#betaComment").fill("Dzisiaj wystawiamy uzywane. Modul DV4T-15K866-BJ, cena 200 zl, pekniety uchwyt.");
   await page.locator("#betaSuggest").click();
   await page.waitForFunction(()=>document.querySelector("#partNumber").value==="DV4T-15K866-BJ",null,{timeout:10000}).catch(async error=>{console.error({status:await page.locator("#betaStatus").textContent(),errors,payload:aiPayloads.at(-1),number:await page.locator("#partNumber").inputValue()});throw error;});
   await page.waitForFunction(()=>!document.querySelector("#betaSuggest").disabled);
@@ -191,6 +200,13 @@ try {
   assert.equal(await page.locator("#priceInput").inputValue(),"333","Autofill never overwrites seller price");
   assert.equal(await page.evaluate(()=>state.descriptionText),"Moj opis. Stan do sprawdzenia.","Placeholder substring inside a real description is not treated as empty");
   assert.equal(await page.evaluate(()=>state.parameterValues["fixture-side"]),"left");
+  assert.equal(aiPayloads.at(-1).context.memory.permanent,"Krotkie opisy, bez marketingu.");
+  assert.equal(aiPayloads.at(-1).context.memory.today,"Bez deklaracji sprawnosci.");
+  assert.equal(await page.locator("#catalogNumberSuffix").inputValue(),"TEST");
+  assert.equal(await page.evaluate(()=>state.parameterValues["fixture-number"]),"DV4T-15K866-BJ TEST","Program preserves catalog suffix when AI fills OEM number");
+  assert.equal(await page.locator('[data-beta-field="parameter:fixture-number"]').count(),0,"Protected catalog value cannot be selected as an AI change");
+  await page.getByRole("button",{name:"Zapamietaj na dzis"}).click();
+  assert.match(await page.locator("#betaMemoryToday").inputValue(),/Dzisiaj wystawiamy uzywane/);
   await page.locator("#betaProposal details").evaluate(details=>{details.open=true;});
   assert.equal(await page.locator('#betaProposal a').getAttribute("href"),"https://example.com/part");
   assert.match(await page.locator("#betaProposal").textContent(),/Czy sprawdzono/);
@@ -200,7 +216,18 @@ try {
   await page.waitForFunction(()=>document.querySelector("#betaSuggest").disabled===false);
   assert.equal(aiPayloads.length,beforeCategory+2,"Empty category triggers recognition, GET category/definitions and one parameter analysis");
   assert.equal(aiPayloads.at(-1).context.parameters[0].id,"fixture-side");
+  assert.equal(aiPayloads.at(-1).context.memory.styleExamples.length,3,"Reads three owned published offers as style examples");
+  assert.match(aiPayloads.at(-1).context.memory.styleExamples[0].description,/Krotki opis wzorcowy/);
+  assert.match(aiPayloads.at(-1).context.memory.styleExamples[0].description,/\*\*Starsza czesc\*\*/);
+  assert.match(aiPayloads.at(-1).context.memory.styleExamples[0].description,/- Stary numer/);
+  assert.match(aiPayloads.at(-1).context.memory.today,/Dzisiaj wystawiamy uzywane/);
   assert.equal(await page.evaluate(()=>state.parameterValues["fixture-side"]),"left");
+  const styleReads=requests.filter(request=>/\/own-offers\/1[123]$/.test(request.path)).length;
+  assert.equal(styleReads,3);
+  await page.locator("#betaUseStyle").uncheck();await page.locator("#betaSuggest").click();
+  await page.waitForFunction(()=>!document.querySelector("#betaSuggest").disabled);
+  assert.deepEqual(aiPayloads.at(-1).context.memory.styleExamples,[],"Style opt-out excludes cached samples from paid request");
+  assert.equal(requests.filter(request=>/\/own-offers\/1[123]$/.test(request.path)).length,styleReads);
   const blocked = await page.evaluate(async () => {
     const results = [];
     for (const url of ["/api/allegro/product-offers", "/api/allegro/auth/logout", "/api/workspace/session"]) results.push((await fetch(url, { method: "POST", body: "{}" })).status);
@@ -232,6 +259,20 @@ try {
   await page.locator("#betaRestore").click(); await page.getByText(/Przywrocono bete wraz/).waitFor();
   assert.equal(await page.evaluate(() => state.localPhotosByName.size), 4, "Removed separator does not reappear from IndexedDB");
   assert.deepEqual(await page.evaluate(() => BetaSession.snapshot().betaSeparators), []);
+  assert.equal(await page.locator("#betaMemoryPermanent").inputValue(),"Krotkie opisy, bez marketingu.","Standing preferences survive reload and session restore");
+  assert.match(await page.locator("#betaMemoryToday").inputValue(),/Dzisiaj wystawiamy uzywane/);
+  await page.evaluate(()=>{window.originalDateNow=Date.now;Date.now=()=>originalDateNow()+86400000;});
+  await page.locator("#betaAIDetails").evaluate(details=>{details.open=true;});
+  await page.locator("#betaConsent").check();await page.locator("#betaSuggest").click();
+  await page.waitForFunction(()=>!document.querySelector("#betaSuggest").disabled);
+  assert.equal(aiPayloads.at(-1).context.memory.today,"","Daily memory expires before next day's analysis");
+  assert.equal(aiPayloads.at(-1).context.memory.permanent,"Krotkie opisy, bez marketingu.");
+  await page.evaluate(()=>{Date.now=originalDateNow;});
+  const other=await page.context().newPage();
+  await other.goto(`http://127.0.0.1:${server.address().port}/#owner=00000000-0000-0000-0000-000000000002`);
+  await other.getByText(/Beta gotowa/).waitFor();
+  assert.equal(await other.locator("#betaMemoryPermanent").inputValue(),"","Different owner never inherits remembered preferences");
+  await other.close();
   assert.deepEqual(errors, []);
   console.log("Beta browser: real copied editor, photo grouping, per-part comments/audio, recording switch guard, AI review, IndexedDB recovery and stable storage/network isolation passed. Audio/AI mocked.");
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
