@@ -4,7 +4,7 @@ import {createServer} from "node:http";
 import {pathToFileURL,fileURLToPath} from "node:url";
 const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const root=new URL("../public/wystawiacz/",import.meta.url),library=new Map();
-let carCreates=0,allegroWrites=0,partWrites=0,nativeWrites=0,failPart=true,connected=false,requests=[];
+let carCreates=0,allegroWrites=0,partWrites=0,nativeWrites=0,failPart=true,connected=false,requests=[],editWrites=0;
 const oldCar={id:"old-session-car",manufacturer:"BMW",short:"BMW F40",full:"BMW F40 2020",buttonLabel:"Stare BMW"};
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,"http://fixture.test"),path=url.pathname;
@@ -14,7 +14,15 @@ const server=createServer(async(req,res)=>{
   let data={connected:false,categories:[],parameters:[],build:"2026-06-02.35"};
   if(path==="/api/allegro/health")data={...data,connected};
   if(path==="/api/allegro/own-offers/555")data={id:"555",name:"Imported Allegro 1234567",category:{id:"123"},stock:{available:1,unit:"UNIT"},sellingMode:{price:{amount:"88.00"}},productSet:[{product:{parameters:[]}}],description:{sections:[{items:[{type:"TEXT",content:"<p>Imported opis</p>"}]}]}};
-  if(path==="/api/ovoko/editor")data={partId:body.partId,accountKey:"a".repeat(64),...(body.includeDraft?{draft:{title:"Imported Ovoko",notes:"Opis Ovoko",price:"91.00",currency:"",number:"ABC123456",categoryId:"3",images:[]}}:{})};
+  if(path==="/api/ovoko/editor"){
+   if(body.operation==='read')data={id:body.id,revision:'b'.repeat(64),values:{description:'Opis Ovoko',price:'120.00',currency:'PLN',number:'ABC-123'}};
+   else if(body.operation==='save'){editWrites++;data={state:'uncertain',message:'Ovoko: sprawdz wynik bez ponawiania.'};}
+   else data={partId:body.partId,accountKey:"a".repeat(64)};
+  }
+  if(path==='/api/allegro/edit-offer'){
+   if(body.operation==='read')data={id:body.id,revision:'c'.repeat(64),values:{title:'Pompa Golf VII 1234567',description:'<p>Opis <b>Allegro</b></p>',descriptionFormat:'html',price:'100',currency:'PLN'}};
+   else{editWrites++;data={state:'done',message:'Zapisano Allegro.'};}
+  }
   if(path==="/api/workspace/vehicles"){
    if(req.method==="PUT"){
     const row={id:body.id,revision:body.revision+1,payload:body.payload};library.set(row.id,row);data={vehicle:row};
@@ -127,6 +135,22 @@ try{
  assert.equal(await page.evaluate(()=>state.products[0].allegroOfferId),"555");
  assert.equal(await page.evaluate(()=>state.products[0].ovokoResult.partId),"222");
  assert.equal(await page.evaluate(()=>window.allegroWrites),1);assert.equal(nativeWrites,2);assert.equal(partWrites,2);
+ await page.locator('.product-card[data-product-id="part1"] h3').click();
+ const edit=page.getByRole('dialog',{name:'Edycja w Wystawiaczu'});
+ await edit.getByRole('button',{name:'Zapisz zmiany na portalach'}).waitFor();
+ await page.waitForFunction(()=>!document.querySelector('#publishedOfferDialog [data-save]').disabled);
+ assert.equal(await edit.getByLabel('Opis Allegro 555',{exact:true}).inputValue(),'Opis Allegro');
+ await edit.getByLabel('Tytul Allegro 555',{exact:true}).fill('Radio poprawione');
+ await edit.getByLabel('Cena Ovoko (PLN) 222',{exact:true}).fill('125,50');
+ await edit.getByRole('button',{name:'Zapisz zmiany na portalach'}).dblclick();
+ await edit.getByText('Zakonczono zapis. Wyniki kazdego portalu widoczne powyzej.',{exact:true}).waitFor();
+ assert.equal(editWrites,2,'One update per changed portal, no double-click replay');
+ assert.equal(await page.evaluate(()=>state.products[0].title),'Radio poprawione');
+ assert.equal(await page.evaluate(()=>state.products[0].ovokoListing.price),'120.00','Uncertain Ovoko is not marked saved');
+ assert.equal(await page.evaluate(()=>window.allegroWrites),1);assert.equal(partWrites,2);assert.equal(nativeWrites,2);
+ await mkdir(new URL('../outputs/published-edit/',import.meta.url),{recursive:true});
+ await edit.screenshot({path:fileURLToPath(new URL('../outputs/published-edit/dialog.png',import.meta.url))});
+ await edit.getByRole('button',{name:'Zamknij',exact:true}).click();
  await page.evaluate(()=>{
   window.editorTabs=[];window.open=url=>{const tab={location:{href:url},opener:null,closed:false,close(){this.closed=true;}};editorTabs.push(tab);return tab;};
   window.prompt=()=>{throw Error("Browser prompts must not be used");};

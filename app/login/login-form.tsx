@@ -23,7 +23,7 @@ export function LoginForm() {
     const supabase = client.current ??= createSupabaseBrowserClient();
     // Also receives sign-in events from the tab opened by the confirmation email.
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session) window.location.replace("/panel");
+      if (session) window.location.replace(new URLSearchParams(location.search).get("next")==="mobile"?"/panel/mobile":"/panel");
     });
     const params = new URLSearchParams(window.location.hash.slice(1));
     const query = new URLSearchParams(window.location.search);
@@ -60,7 +60,7 @@ export function LoginForm() {
         return;
       }
 
-      window.location.assign("/panel");
+      window.location.assign(new URLSearchParams(location.search).get("next")==="mobile"?"/panel/mobile":"/panel");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Nie udalo sie zalogowac.");
     } finally {

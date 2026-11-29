@@ -545,6 +545,14 @@ export async function handleAllegroApi(request: Request, env: Env): Promise<Resp
       }
     }
     if (request.method === "POST") {
+      if(path==="/edit-offer"){
+        if(request.headers.get("Origin")!==url.origin||request.headers.get("Content-Type")?.split(";")[0].trim()!=="application/json")throw new ApiError(403,"Nieprawidlowe zrodlo edycji.");
+        const {inventoryWithdrawalAccess}=await import("./inventory-withdrawal-access");
+        if(!await inventoryWithdrawalAccess(request,env,user.id))throw new ApiError(403,"Brak aktywnego dostepu do edycji.");
+        const value=await body();if(!value||typeof value!=="object"||Array.isArray(value)||JSON.stringify(value).length>180000)throw new ApiError(400,"Nieprawidlowa edycja.");
+        const {editAllegroOffer}=await import("./published-offer-edit");
+        try{return json(await editAllegroOffer(remote,value,user.id));}catch(error){throw new ApiError(typeof (error as any)?.status==="number"?(error as any).status:503,error instanceof Error?error.message:"Nie potwierdzono edycji.");}
+      }
       if (path === "/inventory-withdrawal") {
         if (request.headers.get("Origin") !== url.origin || request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") throw new ApiError(403, "Nieprawidlowe zrodlo lub format wycofania.");
         const { inventoryWithdrawalAccess } = await import("./inventory-withdrawal-access");

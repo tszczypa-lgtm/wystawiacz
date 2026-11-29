@@ -65,14 +65,20 @@ export async function handleOvokoApi(request: Request, env: OvokoEnv): Promise<R
     if (request.headers.get("Origin") !== url.origin || (env.APP_ORIGIN && env.APP_ORIGIN !== url.origin)) return reply({ message: "Nieprawidlowe zrodlo zadania." }, 403);
     if (request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") return reply({ message: "Nieprawidlowy format formularza." }, 415);
     let input: unknown;
-    try { input = JSON.parse(await boundedText(request, ["/api/ovoko/publish", "/api/ovoko/bulk", "/api/ovoko/workspace-listing", "/api/ovoko/workspace-native"].includes(url.pathname) ? 200000 : url.pathname==="/api/ovoko/manual-override" ? 20000 : 8192)); } catch (error) { if (error instanceof OvokoError) throw error; throw new OvokoError(400, "Nieprawidlowy formularz."); }
+    try { input = JSON.parse(await boundedText(request, ["/api/ovoko/publish", "/api/ovoko/bulk", "/api/ovoko/workspace-listing", "/api/ovoko/workspace-native", "/api/ovoko/editor"].includes(url.pathname) ? 200000 : url.pathname==="/api/ovoko/manual-override" ? 20000 : 8192)); } catch (error) { if (error instanceof OvokoError) throw error; throw new OvokoError(400, "Nieprawidlowy formularz."); }
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new OvokoError(400, "Nieprawidlowy formularz.");
     const values = input as Record<string, unknown>;
     if(url.pathname==="/api/ovoko/editor"){
-      const now=Date.now(),key=`${context.user.id}:editor`,recent=(attempts.get(key)||[]).filter(t=>now-t<60000);
-      if(recent.length>=30)throw new OvokoError(429,"Odczekaj chwile przed kolejnym odczytem edycji.");
+      const saving=values.operation==="save",now=Date.now(),key=`${context.user.id}:editor:${saving?"save":"read"}`,recent=(attempts.get(key)||[]).filter(t=>now-t<60000);
+      if(recent.length>=(saving?10:30))throw new OvokoError(429,"Odczekaj chwile przed kolejna operacja edycji Ovoko.");
       if(attempts.size>=1000&&!attempts.has(key))attempts.delete(attempts.keys().next().value!);
-      attempts.set(key,[...recent,now]);return reply(await ovokoEditorTarget(env,context,values));
+      attempts.set(key,[...recent,now]);
+      if(["read","save"].includes(String(values.operation))){
+        const {editOvokoOffer}=await import("./published-offer-edit");
+        const {loadOvokoConnection,ovokoConnectionKey}=await import("./ovoko-connection");
+        return reply(await editOvokoOffer(await loadOvokoConnection(context,await ovokoConnectionKey(env)),values,context.user.id));
+      }
+      return reply(await ovokoEditorTarget(env,context,values));
     }
     if (["/api/ovoko/workspace-vehicle", "/api/ovoko/workspace-listing", "/api/ovoko/workspace-native", "/api/ovoko/workspace-category"].includes(url.pathname)) {
       const phase=url.pathname==="/api/ovoko/workspace-vehicle"?(values.create===true?"create":"read"):(values.operation==="item"?"item":"prepare");

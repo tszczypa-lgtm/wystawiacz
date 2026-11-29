@@ -2435,8 +2435,15 @@ function editProduct(id) {
   if (!product) return;
   if (publishingProducts.has(id)) return;
   if(product.ovokoNativeStarted&&!product.ovokoResult?.done){showToast("Rozpoczety szkic Ovoko: sprawdz wynik lub ponow tylko Ovoko.");return;}
-  if (product.allegroOfferId) { openPublishedOffer(product); return; }
-  if (product.ovokoResult?.done) { window.ListingOvoko.openEditor(product); return; }
+  if (product.allegroOfferId||product.ovokoResult?.done) {
+    window.PublishedOfferEditor.open({offerId:product.allegroOfferId,partIds:product.ovokoResult?.partIds||[product.ovokoResult?.partId],notify:showToast,onSaved(results){
+      for(const row of results.filter(row=>row.result.state==='done')){
+        if(row.portal==='Allegro'){if(row.changes.title!==undefined)product.title=row.changes.title;if(row.changes.price!==undefined)product.price=row.changes.price;if(row.changes.description!==undefined)product.descriptionText=row.changes.description;}
+        else if(row.changes.price!==undefined&&product.ovokoListing)product.ovokoListing.price=row.changes.price;
+      }
+      renderProducts();
+    }});return;
+  }
   ownOffers.clear();
   activeProductId = id;
   partNumber.value = product.enteredPartNumber || "";
