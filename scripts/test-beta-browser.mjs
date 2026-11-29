@@ -15,6 +15,7 @@ const server = createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
     if (path === "/api/beta/status") { res.end(JSON.stringify({ allowed: true, aiEnabled: true })); return; }
     if(path.endsWith("/seller-identity")){res.end(JSON.stringify({sellerId:"999"}));return;}
+    if(path.endsWith("/style-examples")){const categoryId=new URL(req.url,"http://fixture").searchParams.get("categoryId");res.end(JSON.stringify({categoryId,offers:["11","12","13"].map(id=>({id,name:"Starsza czesc",category:{id:categoryId},description:{sections:[{items:[{type:"TEXT",content:`<p><b>Starsza czesc</b></p><p>Krotki opis wzorcowy kategorii ${categoryId}.</p><ul><li>Stary numer: 999999</li></ul>`}]}]}}))}));return;}
     if(path.endsWith("/inventory")){res.end(JSON.stringify({offers:[{id:"11"},{id:"12"},{id:"13"}]}));return;}
     if(/\/own-offers\/1[123]$/.test(path)){res.end(JSON.stringify({name:"Starsza czesc 999999",description:{sections:[{items:[{type:"TEXT",content:"<p><b>Starsza czesc</b></p><p>Krotki opis wzorcowy.</p><ul><li>Stary numer: 999999</li></ul>"}]}]}}));return;}
     if(path.endsWith("/matching-categories")){res.end(JSON.stringify({matchingCategories:[{id:"123",name:"Moduly PDC"}]}));return;}
@@ -222,12 +223,19 @@ try {
   assert.match(aiPayloads.at(-1).context.memory.styleExamples[0].description,/- Stary numer/);
   assert.match(aiPayloads.at(-1).context.memory.today,/Dzisiaj wystawiamy uzywane/);
   assert.equal(await page.evaluate(()=>state.parameterValues["fixture-side"]),"left");
-  const styleReads=requests.filter(request=>/\/own-offers\/1[123]$/.test(request.path)).length;
-  assert.equal(styleReads,3);
+  assert.equal(aiPayloads.at(-1).context.memory.styleExamples[0].categoryId,"123");
+  await page.evaluate(()=>{state.categoryId="456";categoryInput.innerHTML='<option value="456">Kola</option>';});
+  await page.locator("#betaSuggest").click();await page.waitForFunction(()=>!document.querySelector("#betaSuggest").disabled);
+  assert.ok(aiPayloads.at(-1).context.memory.styleExamples.every(example=>example.categoryId==="456"),"Wheels never use style samples from another category");
+  await page.evaluate(()=>{state.categoryId="123";categoryInput.innerHTML='<option value="123">Moduly</option>';});
+  await page.locator("#betaSuggest").click();await page.waitForFunction(()=>!document.querySelector("#betaSuggest").disabled);
+  assert.ok(aiPayloads.at(-1).context.memory.styleExamples.every(example=>example.categoryId==="123"));
+  const styleReads=requests.filter(request=>request.path.endsWith("/style-examples")).length;
+  assert.equal(styleReads,2,"Per-category cache avoids reloading the previous category");
   await page.locator("#betaUseStyle").uncheck();await page.locator("#betaSuggest").click();
   await page.waitForFunction(()=>!document.querySelector("#betaSuggest").disabled);
   assert.deepEqual(aiPayloads.at(-1).context.memory.styleExamples,[],"Style opt-out excludes cached samples from paid request");
-  assert.equal(requests.filter(request=>/\/own-offers\/1[123]$/.test(request.path)).length,styleReads);
+  assert.equal(requests.filter(request=>request.path.endsWith("/style-examples")).length,styleReads);
   const blocked = await page.evaluate(async () => {
     const results = [];
     for (const url of ["/api/allegro/product-offers", "/api/allegro/auth/logout", "/api/workspace/session"]) results.push((await fetch(url, { method: "POST", body: "{}" })).status);

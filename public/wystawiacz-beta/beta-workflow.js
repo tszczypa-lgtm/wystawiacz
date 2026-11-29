@@ -34,7 +34,7 @@
   const aiStatus = document.createElement("small"); aiStatus.id = "betaAIStatus"; aiStatus.textContent = "Sprawdzam konfiguracje AI..."; el("betaConsent").closest("label").before(aiStatus);
   const recordings = new Map(), persistedPhotos = new Map(), persistedAudio = new Map();
   let db, existing, ready = false, saving = false, dirty = false, timer, recording = false, pending = false, recorder, stream, audioUrl = "", lastId = "", controller, proposal = null, aiAvailable = false, qrControl;
-  const memory = window.BetaMemory.mount({ container: panel, blocked: () => !ready || recording || pending || Boolean(qrControl?.busy), request: apiRequest, connected: () => state.allegroConnected, notify: status });
+  const memory = window.BetaMemory.mount({ container: panel, blocked: () => !ready || recording || pending || Boolean(qrControl?.busy), request: apiRequest, connected: () => state.allegroConnected, category: () => state.categoryId, notify: status });
   const current = () => state.products.find(product => product.id === activeProductId);
   function status(message, error = false) { el("betaStatus").textContent = message; el("betaStatus").classList.toggle("error", error); }
   function storageStatus(message, error = false) { el("betaStorageStatus").textContent = message; el("betaStorageStatus").classList.toggle("error", error); }
@@ -126,7 +126,7 @@
         if (product.betaComment && !confirm("Zastapic obecny komentarz transkrypcja nagrania?")) { status("Komentarz pozostawiono bez zmian."); return false; }
         product.betaComment = data.text; el("betaComment").value = data.text; status("Przepisano nagranie. Sprawdz szczegolnie numer czesci, potem kliknij AI: przygotuj pola."); schedule();
       } else {
-        const styleExamples=await memory.loadStyle(false,controller.signal);
+        let styleExamples=await memory.loadStyle(false,controller.signal);
         if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
         const selected=getSelectedVehicle();
         const buildPayload=()=>({comment:el("betaComment").value,useWeb:el("betaUseWeb").checked,context:{memory:memory.context(styleExamples),fixedRules:{catalogMode:el("catalogNumberFullTitle").checked?"title":el("catalogNumberWithSuffix").checked?"number":"off",catalogSuffix:el("catalogNumberSuffix").value,lockedParameterIds:state.requiredParameters.filter(p=>isCatalogNumberParameter(normalizeText(p.name))).map(p=>p.id)},selectedVehicleId:selected?.id||"",vehicles:[...(selected?[selected]:[]),...state.vehicles.filter(v=>v.id!==selected?.id)].slice(0,100).map(v=>({id:v.id,manufacturer:v.manufacturer,short:v.short,full:v.full})),categoryId:state.categoryId,categories:[...categoryInput.options].filter(o=>/^\d+$/.test(o.value)).slice(0,100).map(o=>({id:o.value,name:o.textContent})),parameters:state.requiredParameters.slice(0,80).map(p=>({id:p.id,name:p.name,type:p.type,multiple:p.restrictions?.multipleChoices===true,dictionary:p.dictionary?.slice(0,300)})),current:{title:titleInput.value,partNumber:partNumber.value,pricePLN:priceInput.value,description:state.descriptionText}}});
@@ -148,7 +148,7 @@
           status("Rozpoznano czesc. Pobieram kategorie i analizuje jej parametry...");
           clearTimeout(categoryLookupTimer);await loadAllegroCategory(data.proposal.partName);
           if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
-          if(state.categoryId)data=await analyze(buildPayload());
+          if(state.categoryId){styleExamples=await memory.loadStyle(false,controller.signal);data=await analyze(buildPayload());}
         }
         proposal = { id: product.id, values: data.proposal };product.betaAIEvidence=data.proposal.evidence||[];product.betaAIModel=data.model||"";showProposal();
         if(el("betaFillEmpty").checked)applyProposal(true);

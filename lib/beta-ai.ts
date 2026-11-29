@@ -16,7 +16,8 @@ function context(raw:Data){
  const examples=Array.isArray(memory.styleExamples)?memory.styleExamples:[];
  if(examples.length>3||examples.some(e=>!e||typeof e!=="object"))throw Error("input");
  const withoutVin=(value:string)=>value.replace(/\b[A-HJ-NPR-Z0-9]{17}\b/gi,"[VIN pominiety]");
- const styleExamples=examples.map((e:Data)=>({id:clean(e.id,30),title:withoutVin(clean(e.title,200)),description:withoutVin(clean(e.description,2500))}));
+ const categoryId=clean(source.categoryId,100);
+ const styleExamples=examples.filter((e:Data)=>/^\d{1,30}$/.test(categoryId)&&e.categoryId===categoryId).map((e:Data)=>({id:clean(e.id,30),categoryId,title:withoutVin(clean(e.title,200)),description:withoutVin(clean(e.description,2500))}));
  const explicitLocks=(Array.isArray(rules.lockedParameterIds)?rules.lockedParameterIds:[]).slice(0,80).filter((id:unknown)=>typeof id==="string"&&parameterRows.some(p=>p.id===id)) as string[];
  const catalogLocks=parameterRows.filter(p=>/numer (katalogowy|czesci)/.test(p.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""))).map(p=>p.id);
  const fixedRules={catalogMode:["title","number","off"].includes(rules.catalogMode)?rules.catalogMode:"title",catalogSuffix:Array.from(clean(rules.catalogSuffix,20)).slice(0,10).join(""),lockedParameterIds:[...new Set([...explicitLocks,...catalogLocks])]};

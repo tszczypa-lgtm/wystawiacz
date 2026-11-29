@@ -478,6 +478,21 @@ export async function handleAllegroApi(request: Request, env: Env): Promise<Resp
         });
         return json({ offers, totalCount: data.totalCount, count: offers.length, limit, offset, fetchedAt: new Date().toISOString() });
       }
+      if (path === "/style-examples") {
+        const categoryId = url.searchParams.get("categoryId") || "";
+        if (!/^\d{1,30}$/.test(categoryId) || [...url.searchParams.keys()].some(key => key !== "categoryId") || url.searchParams.getAll("categoryId").length !== 1) throw new ApiError(400, "Wybierz kategorie wzorcow opisu.");
+        const list = await remote(`/sale/offers?category.id=${categoryId}&publication.status=ACTIVE&limit=3`, { signal: AbortSignal.timeout(10000) });
+        if (!Array.isArray(list.offers) || list.offers.length > 3) throw new ApiError(502, "Nie potwierdzono listy wzorcow kategorii.");
+        const offers = [];
+        // The seller's assortment is the ownership boundary; never accept caller-supplied offer IDs.
+        for (const item of list.offers) {
+          if (!item || typeof item.id !== "string" || !/^\d{1,30}$/.test(item.id)) throw new ApiError(502, "Nieprawidlowy wzorzec oferty.");
+          const offer = await remote(`/sale/product-offers/${item.id}`, { signal: AbortSignal.timeout(10000) });
+          if ((offer.category as { id?: string } | undefined)?.id !== categoryId) continue;
+          offers.push({ id: item.id, name: offer.name, category: { id: categoryId }, description: offer.description });
+        }
+        return json({ categoryId, offers });
+      }
       if (path === "/own-offers") {
         const number = url.searchParams.get("number") || "";
         if (!/^[A-Z0-9 .\/-]{3,40}$/i.test(number) || !/\d/.test(number)) throw new ApiError(400, "Wpisz numer czesci.");
