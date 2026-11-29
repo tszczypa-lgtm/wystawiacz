@@ -15,7 +15,8 @@ function load(file) {
 }
 const { handleBetaApi } = load(path.join(root, "lib/beta-api.ts"));
 const originalFetch = globalThis.fetch;
-let admin = true, suspended = false, user = 1, calls = [], invalid = false, providerError = null;
+let admin = true, suspended = false, user = 1, calls = [], invalid = false, providerError = null, queued = false, customProposal = null;
+const proposal = () => ({partName:"Pompa ABS",partNumber:"1234567",side:null,conditionNotes:null,pricePLN:invalid?"-10":"200",location:"B3",description:null,vehicleId:null,categoryId:null,parameters:[],evidence:["partName","partNumber","pricePLN","location"].map(field=>({field,source:"comment",detail:"Komentarz sprzedawcy",url:null})),warnings:["Sprawdz numer czesci"],questions:[]});
 const owner = () => `00000000-0000-0000-0000-${String(user).padStart(12, "0")}`;
 const env = { SUPABASE_SERVICE_ROLE_KEY: "db-key", BETA_AI_ENABLED: "true", OPENAI_API_KEY: "fixture-secret" };
 const request = (path, method = "GET", body, origin = true) => new Request(`https://beta.test/api/beta${path}`, { method, headers: { Authorization: "Bearer fixture", ...(origin ? { Origin: "https://beta.test" } : {}), ...(typeof body === "string" ? { "Content-Type": "application/json" } : {}) }, body });
@@ -25,15 +26,21 @@ globalThis.fetch = async (input, options = {}) => {
   if (url.pathname.includes("customer_accounts")) return Response.json([{ owner_id: owner(), suspended, company: {} }]);
   if (url.pathname.includes("account_admins")) return Response.json(admin ? [{ owner_id: owner() }] : []);
   assert.equal(url.origin, "https://api.openai.com"); calls.push({ url, options });
-  assert.equal(options.method, "POST"); assert.equal(new Headers(options.headers).get("Authorization"), "Bearer fixture-secret");
+  assert.equal(new Headers(options.headers).get("Authorization"), "Bearer fixture-secret");
   if (providerError) {
     if (providerError.timeout) throw new DOMException("fixture-secret", "TimeoutError");
     return providerError.html ? new Response("<html>fixture-secret</html>", { status: providerError.status }) : Response.json({ error: { code: providerError.code, message: "fixture-secret: private comment" } }, { status: providerError.status, headers: { "x-request-id": "req_fixture_123" } });
   }
   if (url.pathname.endsWith("/transcriptions")) return Response.json({ text: "Pompa ABS, numer 1234567, cena 200 zl." });
-  const inputBody = JSON.parse(options.body);
-  assert.equal(inputBody.store, false); assert.equal(inputBody.response_format.json_schema.strict, true); assert.ok(!inputBody.tools);
-  return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ partName: "Pompa ABS", partNumber: "1234567", side: null, conditionNotes: null, pricePLN: invalid ? "-10" : "200", location: "B3", warnings: ["Sprawdz numer czesci"] }) } }] });
+  if(options.method==="POST"){
+    const inputBody = JSON.parse(options.body);
+    assert.equal(inputBody.model,"gpt-6.2-astra");assert.equal(inputBody.reasoning.effort,"high");
+    assert.equal(inputBody.background,true);assert.equal(inputBody.store,true);assert.equal(inputBody.text.format.strict,true);
+    const context=JSON.parse(inputBody.input);
+    assert.deepEqual(inputBody.tools,context.useWeb?[{type:"web_search",search_context_size:"medium"}]:undefined);
+    if(queued)return Response.json({id:"resp_fixture",status:"in_progress"});
+  }else{assert.equal(options.method,"GET");assert.equal(url.pathname,"/v1/responses/resp_fixture");assert.equal(options.body,undefined);}
+  return Response.json({status:"completed",output:[{type:"web_search_call",action:{sources:[{url:"https://example.com/part"}]}},{type:"message",content:[{type:"output_text",text:JSON.stringify(customProposal||proposal()),annotations:[]}]}]});
 };
 try {
   assert.equal((await handleBetaApi(new Request("https://beta.test/api/beta/status"), env)).status, 401);
@@ -49,7 +56,8 @@ try {
   assert.equal(response.status, 200); assert.equal((await response.json()).proposal.pricePLN, "200");
   invalid = true; user++; assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "Pompa" })), env)).status, 502); invalid = false;
   user++; assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "" })), env)).status, 400);
-  assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "x".repeat(20000) })), env)).status, 413);
+  assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "x".repeat(20000) })), env)).status, 400);
+  assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "x".repeat(270000) })), env)).status, 413);
   user++;
   const form = new FormData(); form.set("audio", new Blob(["mock recording"], { type: "audio/webm" }), "voice.webm");
   assert.equal((await handleBetaApi(request("/transcribe", "POST", form), env)).status, 200);
@@ -83,6 +91,23 @@ try {
   const timeout = await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "Pompa" })), env);
   assert.equal(timeout.status, 504); assert.equal((await timeout.json()).errorCode, "provider_timeout");
   providerError = null;
+  user++;queued=true;
+  const payload={comment:"Pompa ABS 1234567",context:{vehicles:[{id:"car1",full:"Volkswagen Golf VII WVWZZZ1KZAW000001",privateSecret:"do-not-send"}],categories:[{id:"123",name:"Pompy"}],parameters:[{id:"p1",name:"Strona",type:"dictionary",dictionary:[{id:"left",value:"lewa"}]}]}};
+  const task=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(payload)),env)).json();
+  assert.equal(task.pending,true);assert.ok(task.job);const count=calls.length;
+  assert.ok(!JSON.parse(calls.at(-1).options.body).input.includes("do-not-send"));
+  assert.ok(!JSON.parse(calls.at(-1).options.body).input.includes("WVWZZZ1KZAW000001"));
+  const polled=await handleBetaApi(request("/suggest","POST",JSON.stringify({...payload,job:task.job})),env);
+  assert.equal(polled.status,200);assert.equal(calls.length,count+1);assert.equal(calls.at(-1).options.method,"GET");
+  for(const changed of [{...payload,job:task.job+"x"},{...payload,comment:"zmiana",job:task.job}])assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify(changed)),env)).status,409);
+  user++;assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify({...payload,job:task.job})),env)).status,409);
+  queued=false;customProposal={...proposal(),vehicleId:"car1",categoryId:"123",parameters:[{id:"p1",values:[],valueIds:["left"]},{id:"p1",values:[],valueIds:["fake"]},{id:"unknown",values:["x"],valueIds:[]}],description:"Verified web description",evidence:[...proposal().evidence,{field:"vehicleId",source:"vehicle",detail:"Selected car",url:null},{field:"categoryId",source:"comment",detail:"Pump",url:null},{field:"parameter:p1",source:"comment",detail:"Left",url:null},{field:"description",source:"web",detail:"Injected URL",url:"https://not-returned.example/part"}]};
+  user++;const grounded=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(payload)),env)).json();
+  assert.equal(grounded.proposal.description,null,"Unreturned web citations cannot ground a field");
+  assert.equal(grounded.proposal.vehicleId,"car1");assert.deepEqual(grounded.proposal.parameters,[{id:"p1",values:[],valueIds:["left"]}]);
+  customProposal.vehicleId="other-account-car";user++;assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify(payload)),env)).status,502);
+  customProposal=null;user++;assert.equal((await handleBetaApi(request("/suggest","POST","null"),env)).status,400);
+  user++;assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify({comment:"Pompa",useWeb:false})),env)).status,200);
   assert.ok(calls.every(call => call.url.hostname === "api.openai.com"), "AI has no Allegro or workspace mutation capability");
   console.log("Beta API: admin-only access, kill switches, CSRF, size/rate limits, schema validation, audio and no listing mutations passed. Provider calls mocked.");
 } finally { globalThis.fetch = originalFetch; }

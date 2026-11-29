@@ -7,7 +7,7 @@
 - Beta i stabilna wersja maja osobne pliki UI i dane, ale obecnie sa budowane i wdrazane razem w tym samym Workerze Cloudflare. Nie jest to osobny serwer staging. Nowy backend obsluguje tylko `/api/beta/*`; istniejace trasy nie sa przepisywane.
 - BETA_ENABLED=false wylacza dostep do strony przez panel i operacje backendu bety. Zmienne nie trzeba dodawac, aby administrator mogl przygotowywac lokalnie zdjecia i komentarze.
 - Beta nie publikuje ofert. Przyciski publikacji sa zablokowane; dodatkowa oslonka fetch blokuje wszystkie mutacje `/api/allegro/*`, w tym upload i rozlaczenie konta. Do polaczenia sluzy panel Allegro.
-- Osobny backend AI nie wywoluje Allegro, nie modyfikuje sesji, nie udostepnia modelowi narzedzi. Osoba z dostepem administratora nadal ma swoje zwykle uprawnienia Allegro w stabilnym programie; blokada bety nie oznacza zmiany zakresow istniejacego tokena OAuth.
+- Osobny backend AI nie wywoluje Allegro i nie modyfikuje sesji. Model ma tylko publiczne wyszukiwanie internetowe, bez narzedzi zapisu/publikacji. Osoba z dostepem administratora nadal ma swoje zwykle uprawnienia Allegro w stabilnym programie; blokada bety nie oznacza zmiany zakresow istniejacego tokena OAuth.
 
 ## Zdjecia i aukcje
 
@@ -38,17 +38,21 @@
 - Odtwarzanie, pobieranie, zgoda i przyciski AI sa schowane pod AI i nagranie. Opcja Po nagraniu przepisz komentarz i przygotuj pola AI uruchamia oba kroki po zatrzymaniu, tylko przy wlaczonym AI i zaznaczonej zgodzie. Wynik nadal wymaga przegladu/zatwierdzenia pol.
 - Aby wlaczyc zdalna transkrypcje i propozycje, ustaw serwerowe BETA_AI_ENABLED=true oraz OPENAI_API_KEY. Klucz pozostaje sekretem, nigdy w publicznych assetach. Nie wlaczamy platnych wywolan automatycznie przy wdrozeniu.
 - Status AI dostepne oznacza tylko obecna konfiguracje, nie sprawdza waznosci klucza ani budzetu. Bledy dostawcy pokazuja etap, HTTP, dozwolony kod bledu i bezpieczny x-request-id. Log beta_ai_provider_error zawiera tylko te metadane, bez surowej odpowiedzi, komentarza i klucza. Rozrozniamy klucz, uprawnienia, model, budzet, limit zapytan, format i timeout. Nie ponawiamy platnych wywolan automatycznie.
-- Domyslne modele: gpt-4o-mini-transcribe (audio), gpt-4.1-mini (ustrukturyzowany tekst). Modele i dostepnosc trzeba okresowo weryfikowac. Wywolania API moga byc platne.
-- Przed wyslaniem trzeba zaznaczyc zgode w UI. Wysylamy tylko wybrane audio lub komentarz, nigdy zdjecia, profil klienta ani cala sesje. Backend sprawdza admina, zawieszenie konta i Origin.
-- Transkrypcje trzeba sprawdzic, zwlaszcza numer czesci. Propozycje AI wymagaja zaznaczenia pol i klikniecia Zastosuj. Pola juz wypelnione nie sa domyslnie zaznaczone; ich zastapienie wymaga potwierdzenia.
-- AI proponuje nazwe/strone, numer, stan/uszkodzenia, podana cene PLN i notatke o polce/regale. Nie potwierdza kompatybilnosci, sprawnosci ani rynkowej ceny. Stan w domyslnym opisie bety to "do sprawdzenia", nie automatyczne "100% sprawna".
+- Domyslne modele: gpt-4o-mini-transcribe (audio), gpt-6.2-astra z reasoning high (pola). Opcjonalna serwerowa zmienna BETA_AI_MODEL zmienia model pol bez zmiany kodu; musi obslugiwac Responses API, background, structured outputs i web_search. Brak dostepu jest widocznym bledem, bez cichego przejscia na slaby model. Nie obiecujemy identycznych odpowiedzi jak w rozmowie z Codex ani nieomylnosci.
+- Przed wyslaniem trzeba zaznaczyc zgode w UI. Wysylamy wybrane audio ALBO komentarz i ograniczony kontekst: biezace pola, do 100 aut z listy SESJI BETY (wybrane pierwsze), do 100 kategorii i 80 definicji parametrow z maks. 300 wartosciami slownika. Nie pobieramy historii stabilnego Wystawiacza. Nie wysylamy zdjec, danych konta ani pozostalych aukcji/nagran. VIN w opisie auta jest maskowany; nie wpisuj danych klientow i hasel w komentarzu. Backend sprawdza admina, zawieszenie konta i Origin.
+- Domyslnie zaznaczone Wypelniaj puste pola uzupelnia szkic po analizie. Istniejaca cena, nazwa, opis, auto i parametry pozostaja bez zmian. Pozostale propozycje mozna zastosowac zaznaczajac pola; zastapienie wpisanych danych wymaga potwierdzenia. Wylaczenie opcji zostawia wszystkie propozycje do recznego przegladu. Transkrypcje i numer trzeba sprawdzic.
+- AI proponuje nazwe/strone, pelny numer z myslnikami, opis, stan z komentarza, podana cene PLN, polke, auto z listy, kategorie i parametry z rzeczywistych slownikow formularza. ID spoza dostarczonych list sa odrzucane. Gdy szkic nie ma kategorii i Allegro jest polaczone, rozpoznana nazwa sluzy do odczytu kategorii, potem druga analiza uzupelnia jej parametry (dodatkowy koszt API). Zmiana kategorii wymaga ponownej analizy jej nowych parametrow.
+- Internet jest domyslnie wlaczony; mozna go odznaczyc. Model szuka publicznych informacji po pelnym numerze z sufiksem. Fakty internetowe musza miec URL rzeczywiscie zwrocony przez wyszukiwarke. Zrodla, uzasadnienia, konflikty i pytania sa pod propozycjami. Ceny sprzedawcy, stanu i polki nie bierzemy z obcych aukcji. Wybrane auto nie dowodzi kompatybilnosci; AI nie powinno deklarowac sprawnosci, przebiegu ani rocznika dawcy na podstawie cudzej oferty. Niepewne pola pozostaja puste, zamiast wymyslania roku.
 - Lokalizacja z komentarza nie zmienia adresu nadania przesylek. Propozycje nie publikuja ofert.
-- Limity: 6 zadan/min na admina w danej instancji Workera, 6000 znakow komentarza, 8 MB audio, timeout 60 s. Limit pamieciowy nie jest globalnym limitem kosztowym; ustaw osobny budzet/progi alarmowe u dostawcy przed wlaczeniem AI.
-- Anulowanie oczekiwania w UI nie gwarantuje przerwania naliczania kosztu juz przyjetego zadania przez dostawce. Nie ma automatycznych ponowien AI.
+- Limity: 6 nowych zadan/min na admina w danej instancji Workera, 30 odczytow/min, 6000 znakow komentarza, 256 KiB kontekstu, 8 MB audio. Model ma maks. 3 wywolania narzedzi i 8192 tokeny odpowiedzi wraz z rozumowaniem na analize. Limit pamieciowy nie jest globalnym limitem kosztowym; ustaw osobny budzet/progi alarmowe u dostawcy przed wlaczeniem AI.
+- Analiza Responses API dziala w tle (background, store:true), co oznacza przechowywanie danych u OpenAI, a nie tryb zero retention. UI odczytuje to samo zadanie; podpisany token jest przypisany do wlasciciela i kontekstu, wygasa po 30 min. Jest zapisywany lokalnie przy aukcji. Anulowanie oczekiwania nie anuluje zadania ani kosztu; ponowne klikniecie przy niezmienionych danych odczytuje zapamietane zadanie. Po zmianie danych lub wygasnieciu nowa analiza jest platna. Jesli pierwsza odpowiedz sie zgubi przed otrzymaniem ID, nie mozemy odzyskac tego zadania. Brak automatycznego ponawiania platnego POST.
 
 Dokumentacja implementacji OpenAI:
 - https://developers.openai.com/api/docs/guides/speech-to-text
 - https://developers.openai.com/api/docs/guides/structured-outputs
+- https://developers.openai.com/api/docs/models/gpt-6.2-astra
+- https://developers.openai.com/api/docs/guides/tools-web-search
+- https://developers.openai.com/api/docs/guides/background
 
 ## Weryfikacja
 

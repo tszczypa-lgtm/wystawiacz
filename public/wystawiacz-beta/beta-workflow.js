@@ -9,6 +9,10 @@
   storage.innerHTML = '<button id="betaSave" type="button">Zapisz bete lokalnie</button><button id="betaRestore" type="button" hidden>Przywroc zapis bety</button><small id="betaStorageStatus" class="beta-status" role="status"></small>';
   document.querySelector(".session-actions").append(storage);
   const el = id => document.getElementById(id);
+  el("betaConsent").nextElementSibling.textContent="Zgadzam sie wyslac komentarz, dane wybranego auta/listy aut i widoczne pola do OpenAI oraz wyszukiwac publiczne informacje o czesci. Bez zdjec i nagran innych aukcji. Nie wpisuj danych klientow ani hasel. API jest platne; analiza w tle jest przechowywana u dostawcy.";
+  const intelligence=document.createElement("div");intelligence.className="beta-actions";
+  intelligence.innerHTML='<label><input id="betaUseWeb" type="checkbox" checked> Internet</label><label><input id="betaFillEmpty" type="checkbox" checked> Wypelniaj puste pola</label>';
+  el("betaSuggest").before(intelligence);el("betaSuggest").textContent="AI: wypelnij pola";
   const modeSwitch = document.createElement("div"); modeSwitch.className = "beta-mode-switch"; modeSwitch.setAttribute("role", "group"); modeSwitch.setAttribute("aria-label", "Tryb pracy");
   modeSwitch.innerHTML = '<span>Tryb pracy</span><button id="betaModeStandard" type="button" aria-pressed="true">Standardowy</button><button id="betaModeAI" type="button" aria-pressed="false">AI / separatory</button><button id="betaModeApp" type="button" disabled title="Import z aplikacji telefonu nie jest jeszcze dostepny">Z aplikacji - wkrotce</button>';
   document.querySelector(".photos-card .card-heading").before(modeSwitch);
@@ -52,6 +56,7 @@
     el("betaSuggest").disabled = !aiAvailable || !product || !el("betaComment").value.trim() || recording || pending;
     el("betaDownloadAudio").disabled = !product || !recordings.has(activeProductId);
     el("betaCancelAI").disabled = !pending;
+    el("betaUseWeb").disabled = el("betaFillEmpty").disabled = pending;
     el("betaModeStandard").disabled = el("betaModeAI").disabled = recording || pending || Boolean(qrControl?.busy);
     qrControl?.refresh();
     document.querySelectorAll("#publishCurrentButton,#publishSelectedProducts,[data-publish-product-id]").forEach(button => { button.disabled = true; button.title = "Publikacja w becie jest zablokowana"; });
@@ -118,8 +123,31 @@
         if (product.betaComment && !confirm("Zastapic obecny komentarz transkrypcja nagrania?")) { status("Komentarz pozostawiono bez zmian."); return false; }
         product.betaComment = data.text; el("betaComment").value = data.text; status("Przepisano nagranie. Sprawdz szczegolnie numer czesci, potem kliknij AI: przygotuj pola."); schedule();
       } else {
-        const data = await ai("suggest", JSON.stringify({ comment: el("betaComment").value }), "application/json");
-        proposal = { id: product.id, values: data.proposal }; showProposal(); status("Sprawdz propozycje i zaznacz pola do uzupelnienia. AI nie sprawdza kompatybilnosci ani cen na Allegro.");
+        const selected=getSelectedVehicle();
+        const buildPayload=()=>({comment:el("betaComment").value,useWeb:el("betaUseWeb").checked,context:{selectedVehicleId:selected?.id||"",vehicles:[...(selected?[selected]:[]),...state.vehicles.filter(v=>v.id!==selected?.id)].slice(0,100).map(v=>({id:v.id,manufacturer:v.manufacturer,short:v.short,full:v.full})),categoryId:state.categoryId,categories:[...categoryInput.options].filter(o=>/^\d+$/.test(o.value)).slice(0,100).map(o=>({id:o.value,name:o.textContent})),parameters:state.requiredParameters.slice(0,80).map(p=>({id:p.id,name:p.name,type:p.type,multiple:p.restrictions?.multipleChoices===true,dictionary:p.dictionary?.slice(0,300)})),current:{title:titleInput.value,partNumber:partNumber.value,pricePLN:priceInput.value,description:state.descriptionText}}});
+        async function analyze(payload){
+        const inputKey=JSON.stringify(payload);let job=product.betaAIJob?.inputKey===inputKey&&product.betaAIJob.expires>Date.now()?product.betaAIJob.job:undefined;
+        let data=await ai("suggest",JSON.stringify({...payload,...(job?{job}:{})}),"application/json");
+        const started=Date.now();
+        while(data.pending){
+          job=data.job;product.betaAIJob={job,inputKey,expires:Date.now()+1800000};schedule();status(data.message||"AI analizuje dane i internet...");
+          if(Date.now()-started>600000)throw new Error("Analiza nadal trwa. Kliknij AI ponownie, aby sprawdzic to samo zadanie; nie wysylamy go drugi raz.");
+          await new Promise((resolve,reject)=>{const signal=controller.signal,onAbort=()=>{clearTimeout(timer);reject(new DOMException("Anulowano","AbortError"));},timer=setTimeout(()=>{signal.removeEventListener("abort",onAbort);resolve();},Math.max(3,Math.min(15,data.retryAfter||5))*1000);signal.addEventListener("abort",onAbort,{once:true});});
+          data=await ai("suggest",JSON.stringify({...payload,job}),"application/json");
+        }
+        delete product.betaAIJob;
+        return data;
+        }
+        let data=await analyze(buildPayload());
+        if(!state.categoryId&&data.proposal.partName&&state.allegroConnected){
+          status("Rozpoznano czesc. Pobieram kategorie i analizuje jej parametry...");
+          clearTimeout(categoryLookupTimer);await loadAllegroCategory(data.proposal.partName);
+          if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
+          if(state.categoryId)data=await analyze(buildPayload());
+        }
+        proposal = { id: product.id, values: data.proposal };product.betaAIEvidence=data.proposal.evidence||[];product.betaAIModel=data.model||"";showProposal();
+        if(el("betaFillEmpty").checked)applyProposal(true);
+        schedule();status(`AI przeanalizowalo komentarz, auta i dostepne zrodla. ${el("betaFillEmpty").checked?"Uzupelniono dostepne puste pola. ":""}Sprawdz propozycje i ostrzezenia ponizej. Niczego nie wystawiono.`);
       }
       return true;
     } catch (error) { status(error.name === "AbortError" ? "Anulowano oczekiwanie. Pola pozostaly bez zmian." : error.message, true); return false; }
@@ -134,9 +162,11 @@
       { id: "title", label: "Nazwa i strona", value: name, current: titleInput.value, empty: !titleInput.value.trim() || /^Czesc \d+$/.test(titleInput.value) },
       { id: "number", label: "Numer czesci", value: values.partNumber, current: partNumber.value, empty: !partNumber.value.trim() },
       { id: "price", label: "Twoja cena PLN", value: values.pricePLN, current: priceInput.value, empty: !priceInput.value.trim() },
-      { id: "notes", label: "Stan / uszkodzenia w opisie", value: values.conditionNotes, current: state.descriptionText, empty: !state.descriptionManuallyEdited },
+      { id: "notes", label: "Opis czesci", value: values.description||values.conditionNotes, current: state.descriptionText, empty: !state.descriptionText.trim()||state.descriptionText.trim()==="{{TYTUL}}\n\nCzesc uzywana. Stan do sprawdzenia.\n\n{{AUTO}}" },
+      { id: "vehicle", label: "Samochod z Twojej listy", value: state.vehicles.find(v=>v.id===values.vehicleId)?.full, current: getSelectedVehicle()?.full, empty: !state.selectedVehicleId },
+      { id: "category", label: "Kategoria Allegro", value: [...categoryInput.options].find(o=>o.value===values.categoryId)?.textContent, current:state.categoryId, empty:!state.categoryId },
       { id: "location", label: "Lokalizacja magazynowa (notatka)", value: values.location, current: current()?.betaLocation || "", empty: !current()?.betaLocation }
-    ].filter(field => typeof field.value === "string" && field.value.trim());
+    ].concat((values.parameters||[]).flatMap(p=>{const definition=state.requiredParameters.find(d=>d.id===p.id);if(!definition)return[];const current=state.parameterValues[p.id];return[{id:`parameter:${p.id}`,label:definition.name,value:(p.valueIds?.length?p.valueIds.map(id=>definition.dictionary?.find(d=>d.id===id)?.value||id):p.values).join(", "),current,empty:!current||Array.isArray(current)&&!current.length}];})).filter(field => typeof field.value === "string" && field.value.trim());
   }
   function showProposal() {
     const box = el("betaProposal"); box.replaceChildren(); box.hidden = false;
@@ -147,22 +177,32 @@
       label.append(checkbox, text); box.append(label);
     }
     const warning = document.createElement("p"); warning.textContent = ["Numer i stan czesci wymagaja Twojego sprawdzenia.", ...(proposal.values.warnings || [])].join("\n"); box.append(warning);
+    for(const question of proposal.values.questions||[]){const text=document.createElement("p");text.textContent=`Do wyjasnienia: ${question}`;box.append(text);}
+    const evidence=document.createElement("details"),heading=document.createElement("summary");heading.textContent="Dlaczego AI tak uzupelnilo / zrodla";evidence.append(heading);
+    for(const item of proposal.values.evidence||[]){const row=document.createElement("p");row.textContent=`${item.field} (${item.source}): ${item.detail} `;if(item.source==="web"&&item.url){try{const url=new URL(item.url);if(url.protocol==="https:"&&!url.username&&!url.password){const link=document.createElement("a");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Zrodlo";row.append(link);}}catch{}}evidence.append(row);}box.append(evidence);
     const apply = document.createElement("button"); apply.type = "button"; apply.textContent = "Zastosuj zaznaczone propozycje"; apply.onclick = applyProposal; box.append(apply);
   }
-  function applyProposal() {
-    if (!proposal || proposal.id !== activeProductId || !writable()) return;
+  function applyProposal(automatic=false) {
+    automatic=automatic===true;
+    if (!proposal || proposal.id !== activeProductId || !ready || recording || qrControl?.busy || !automatic&&!writable()) return;
     const chosen = new Set([...el("betaProposal").querySelectorAll("input:checked")].map(input => input.dataset.betaField));
-    const fields = proposalFields(proposal.values).filter(field => chosen.has(field.id));
+    const fields = proposalFields(proposal.values).filter(field => chosen.has(field.id)&&(!automatic||field.empty));
+    if(automatic){chosen.clear();fields.forEach(field=>chosen.add(field.id));}
     if (!fields.length) { status("Zaznacz pola do uzupelnienia.", true); return; }
-    if (fields.some(field => !field.empty) && !confirm("Zastapic zaznaczone, juz wypelnione pola propozycjami AI?")) return;
+    if (!automatic&&fields.some(field => !field.empty) && !confirm("Zastapic zaznaczone, juz wypelnione pola propozycjami AI?")) return;
     const values = proposal.values, product = current();
     if (chosen.has("title")) { titleInput.value = [[values.partName, values.side].filter(Boolean).join(" "), getSelectedVehicle()?.short].filter(Boolean).join(" "); state.appendedPartNumber = ""; titleInput.dispatchEvent(new Event("input", { bubbles: true })); }
     if (chosen.has("number")) { partNumber.value = values.partNumber; partNumber.dispatchEvent(new Event("input", { bubbles: true })); }
     else if (chosen.has("title")) appendPartNumberToTitle();
     if (chosen.has("price")) priceInput.value = values.pricePLN.replace(",", ".");
-    if (chosen.has("notes")) { descriptionTextInput.value = `{{TYTUL}}\n\n${values.conditionNotes}\n\n{{AUTO}}`; state.descriptionFullLayout = true; descriptionTextInput.dispatchEvent(new Event("input", { bubbles: true })); }
+    if (chosen.has("notes")) { descriptionTextInput.value = `{{TYTUL}}\n\n${values.description||values.conditionNotes}\n\n{{AUTO}}`; state.descriptionFullLayout = true; descriptionTextInput.dispatchEvent(new Event("input", { bubbles: true })); }
+    if(chosen.has("vehicle")&&state.vehicles.some(v=>v.id===values.vehicleId))useVehicle(values.vehicleId);
+    const categoryChanged=chosen.has("category")&&state.categoryId!==values.categoryId;
+    if(categoryChanged){categoryInput.value=values.categoryId;categoryInput.dispatchEvent(new Event("change",{bubbles:true}));}
+    if(!categoryChanged)for(const p of values.parameters||[])if(chosen.has(`parameter:${p.id}`)&&state.requiredParameters.some(d=>d.id===p.id)){const definition=state.requiredParameters.find(d=>d.id===p.id),items=definition.type==="dictionary"?p.valueIds:p.values;if(items?.length)state.parameterValues[p.id]=definition.restrictions?.multipleChoices?items:items[0];}
+    renderRequiredParameters();
     if (chosen.has("location")) product.betaLocation = values.location;
-    saveActiveProductDraft(); updateSummary(); clearProposal(); schedule(); status("Uzupelniono zaznaczone pola. Sprawdz tytul, numer i opis. Niczego nie wystawiono.");
+    saveActiveProductDraft(); updateSummary(); if(automatic)showProposal();else clearProposal(); schedule(); status("Uzupelniono zaznaczone pola. Sprawdz tytul, numer i opis. Niczego nie wystawiono.");
   }
   function schedule() { dirty = true; if (!ready) return; clearTimeout(timer); timer = setTimeout(() => void save(), 900); }
   async function openDb() {

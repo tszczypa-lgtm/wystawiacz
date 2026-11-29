@@ -6,15 +6,24 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const root = new URL("../public/wystawiacz-beta/", import.meta.url);
 const requests = [];
-let aiCalls = 0, aiFailure = false;
+let aiCalls = 0, aiFailure = false, advancedAI = false, pendingAI = false;
+const aiPayloads=[];
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://fixture").pathname;
   if (path.startsWith("/api/")) {
     requests.push({ path, method: req.method });
     res.setHeader("Content-Type", "application/json");
     if (path === "/api/beta/status") { res.end(JSON.stringify({ allowed: true, aiEnabled: true })); return; }
+    if(path.endsWith("/matching-categories")){res.end(JSON.stringify({matchingCategories:[{id:"123",name:"Moduly PDC"}]}));return;}
+    if(path.endsWith("/category-path")){res.end(JSON.stringify({categories:[{id:"123",name:"Moduly PDC"}]}));return;}
+    if(path.endsWith("/category-parameters/123")){res.end(JSON.stringify({parameters:[{id:"fixture-side",name:"Strona",type:"dictionary",required:true,dictionary:[{id:"left",value:"lewa"}]}]}));return;}
     if (path === "/api/beta/transcribe") { aiCalls++; res.end(JSON.stringify({ text: "Pompa ABS 1234567 cena 200 zl, regal B3." })); return; }
-    if (path === "/api/beta/suggest") { aiCalls++; if (aiFailure) { res.statusCode = 502; res.end(JSON.stringify({ message: "OpenAI odrzucilo klucz API. Sprawdz sekret OPENAI_API_KEY. [pola; HTTP 401; invalid_api_key] Dane aukcji pozostaly bez zmian." })); return; } res.end(JSON.stringify({ proposal: { partName: "Pompa ABS", partNumber: "1234567", side: "lewy przod", conditionNotes: "Pekniety uchwyt, nie sprawdzono dzialania.", pricePLN: "200", location: "B3", warnings: ["Sprawdz numer"] } })); return; }
+    if (path === "/api/beta/suggest") {
+      let body="";for await(const chunk of req)body+=chunk;const payload=JSON.parse(body);aiPayloads.push(payload);
+      aiCalls++; if (aiFailure) { res.statusCode = 502; res.end(JSON.stringify({ message: "OpenAI odrzucilo klucz API. Sprawdz sekret OPENAI_API_KEY. [pola; HTTP 401; invalid_api_key] Dane aukcji pozostaly bez zmian." })); return; }
+      if(pendingAI&&!payload.job){res.end(JSON.stringify({pending:true,job:"fixture-job",retryAfter:3}));return;}
+      res.end(JSON.stringify({model:"fixture-model", proposal: { partName: "Pompa ABS", partNumber: advancedAI?"DV4T-15K866-BJ":"1234567", side: "lewy przod", conditionNotes: "Pekniety uchwyt, nie sprawdzono dzialania.", pricePLN: "200", location: "B3", warnings: ["Sprawdz numer"],...(advancedAI?{description:"Modul PDC. Uchwyt uszkodzony.",vehicleId:"car-fixture",parameters:[{id:"fixture-side",values:[],valueIds:["left"]}],evidence:[{field:"description",source:"web",detail:"Pelny numer",url:"https://example.com/part"}],questions:["Czy sprawdzono dzialanie?"]}:{}) } })); return;
+    }
     if (path === "/api/allegro/health") { res.end(JSON.stringify({ connected: false })); return; }
     res.statusCode = 409; res.end(JSON.stringify({ message: "Fixture: brak polaczenia" })); return;
   }
@@ -119,6 +128,7 @@ try {
   await page.locator("#betaTranscribe").click();
   await page.getByText(/Najpierw zaznacz zgode/).waitFor(); assert.equal(aiCalls, 0);
   await page.locator("#betaConsent").check();
+  await page.locator("#betaFillEmpty").uncheck();
   await page.locator("#betaTranscribe").click();
   await page.getByText(/Przepisano nagranie/).waitFor();
   aiFailure = true;
@@ -161,6 +171,36 @@ try {
   await page.locator("#productList .edit-button").nth(1).click();
   assert.equal(await page.locator("#betaComment").inputValue(), "Druga czesc");
   assert.ok(await page.locator("#betaAudio").isHidden());
+  advancedAI=true;pendingAI=true;
+  await page.evaluate(()=>{
+    state.vehicles=[{id:"car-fixture",manufacturer:"Ford",short:"Focus MK3",full:"Ford Focus MK3, rok 2015"}];
+    state.selectedVehicleId="car-fixture";
+    state.categoryId="123";categoryInput.innerHTML='<option value="123">Moduly PDC</option>';
+    state.requiredParameters=[{id:"fixture-side",name:"Strona",type:"dictionary",dictionary:[{id:"left",value:"lewa"}]}];state.parameterValues={};renderRequiredParameters();
+    priceInput.value="333";titleInput.value="Moja wlasna nazwa";descriptionTextInput.value="Moj opis. Stan do sprawdzenia.";descriptionTextInput.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  await page.locator("#betaAIDetails").evaluate(details=>{details.open=true;});
+  await page.locator("#betaConsent").check();
+  await page.locator("#betaFillEmpty").check();await page.locator("#betaComment").fill("Modul DV4T-15K866-BJ, cena 200 zl, pekniety uchwyt.");
+  await page.locator("#betaSuggest").click();
+  await page.waitForFunction(()=>document.querySelector("#partNumber").value==="DV4T-15K866-BJ",null,{timeout:10000}).catch(async error=>{console.error({status:await page.locator("#betaStatus").textContent(),errors,payload:aiPayloads.at(-1),number:await page.locator("#partNumber").inputValue()});throw error;});
+  await page.waitForFunction(()=>!document.querySelector("#betaSuggest").disabled);
+  assert.equal(aiPayloads.at(-1).job,"fixture-job","Pending analysis is polled rather than submitted again");
+  assert.equal(aiPayloads.at(-1).context.vehicles[0].id,"car-fixture");
+  assert.equal(aiPayloads.at(-1).context.parameters[0].dictionary[0].id,"left");
+  assert.equal(await page.locator("#priceInput").inputValue(),"333","Autofill never overwrites seller price");
+  assert.equal(await page.evaluate(()=>state.descriptionText),"Moj opis. Stan do sprawdzenia.","Placeholder substring inside a real description is not treated as empty");
+  assert.equal(await page.evaluate(()=>state.parameterValues["fixture-side"]),"left");
+  await page.locator("#betaProposal details").evaluate(details=>{details.open=true;});
+  assert.equal(await page.locator('#betaProposal a').getAttribute("href"),"https://example.com/part");
+  assert.match(await page.locator("#betaProposal").textContent(),/Czy sprawdzono/);
+  pendingAI=false;const beforeCategory=aiPayloads.length;
+  await page.evaluate(()=>{state.categoryId="";categoryInput.innerHTML="";state.requiredParameters=[];state.parameterValues={};state.allegroConnected=true;});
+  await page.locator("#betaSuggest").click();
+  await page.waitForFunction(()=>document.querySelector("#betaSuggest").disabled===false);
+  assert.equal(aiPayloads.length,beforeCategory+2,"Empty category triggers recognition, GET category/definitions and one parameter analysis");
+  assert.equal(aiPayloads.at(-1).context.parameters[0].id,"fixture-side");
+  assert.equal(await page.evaluate(()=>state.parameterValues["fixture-side"]),"left");
   const blocked = await page.evaluate(async () => {
     const results = [];
     for (const url of ["/api/allegro/product-offers", "/api/allegro/auth/logout", "/api/workspace/session"]) results.push((await fetch(url, { method: "POST", body: "{}" })).status);
