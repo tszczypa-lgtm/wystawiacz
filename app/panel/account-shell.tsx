@@ -13,7 +13,7 @@ export function AccountShell({ children, active }: { children: React.ReactNode; 
         <nav aria-label="Panel konta" className="flex flex-wrap gap-2 self-start md:grid md:[&>a]:min-h-11 md:[&>a]:px-3 md:[&>a]:py-2.5">
           {links.map(([href, label]) => <a key={href} href={href} aria-current={active === href ? "page" : undefined} className={`rounded-xl px-4 py-3 font-bold ${active === href ? "bg-[#ff5a00] text-white" : "bg-white/5 text-white/70 hover:bg-white/10"}`}>{label}</a>)}
           <AdminLink />
-          <a href="/panel/mobile" className="px-4 py-3 text-sm text-cyan-200">Aplikacja na telefon</a>
+          <a href="/telefon" className="px-4 py-3 text-sm text-cyan-200">Aplikacja na telefon / QR</a>
           <a href="/docs" className="px-4 py-3 text-sm text-white/55">Dokumentacja</a>
         </nav>
         <div className="min-w-0">{children}</div>

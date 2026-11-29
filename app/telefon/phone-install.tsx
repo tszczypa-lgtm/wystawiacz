@@ -1,0 +1,22 @@
+"use client";
+import {useEffect,useRef,useState} from "react";
+type InstallEvent=Event&{prompt:()=>Promise<void>;userChoice:Promise<{outcome:string}>};
+export function PhoneInstall(){
+ const canvas=useRef<HTMLCanvasElement>(null),[url,setUrl]=useState(""),[install,setInstall]=useState<InstallEvent>(),[iphone,setIphone]=useState(false),[standalone,setStandalone]=useState(false),[help,setHelp]=useState(false),[qrError,setQrError]=useState(false);
+ useEffect(()=>{
+  const link=location.origin+"/telefon";setUrl(link);setIphone(/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1));setStandalone(matchMedia("(display-mode: standalone)").matches||(navigator as Navigator&{standalone?:boolean}).standalone===true);
+  const offer=(event:Event)=>{event.preventDefault();setInstall(event as InstallEvent);};window.addEventListener("beforeinstallprompt",offer);
+  let active=true;const render=()=>{try{const factory=(window as unknown as {qrcode:(version:number,level:string)=>{addData:(value:string)=>void;make:()=>void;getModuleCount:()=>number;isDark:(y:number,x:number)=>boolean}}).qrcode;if(!active||!canvas.current)return;if(typeof factory!=="function")throw Error("QR");const code=factory(0,"M");code.addData(link);code.make();const count=code.getModuleCount(),margin=4,cell=6,target=canvas.current;target.width=target.height=(count+margin*2)*cell;target.style.width="240px";target.style.maxWidth="100%";target.style.height="auto";const context=target.getContext("2d")!;context.fillStyle="white";context.fillRect(0,0,target.width,target.height);context.fillStyle="black";for(let y=0;y<count;y++)for(let x=0;x<count;x++)if(code.isDark(y,x))context.fillRect((x+margin)*cell,(y+margin)*cell,cell,cell);target.dataset.ready="true";}catch{setQrError(true);}};
+  const script=document.createElement("script");script.src="/wystawiacz-beta/vendor/qrcode-1.4.4.js";script.onload=render;script.onerror=()=>setQrError(true);document.body.appendChild(script);
+  return()=>{active=false;window.removeEventListener("beforeinstallprompt",offer);script.remove();};
+ },[]);
+ const button="block rounded-xl border border-white/25 bg-[#17263d] px-5 py-4 text-center font-bold";
+ return <main className="min-h-screen bg-[#0d1117] px-5 py-8 text-white"><div className="mx-auto max-w-xl space-y-5"><h1 className="text-3xl font-black text-orange-400">Wystawiacz na telefon</h1><p>Lista czesci oraz przygotowanie zdjec i komentarzy do aukcji. To aplikacja webowa, bez sklepu i pliku APK.</p>
+  <div className="flex flex-col items-center gap-3 rounded-xl bg-white p-4 text-black"><canvas ref={canvas} aria-label="Kod QR do aplikacji na telefon"/>{qrError&&<p>Nie wygenerowano QR. Otworz adres ponizej.</p>}<a className="break-all underline" href={url||"/telefon"}>{url||"/telefon"}</a><small>Zeskanuj aparatem telefonu. Kod nie zawiera hasel ani tokenu konta.</small></div>
+  <a className={button} href="/panel/mobile/capture">Zdjecia i komentarze</a><a className={button} href="/panel/mobile">Moje czesci: szukaj i wycofuj</a>
+  {!standalone&&<button className={`${button} w-full bg-orange-600`} onClick={async()=>{if(install&&!iphone){try{await install.prompt();await install.userChoice;}finally{setInstall(undefined);}}setHelp(true);}}>Dodaj aplikacje do ekranu</button>}
+  {(iphone||help)&&<section className="space-y-3 rounded-xl border border-cyan-300/30 bg-[#14223a] p-4"><h2 className="font-bold">iPhone / iPad</h2><ol className="list-decimal space-y-2 pl-5"><li>Otworz ten adres w Safari, nie wewnatrz komunikatora lub aplikacji skanera QR.</li><li>Wybierz Udostepnij, potem Do ekranu poczatkowego. Jesli nie widzisz tej pozycji, rozwin liste i sprawdz Edytuj czynnosci.</li><li>Wlacz Otworz jako aplikacje, jezeli ta opcja jest dostepna, i wybierz Dodaj.</li><li>Uruchom ikone z ekranu. Moze byc wymagane ponowne logowanie w aplikacji.</li></ol><a className="text-sm underline" href="https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/ios" target="_blank" rel="noopener noreferrer">Instrukcja Apple</a></section>}
+  {!iphone&&<p className="text-sm">Android: menu Chrome → Zainstaluj aplikacje / Dodaj do ekranu glownego. Jesli przycisk nie pokazuje okna instalacji, uzyj menu przegladarki.</p>}
+  <p className="text-sm text-amber-100">Pierwsze otwarcie i synchronizacja wymagaja internetu. Zdjecia sa przechowywane na telefonie: pobierz paczki ZIP przed czyszczeniem danych witryny.</p><a className="block underline" href="/panel">Wroc do panelu komputera</a>
+ </div></main>;
+}

@@ -14,7 +14,7 @@
   intelligence.innerHTML='<label><input id="betaUseWeb" type="checkbox" checked> Internet</label><label><input id="betaFillEmpty" type="checkbox" checked> Wypelniaj puste pola</label>';
   el("betaSuggest").before(intelligence);el("betaSuggest").textContent="AI: wypelnij pola";
   const modeSwitch = document.createElement("div"); modeSwitch.className = "beta-mode-switch"; modeSwitch.setAttribute("role", "group"); modeSwitch.setAttribute("aria-label", "Tryb pracy");
-  modeSwitch.innerHTML = '<span>Tryb pracy</span><button id="betaModeStandard" type="button" aria-pressed="true">Standardowy</button><button id="betaModeAI" type="button" aria-pressed="false">AI / separatory</button><button id="betaModeApp" type="button" disabled title="Import z aplikacji telefonu nie jest jeszcze dostepny">Z aplikacji - wkrotce</button>';
+  modeSwitch.innerHTML = '<span>Tryb pracy</span><button id="betaModeStandard" type="button" aria-pressed="true">Standardowy</button><button id="betaModeAI" type="button" aria-pressed="false">AI / separatory</button><button id="betaModeApp" type="button" title="Import sesji, zdjec i komentarzy z telefonu">Z telefonu</button>';
   document.querySelector(".photos-card .card-heading").before(modeSwitch);
   window.BetaMode = "standard";
   try { if (window.BetaStorage.getItem("workflow-mode") === "ai") window.BetaMode = "ai"; } catch { /* The editor can still work without saved preferences. */ }
@@ -39,6 +39,7 @@
   function status(message, error = false) { el("betaStatus").textContent = message; el("betaStatus").classList.toggle("error", error); }
   function storageStatus(message, error = false) { el("betaStorageStatus").textContent = message; el("betaStorageStatus").classList.toggle("error", error); }
   function writable() { if (!ready) { status("Najpierw przywroc poprzedni zapis bety albo poczekaj na otwarcie pamieci.", true); return false; } if (recording || pending || qrControl?.busy) { status("Zakoncz nagranie lub przetwarzanie przed zmiana aukcji.", true); return false; } return true; }
+  el("betaModeApp").onclick=()=>{if(!writable())return;const importer=el("betaMobileImport");if(importer){importer.open=true;importer.scrollIntoView({behavior:"smooth",block:"start"});}};
   function sync() {
     const product = current();
     el("betaCurrent").textContent = product ? `Komentarz - aukcja ${state.products.indexOf(product) + 1}${product.betaLocation ? ` | Magazyn: ${product.betaLocation}` : ""}` : "Komentarz: wybierz aukcje z listy.";
@@ -58,7 +59,7 @@
     el("betaDownloadAudio").disabled = !product || !recordings.has(activeProductId);
     el("betaCancelAI").disabled = !pending;
     el("betaUseWeb").disabled = el("betaFillEmpty").disabled = pending;
-    el("betaModeStandard").disabled = el("betaModeAI").disabled = recording || pending || Boolean(qrControl?.busy);
+    el("betaModeStandard").disabled = el("betaModeAI").disabled = el("betaModeApp").disabled = recording || pending || Boolean(qrControl?.busy);
     qrControl?.refresh();
     memory.refresh();
     document.querySelectorAll("#publishCurrentButton,#publishSelectedProducts,[data-publish-product-id]").forEach(button => { button.disabled = true; button.title = "Publikacja w becie jest zablokowana"; });
@@ -288,7 +289,17 @@
   sessionSnapshot = function () { return { ...originalSnapshot(), betaSeparators: qrControl.snapshot() }; };
   restoreSessionPayload = async function (payload) { await originalRestore(payload); qrControl.restore(payload.betaSeparators); };
   window.BetaSession.snapshot = sessionSnapshot; window.BetaSession.restore = restoreSessionPayload;
-  window.BetaWorkflow = { save };
+  window.BetaWorkflow = { save, canEdit: writable,
+    async importCapture(sessionId,items){
+      if(!writable())throw Error("Najpierw przywroc zapis Bety lub zakoncz przetwarzanie.");
+      if(state.products.length+items.filter(item=>!state.products.some(product=>product.id===item.id)).length>2000)throw Error("Lista Bety przekroczylaby 2000 pozycji.");
+      for(const item of items){const existing=state.products.find(product=>product.id===item.id);if(existing&&existing.mobileCaptureSessionId!==sessionId)throw Error("Konflikt identyfikatora czesci. Niczego nie nadpisano.");for(const name of item.photoNames)if(state.products.some(product=>product.id!==item.id&&product.photoNames?.includes(name)))throw Error("Zdjecie jest juz przypisane do innej aukcji.");}
+      if(activeProductId)saveActiveProductDraft();
+      const settings=getFormProduct("defaults"),common={};for(const key of ["shippingRateId","shippingRateName","returnPolicyId","returnPolicyName","impliedWarrantyId","impliedWarrantyName","warrantyId","warrantyName","selectedVehicleId","descriptionVehicleFull","marketedBeforeGPSRObligation"])common[key]=settings[key];
+      for(const item of items){let product=state.products.find(value=>value.id===item.id);if(!product){product={...common,id:item.id,title:`Czesc ${state.products.length+1}`,enteredPartNumber:"",price:"",stock:1,stockUnit:"UNIT",categoryId:"",category:"",parameterValues:{},catalogProduct:null,catalogLinkRequested:false,photoNames:[],descriptionText:"{{TYTUL}}\n\nCzesc uzywana. Stan do sprawdzenia.\n\n{{AUTO}}",descriptionFullLayout:true,betaComment:item.comment,mobileCaptureSessionId:sessionId};state.products.push(product);}product.photoNames=[...new Set([...product.photoNames,...item.photoNames])];product.mobileExpectedPhotos=item.expectedPhotos;if(item.audioBlob&&!recordings.has(product.id))recordings.set(product.id,item.audioBlob);}
+      renderProducts();if(items[0])editProduct(items[0].id);lastId="";sync();schedule();while(saving)await new Promise(resolve=>setTimeout(resolve,25));await save();if(dirty)throw Error("Dane telefonu sa w pamieci, ale nie potwierdzono zapisu Bety. Nie zamykaj karty; sprawdz pamiec przegladarki i wyeksportuj sesje.");el("betaModeAI").click();
+    }
+  };
   void window.getWystawiaczToken().then(token => fetch("/api/beta/status", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" })).then(async response => {
     if (!response.ok) throw new Error("status");
     const data = await response.json(); aiAvailable = data.aiEnabled === true;

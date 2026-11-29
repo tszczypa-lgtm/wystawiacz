@@ -8,12 +8,17 @@ const root = new URL("../public/wystawiacz-beta/", import.meta.url);
 const requests = [];
 let aiCalls = 0, aiFailure = false, advancedAI = false, pendingAI = false;
 const aiPayloads=[];
+let captureFixture;
+const phoneVoice=Buffer.from("phone voice"),phoneVoiceHash=Buffer.from(await crypto.subtle.digest("SHA-256",phoneVoice)).toString("hex");
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://fixture").pathname;
   if (path.startsWith("/api/")) {
     requests.push({ path, method: req.method });
     res.setHeader("Content-Type", "application/json");
     if (path === "/api/beta/status") { res.end(JSON.stringify({ allowed: true, aiEnabled: true })); return; }
+    if(path==="/api/capture/sessions"){res.end(JSON.stringify({owner:"00000000-0000-0000-0000-000000000001",sessions:captureFixture?[{id:captureFixture.id,name:captureFixture.name}]:[]}));return;}
+    if(path==="/api/capture/session"){res.end(JSON.stringify({owner:"00000000-0000-0000-0000-000000000001",payload:captureFixture,revision:1}));return;}
+    if(path==="/api/capture/audio"){res.setHeader("Content-Type","audio/webm");res.end(phoneVoice);return;}
     if(path.endsWith("/seller-identity")){res.end(JSON.stringify({sellerId:"999"}));return;}
     if(path.endsWith("/style-examples")){const categoryId=new URL(req.url,"http://fixture").searchParams.get("categoryId");res.end(JSON.stringify({categoryId,offers:["11","12","13"].map(id=>({id,name:"Starsza czesc",category:{id:categoryId},description:{sections:[{items:[{type:"TEXT",content:`<p><b>Starsza czesc</b></p><p>Krotki opis wzorcowy kategorii ${categoryId}.</p><ul><li>Stary numer: 999999</li></ul>`}]}]}}))}));return;}
     if(path.endsWith("/inventory")){res.end(JSON.stringify({offers:[{id:"11"},{id:"12"},{id:"13"}]}));return;}
@@ -63,7 +68,8 @@ try {
   assert.equal(await page.locator("#betaModeStandard").getAttribute("aria-pressed"), "true", "First visit defaults to standard workflow");
   assert.equal(await page.locator(".beta-qr-tools").isVisible(), false);
   assert.equal(await page.locator(".beta-workflow").isVisible(), false);
-  assert.equal(await page.locator("#betaModeApp").isDisabled(), true, "Phone app import is not presented as a working feature");
+  assert.equal(await page.locator("#betaModeApp").isDisabled(), false, "Phone capture import is available");
+  await page.locator("#betaModeApp").click();assert.ok(await page.locator("#betaMobileList").isVisible());
   await page.locator("#betaModeAI").click();
   assert.equal(await page.locator(".beta-qr-tools").isVisible(), true);
   assert.equal(await page.locator("#betaSplitAI").evaluate(button => getComputedStyle(button).backgroundColor), "rgb(109, 40, 217)");
@@ -281,6 +287,12 @@ try {
   await other.getByText(/Beta gotowa/).waitFor();
   assert.equal(await other.locator("#betaMemoryPermanent").inputValue(),"","Different owner never inherits remembered preferences");
   await other.close();
+  const photo=await page.evaluate(async()=>{const partId=crypto.randomUUID(),id=crypto.randomUUID(),name=`WYST_${partId}_${id}.png`,file=state.localPhotosByName.get("a.png").file,sha256=[...new Uint8Array(await crypto.subtle.digest("SHA-256",await file.arrayBuffer()))].map(n=>n.toString(16).padStart(2,"0")).join("");window.phonePhoto={name,file:new File([file],name,{type:"image/png"}),url:URL.createObjectURL(file)};state.localPhotosByName.set(name,phonePhoto);return{partId,id,name,mime:"image/png",size:file.size,sha256};});
+  const {partId,...file}=photo;
+  captureFixture={format:"wystawiacz-mobile-capture-v1",id:crypto.randomUUID(),name:"Telefon",currentPartId:partId,parts:[{id:partId,comment:"Komentarz z telefonu",photos:[{...file,sha256:"0".repeat(64)}],audio:{id:crypto.randomUUID(),mime:"audio/webm",size:phoneVoice.length,sha256:phoneVoiceHash}}]};
+  await page.locator("#betaMobileImport").evaluate(details=>{details.open=true;});await page.locator("#betaMobileList").click();await page.locator("#betaMobileStatus").filter({hasText:"Sesje na serwerze: 1"}).waitFor();await page.locator("#betaMobileApply").click();await page.locator("#betaMobileStatus").filter({hasText:"inna zawartosc"}).waitFor({timeout:8000}).catch(async error=>{console.error({mobile:await page.locator("#betaMobileStatus").textContent(),beta:await page.locator("#betaStatus").textContent(),errors});throw error;});assert.equal(await page.evaluate(()=>state.products.length),2,"Mismatched photo checksum aborts before adding products");
+  captureFixture.parts[0].photos[0].sha256=file.sha256;await page.evaluate(()=>state.localPhotosByName.delete(phonePhoto.name));await page.locator("#betaMobileApply").click();await page.locator("#betaMobileStatus").filter({hasText:"Brakujace zdjecia: 1"}).waitFor();assert.equal(await page.evaluate(()=>state.products.length),3);assert.equal(await page.locator("#betaComment").inputValue(),"Komentarz z telefonu");assert.ok(await page.locator("#betaAudio").isVisible());
+  await page.locator("#betaComment").fill("Poprawiony komentarz na komputerze");await page.evaluate(()=>state.localPhotosByName.set(phonePhoto.name,phonePhoto));await page.locator("#betaMobileApply").click();await page.locator("#betaMobileStatus").filter({hasText:"Brakujace zdjecia: 0"}).waitFor();assert.equal(await page.evaluate(()=>state.products.length),3);assert.equal(await page.locator("#betaComment").inputValue(),"Poprawiony komentarz na komputerze");assert.deepEqual(await page.evaluate(()=>state.products.at(-1).photoNames),[file.name]);
   assert.deepEqual(errors, []);
   console.log("Beta browser: real copied editor, photo grouping, per-part comments/audio, recording switch guard, AI review, IndexedDB recovery and stable storage/network isolation passed. Audio/AI mocked.");
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }

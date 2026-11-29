@@ -21,7 +21,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
         return;
       }
       if (!data.session) {
-        window.location.replace(location.pathname==="/panel/mobile"?"/login?next=mobile":"/login");
+        window.location.replace(location.pathname.startsWith("/panel/mobile/capture")?"/login?next=capture":location.pathname.startsWith("/panel/mobile")?"/login?next=mobile":"/login");
         return;
       }
 
@@ -34,7 +34,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!session) {
-        window.location.replace(location.pathname==="/panel/mobile"?"/login?next=mobile":"/login");
+        window.location.replace(location.pathname.startsWith("/panel/mobile/capture")?"/login?next=capture":location.pathname.startsWith("/panel/mobile")?"/login?next=mobile":"/login");
       }
     });
 

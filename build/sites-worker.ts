@@ -7,6 +7,7 @@ import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 import { deliverOrderMail, type OrderMailEnv } from "../lib/order-mail";
 import { handleBetaApi, type BetaEnv } from "../lib/beta-api";
+import { handleCaptureApi } from "../lib/mobile-capture-api";
 import { handleOvokoApi } from "../lib/ovoko-api";
 import { runSalesSync } from "../lib/sales-sync";
 import type { SalesSyncEnv } from "../lib/sales-sync-connections";
@@ -24,6 +25,7 @@ export default {
     })());
   },
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
+    if (new URL(request.url).pathname.startsWith("/api/capture/")) return handleCaptureApi(request, env as AccountEnv);
     if (new URL(request.url).pathname.startsWith("/api/ovoko/")) return handleOvokoApi(request, env as AccountEnv);
     if (new URL(request.url).pathname.startsWith("/api/beta/")) return handleBetaApi(request, env as BetaEnv);
     if (new URL(request.url).pathname.startsWith("/api/account/tpay/")) {

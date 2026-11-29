@@ -10,7 +10,7 @@ export function LogoutButton() {
     setIsLoading(true);
     const supabase = createSupabaseBrowserClient();
     await supabase.auth.signOut();
-    window.location.replace(location.pathname==="/panel/mobile"?"/login?next=mobile":"/login");
+    window.location.replace(location.pathname.startsWith("/panel/mobile/capture")?"/login?next=capture":location.pathname.startsWith("/panel/mobile")?"/login?next=mobile":"/login");
   }
 
   return (
