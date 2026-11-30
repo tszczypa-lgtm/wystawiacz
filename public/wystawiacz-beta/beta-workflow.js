@@ -27,7 +27,7 @@
     el("betaModeApp").setAttribute("aria-pressed", String(window.BetaMode === "phone"));
     const importer=el("betaMobileImport");if(importer)importer.hidden=window.BetaMode!=="phone";
   }
-  function showPhone(){qrControl?.cancel();window.BetaMode="phone";try{window.BetaStorage.setItem("workflow-mode","phone");}catch{}applyMode();sync();}
+  function showPhone(){qrControl?.cancel?.();window.BetaMode="phone";try{window.BetaStorage.setItem("workflow-mode","phone");}catch{}applyMode();sync();}
   for (const [id, mode] of [["betaModeStandard", "standard"], ["betaModeAI", "ai"]]) el(id).onclick = () => {
     if (recording || pending || qrControl?.busy) return;
     window.BetaMode = mode;
@@ -43,7 +43,7 @@
   function storageStatus(message, error = false) { el("betaStorageStatus").textContent = message; el("betaStorageStatus").classList.toggle("error", error); }
   function editBlockReason() { if (!ready) return existing ? "Najpierw kliknij Przywroc zapis bety. Twoj poprzedni zapis nie zostanie nadpisany. Liste sesji telefonu mozesz odczytac bez przywracania." : "Pamiec Bety nie jest jeszcze gotowa. Poczekaj na jej otwarcie; nie usuwaj danych przegladarki."; if (recording || pending || qrControl?.busy) return "Zakoncz nagranie lub przetwarzanie przed zmiana aukcji."; return ""; }
   function writable() { const reason=editBlockReason();if(reason){status(reason,true);return false;}return true; }
-  el("betaModeApp").onclick=()=>{showPhone();const importer=el("betaMobileImport");if(importer){importer.open=true;importer.scrollIntoView({behavior:"smooth",block:"start"});}else alert("Panel sesji telefonu nie zostal zaladowany. Odswiez strone bez czyszczenia danych przegladarki.");};
+  el("betaModeApp").onclick=()=>{showPhone();const importer=el("betaMobileImport");if(importer){importer.open=true;importer.scrollIntoView({behavior:"smooth",block:"start"});document.dispatchEvent(new Event("wystawiacz-phone-open"));}else alert("Panel sesji telefonu nie zostal zaladowany. Odswiez strone bez czyszczenia danych przegladarki.");};
   function sync() {
     const product = current();
     el("betaCurrent").textContent = product ? `Komentarz - aukcja ${state.products.indexOf(product) + 1}${product.betaLocation ? ` | Magazyn: ${product.betaLocation}` : ""}` : "Komentarz: wybierz aukcje z listy.";

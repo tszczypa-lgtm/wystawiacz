@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, mkdir } from "node:fs/promises";
+import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
@@ -72,6 +72,7 @@ try {
   await page.locator("#betaModeApp").click();assert.ok(await page.locator("#betaMobileList").isVisible());
   await page.locator("#betaMobileStatus").filter({hasText:"Brak sesji na tym koncie"}).waitFor();
   assert.match(await page.locator("#betaMobileAccount").textContent(),/00000000-0000-0000-0000-000000000001/,"Empty list identifies the current owner without exposing another account");
+  const noManifestPath=fileURLToPath(new URL("../outputs/beta-preview/no-manifest-"+crypto.randomUUID()+"/",import.meta.url));await mkdir(noManifestPath,{recursive:true});await writeFile(noManifestPath+"/README.txt","No phone session manifest");const noManifestChooser=page.waitForEvent("filechooser");await page.locator("#betaMobileFolder").click();await(await noManifestChooser).setFiles(noManifestPath);await page.locator("#betaMobileStatus").filter({hasText:"Kliknij Odczytaj sesje telefonu"}).waitFor();assert.equal(await page.locator("#betaMobileStatus").getAttribute("role"),"alert","Photos without a selected server session show actionable instructions, not a JSON requirement");
   await page.locator("#betaModeAI").click();
   assert.equal(await page.locator(".beta-qr-tools").isVisible(), true);
   assert.equal(await page.locator("#betaSplitAI").evaluate(button => getComputedStyle(button).backgroundColor), "rgb(109, 40, 217)");
@@ -301,7 +302,7 @@ try {
   const photo=await page.evaluate(async()=>{const partId=crypto.randomUUID(),id=crypto.randomUUID(),name=`WYST_${partId}_${id}.png`,file=state.localPhotosByName.get("a.png").file,sha256=[...new Uint8Array(await crypto.subtle.digest("SHA-256",await file.arrayBuffer()))].map(n=>n.toString(16).padStart(2,"0")).join("");window.phonePhoto={name,file:new File([file],name,{type:"image/png"}),url:URL.createObjectURL(file)};state.localPhotosByName.set(name,phonePhoto);return{partId,id,name,mime:"image/png",size:file.size,sha256};});
   const {partId,...file}=photo;
   captureFixture={format:"wystawiacz-mobile-capture-v1",id:crypto.randomUUID(),name:"Telefon",currentPartId:partId,parts:[{id:partId,comment:"Komentarz z telefonu",photos:[{...file,sha256:"0".repeat(64)}],audio:{id:crypto.randomUUID(),mime:"audio/webm",size:phoneVoice.length,sha256:phoneVoiceHash}}]};
-  await page.locator("#betaModeApp").click();await page.locator("#betaMobileList").click();await page.locator("#betaMobileStatus").filter({hasText:"Sesje na serwerze: 1"}).waitFor();await page.locator("#betaMobileApply").click();await page.locator("#betaMobileStatus").filter({hasText:"inna zawartosc"}).waitFor({timeout:8000}).catch(async error=>{console.error({mobile:await page.locator("#betaMobileStatus").textContent(),beta:await page.locator("#betaStatus").textContent(),errors});throw error;});assert.equal(await page.evaluate(()=>state.products.length),2,"Mismatched photo checksum aborts before adding products");
+  await page.locator("#betaModeApp").click();await page.locator("#betaMobileList").click();await page.waitForFunction(()=>document.getElementById("betaMobileSession").options.length===1);await page.locator("#betaMobileApply").click();await page.locator("#betaMobileStatus").filter({hasText:"inna zawartosc"}).waitFor({timeout:8000}).catch(async error=>{console.error({mobile:await page.locator("#betaMobileStatus").textContent(),beta:await page.locator("#betaStatus").textContent(),errors});throw error;});assert.equal(await page.evaluate(()=>state.products.length),2,"Mismatched photo checksum aborts before adding products");
   captureFixture.parts[0].photos[0].sha256=file.sha256;await page.evaluate(()=>{window.mobileOriginalPhotos=[...state.localPhotosByName];state.localPhotosByName.clear();});await page.locator("#betaMobileApply").click();await page.locator("#betaMobileStatus").filter({hasText:"Brakujace zdjecia: 1"}).waitFor();assert.equal(await page.evaluate(()=>state.products.length),3);assert.equal(await page.locator("#betaComment").inputValue(),"Komentarz z telefonu");assert.ok(await page.locator("#betaAudio").isVisible());
   await page.locator("#betaComment").fill("Poprawiony komentarz na komputerze");await page.evaluate(()=>{for(const [name,photo] of mobileOriginalPhotos)if(name!==phonePhoto.name)state.localPhotosByName.set(name,photo);state.localPhotosByName.set("IMG_original.png",{...phonePhoto,name:"IMG_original.png",file:new File([phonePhoto.file],"IMG_original.png",{type:"image/png"})});});await page.locator("#betaMobileApply").click();await page.locator("#betaMobileStatus").filter({hasText:"Brakujace zdjecia: 0"}).waitFor();assert.equal(await page.evaluate(()=>state.products.length),3);assert.equal(await page.locator("#betaComment").inputValue(),"Poprawiony komentarz na komputerze");assert.equal(await page.evaluate(()=>state.products.at(-1).photoNames.length),1);
   assert.deepEqual(errors, []);
@@ -315,7 +316,7 @@ try {
   await page.locator("#betaModeAI").click();assert.ok(await page.locator(".beta-qr-tools").isVisible());await page.locator("#betaModeApp").click();
   assert.equal(await page.evaluate(()=>document.body.dataset.betaMode),"phone");assert.equal(await page.locator("#betaModeApp").getAttribute("aria-pressed"),"true");assert.equal(await page.locator(".beta-qr-tools").isVisible(),false);assert.equal(await page.locator(".beta-workflow").isVisible(),true,"Phone mode retains per-part comment and AI tools without separators");
   const beforeFolderPhotos=await page.evaluate(()=>state.localPhotosByName.size);
-  const folderSession=await page.evaluate(async()=>{
+  const folderFixture=await page.evaluate(async()=>{
     const sessionId=crypto.randomUUID(),parts=[],images=[];
     for(let p=0;p<2;p++){const id=crypto.randomUUID(),photos=[];for(let n=0;n<(p===0?2:1);n++){
       const canvas=document.createElement("canvas");canvas.width=48;canvas.height=48;const context=canvas.getContext("2d");context.fillStyle=["red","lime","blue"][images.length];context.fillRect(0,0,48,48);
@@ -323,16 +324,25 @@ try {
       const name="IMG_phone_"+images.length+".png";images.push(new File([blob],name,{type:"image/png"}));photos.push({id:photoId,name:`WYST_${id}_${photoId}.png`,mime:"image/png",size:blob.size,sha256});
     }parts.push({id,comment:p===0?"Pierwsza czesc - komentarz A":"Druga czesc - komentarz B",photos});}
     window.phoneFolderManifest={format:"wystawiacz-mobile-capture-v1",id:sessionId,name:"Folder telefonu",currentPartId:parts[0].id,parts};window.phoneFolderImages=images;
-    const files=new DataTransfer();for(const image of images)files.items.add(image);files.items.add(new File([JSON.stringify(phoneFolderManifest)],"sesja-telefon.json",{type:"application/json"}));files.items.add(new File([JSON.stringify(phoneFolderManifest)],"sesja-telefon.json",{type:"application/json"}));relinkFolderInput.files=files.files;relinkFolderInput.dispatchEvent(new Event("change",{bubbles:true}));
-    return phoneFolderManifest;
+
+    return {manifest:phoneFolderManifest,images:await Promise.all(images.map(async image=>({name:image.name,bytes:[...new Uint8Array(await image.arrayBuffer())]})))};
   });
+  const folderSession=folderFixture.manifest,folderPath=fileURLToPath(new URL("../outputs/beta-preview/phone-folder-"+folderSession.id+"/",import.meta.url));
+  await mkdir(folderPath,{recursive:true});for(const file of folderFixture.images)await writeFile(folderPath+"/"+file.name,Buffer.from(file.bytes));
+  captureFixture=undefined;await page.locator("#betaMobileList").click();await page.locator("#betaMobileStatus").filter({hasText:"Brak sesji na tym koncie"}).waitFor();const beforeServerImport=requests.filter(value=>value.path==="/api/capture/session").length;
+  assert.equal(await page.locator("#relinkFolderInput").getAttribute("accept"),null,"Directory selection must include JSON, not only images");
+  const directoryChooser=page.waitForEvent("filechooser");await page.locator("#betaMobileFolder").click();await(await directoryChooser).setFiles(folderPath);
+  assert.equal(await page.locator("#relinkFolderInput").evaluate(input=>[...input.files].filter(file=>file.name==="sesja-telefon.json").length),0,"Server workflow uses a real image-only directory, without any local JSON");
+  await page.locator("#betaMobileStatus").filter({hasText:"Kliknij Odczytaj sesje telefonu"}).waitFor();captureFixture=folderSession;await page.locator("#betaMobileList").click();
   await page.locator("#betaMobileStatus").filter({hasText:"Zaimportowano/uzupelniono 2 czesci."}).waitFor();await page.waitForFunction(()=>!document.getElementById("betaMobileApply").disabled);
+  assert.ok(requests.filter(value=>value.path==="/api/capture/session").length>beforeServerImport,"Grouping and comments are fetched from the server after selecting image-only folder");
   const groups=await page.evaluate(id=>state.products.filter(product=>product.mobileCaptureSessionId===id).map(product=>({id:product.id,comment:product.betaComment,photos:product.photoNames})),folderSession.id);
   assert.deepEqual(groups,folderSession.parts.map((part,index)=>({id:part.id,comment:part.comment,photos:index===0?["IMG_phone_0.png","IMG_phone_1.png"]:["IMG_phone_2.png"]})),"A plain folder import creates separate parts with their own comments and ordered photos");
   assert.equal(await page.evaluate(()=>state.localPhotosByName.size),beforeFolderPhotos+3,"Hash matching does not add duplicate alias images to the gallery");
   await page.evaluate(id=>editProduct(id),folderSession.parts[1].id);assert.equal(await page.locator("#betaComment").inputValue(),"Druga czesc - komentarz B");await page.locator("#addButton").click();assert.equal(await page.evaluate(id=>state.products.find(product=>product.id===id).mobileCaptureSessionId,folderSession.parts[1].id),folderSession.id,"Normal Save changes retains phone-session identity");
   await page.evaluate(id=>editProduct(id),folderSession.parts[0].id);await page.locator("#betaComment").fill("Poprawiony na komputerze");
-  await page.evaluate(()=>{phoneFolderManifest.parts[0].comment="Zmieniony na telefonie";phoneFolderManifest.parts[1].comment="Nowy drugi komentarz";const files=new DataTransfer();for(const image of phoneFolderImages)files.items.add(new File([image],image.name,{type:image.type,lastModified:image.lastModified+100000}));files.items.add(new File([JSON.stringify(phoneFolderManifest)],"sesja-telefon.json",{type:"application/json"}));relinkFolderInput.files=files.files;relinkFolderInput.dispatchEvent(new Event("change",{bubbles:true}));});
+  captureFixture.parts[0].comment="Zmieniony na telefonie";captureFixture.parts[1].comment="Nowy drugi komentarz";
+  await page.evaluate(()=>{phoneFolderManifest.parts[0].comment="Zmieniony na telefonie";phoneFolderManifest.parts[1].comment="Nowy drugi komentarz";const files=new DataTransfer();for(const image of phoneFolderImages)files.items.add(new File([image],image.name,{type:image.type,lastModified:image.lastModified+100000}));relinkFolderInput.files=files.files;relinkFolderInput.dispatchEvent(new Event("change",{bubbles:true}));});
   await page.waitForFunction(id=>state.products.find(product=>product.id===id)?.betaComment==="Nowy drugi komentarz",folderSession.parts[1].id);await page.waitForFunction(()=>!document.getElementById("betaMobileApply").disabled);
   assert.equal(await page.evaluate(id=>state.products.find(product=>product.id===id).betaComment,folderSession.parts[0].id),"Poprawiony na komputerze","Reimport never overwrites a manually edited comment");assert.equal(await page.evaluate(id=>state.products.filter(product=>product.mobileCaptureSessionId===id).length,folderSession.id),2,"Folder retries do not duplicate parts");
   assert.equal(await page.evaluate(()=>[...state.localPhotosByName.keys()].filter(name=>name.startsWith("IMG_phone_")).length),3,"Renamed originals are not duplicated as generated aliases");

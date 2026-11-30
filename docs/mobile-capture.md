@@ -28,6 +28,10 @@ Aktualizacja 2026-11-30: domyslny jest aparat systemowy (nie klatka video), kome
 
 ## Komputer / Beta
 
+Podstawowy tryb uzywa SERWERA: telefon zapisuje manifest sesji i teksty; komputer pobiera wybrana sesje z /api/capture/session, a z lokalnego folderu bierze tylko obrazy. JSON na komputerze NIE jest wymagany. Z telefonu → Odczytaj sesje telefonu → wybierz sesje → Wybierz folder zdjec z telefonu. Wybor folderu automatycznie wykonuje import. Dziala tez kolejnosc folder → wybor/odczyt sesji: obrazy sa pamietane i przetwarzane po wybraniu sesji. Przy kilku sesjach bez poprzedniego wyboru trzeba wskazac jedna (nie zgadujemy pierwszej). Plik JSON pozostaje opcjonalna kopia awaryjna.
+
+Pole wyboru katalogu nie ma filtra accept=image/*, aby opcjonalne manifesty nie byly odfiltrowane. Test wybiera prawdziwy katalog z dysku przez FileChooser przegladarki, z samymi trzema obrazami, bez JSON. Podzial 2+1 zdjec i dwa komentarze pochodza w tym tescie wylacznie z odpowiedzi serwera. Osobno pozostaje test jawnego importu pliku awaryjnego.
+
 Z telefonu jest osobnym zapamietywanym trybem (obok Standardowy i AI / separatory), nie samym skrotem przewijania. Pokazuje import oraz komentarz/AI wybranej aukcji, ukrywa narzedzia separatorow i nie wraca do nich po imporcie. Przejscie na telefon anuluje skanowanie/podglad QR bez kasowania istniejacych separatorow. Zapisywanie zmian aukcji zachowuje identyfikatory sesji i historie importowanego komentarza.
 
 Weryfikacja ponownie wskazanego pliku o tej samej nazwie porownuje zawartosc, nie date modyfikacji (rozpakowanie ZIP moze ja zmienic). Inny obraz pod ta sama nazwa jest odrzucany przed podmiana plikow. Powtorzone nazwy obrazow w jednym wyborze pozostaja blokowane; identyczne pliki manifestu z roznych paczek nie podlegaja tej blokadzie zdjec.
