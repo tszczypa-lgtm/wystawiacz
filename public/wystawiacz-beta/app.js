@@ -377,21 +377,22 @@ clearSelectionButton.addEventListener("click", () => {
   renderPhotos();
 });
 
+let folderReadVersion=0;
 relinkFolderInput.addEventListener("change", async () => {
-  [...relinkFolderInput.files]
-    .filter((file) => file.type.startsWith("image/") || /\.(heic|heif|jpe?g|png|webp)$/i.test(file.name))
-    .forEach((file) => {
-      const previous = state.localPhotosByName.get(file.name);
-      if (previous?.url) URL.revokeObjectURL(previous.url);
-      state.localPhotosByName.set(file.name, { file, name: file.name, url: URL.createObjectURL(file) });
-    });
-  const folder = [...relinkFolderInput.files][0]?.webkitRelativePath?.split("/")[0] || "wybrany folder";
-  window.BetaStorage.setItem("allegroAssistantPhotoFolder", folder);
-  sessionStatus.textContent = `Lokalny folder zdjęć: ${folder}. Dopasowano pliki po nazwach.`;
-  previewPhotoName = state.localPhotosByName.keys().next().value || "";
-  await restorePhotoRotations();
-  renderPhotos();
-  renderProducts();
+  const version=++folderReadVersion,files=[...relinkFolderInput.files],images=files.filter(file=>file.type.startsWith("image/")||/\.(heic|heif|jpe?g|png|webp)$/i.test(file.name)),checked=new Map();
+  try{
+    const digest=async file=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",await file.arrayBuffer()))].map(n=>n.toString(16).padStart(2,"0")).join("");
+    for(const file of images){const previous=state.localPhotosByName.get(file.name)?.file;checked.set(file.name,previous);if(previous&&previous!==file&&(previous.size!==file.size||await digest(previous)!==await digest(file)))throw Error("Plik "+file.name+" ma inna zawartosc niz zapisane zdjecie. Zmien nazwe nowego pliku; niczego nie podmieniono.");}
+    if(version!==folderReadVersion)return;
+    if([...checked].some(([name,file])=>state.localPhotosByName.get(name)?.file!==file))throw Error("Zdjecia zmienily sie podczas odczytu folderu. Wybierz folder ponownie.");
+    for(const file of images){const previous=state.localPhotosByName.get(file.name);if(previous?.url)URL.revokeObjectURL(previous.url);state.localPhotosByName.set(file.name,{file,name:file.name,url:URL.createObjectURL(file)});}
+    const folder=files[0]?.webkitRelativePath?.split("/")[0]||"wybrany folder";
+    window.BetaStorage.setItem("allegroAssistantPhotoFolder",folder);
+    sessionStatus.textContent=`Lokalny folder zdjec: ${folder}. Odczytano ${images.length} plikow.`;
+    previewPhotoName=state.localPhotosByName.keys().next().value||"";
+    await restorePhotoRotations();if(version!==folderReadVersion)return;renderPhotos();renderProducts();
+    document.dispatchEvent(new CustomEvent("wystawiacz-folder-loaded",{detail:{files}}));
+  }catch(error){sessionStatus.textContent=error.message;showToast(error.message);}
 });
 
 saveSessionButton.addEventListener("click", saveSession);
@@ -596,6 +597,9 @@ function addCurrentProductToList() {
     Object.assign(product, {
       betaComment: state.products[existingIndex]?.betaComment || "",
       betaLocation: state.products[existingIndex]?.betaLocation || "",
+      mobileCaptureSessionId: state.products[existingIndex]?.mobileCaptureSessionId,
+      mobileExpectedPhotos: state.products[existingIndex]?.mobileExpectedPhotos,
+      mobileImportedComment: state.products[existingIndex]?.mobileImportedComment,
       allegroOfferId: state.products[existingIndex]?.allegroOfferId,
       publishStatus: state.products[existingIndex]?.publishStatus,
       allegroResponse: state.products[existingIndex]?.allegroResponse

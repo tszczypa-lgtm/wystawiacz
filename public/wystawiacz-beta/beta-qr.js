@@ -168,6 +168,7 @@
     };
     renderPhotos();
     return { get busy() { return scanning; }, refresh,
+      cancel() { cancelled=true;preview=null;if(splitDialog.open)splitDialog.close();if(qrDialog.open)qrDialog.close(); },
       snapshot() { return [...manual]; },
       restore(names) {
         manual.clear(); recognized.clear();

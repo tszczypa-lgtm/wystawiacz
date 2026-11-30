@@ -5,8 +5,9 @@
 .beta-mode-switch #betaModeStandard[aria-pressed="true"] { border-color: #ff5a00; background: #fff1e5; }
 .beta-mode-switch #betaModeAI { color: #6d28d9; border-color: #c4b5fd; }
 .beta-mode-switch #betaModeAI[aria-pressed="true"] { background: #6d28d9; color: white; border-color: #6d28d9; }
+.beta-mode-switch #betaModeApp[aria-pressed="true"] { background: #164e63; color: white; border-color: #164e63; }
 .beta-mode-switch button:disabled { opacity: .5; cursor: not-allowed; }
-.beta-workflow[hidden], .beta-qr-tools[hidden] { display: none !important; }
+.beta-workflow[hidden], .beta-qr-tools[hidden], #betaMobileImport[hidden] { display: none !important; }
 #betaMemory { margin-top: 8px; font-size: 12px; }
 #betaMemory label { display: block; margin: 6px 0; }
 #betaMemory input[type="checkbox"] { width: auto; display: inline-block; margin: 0 4px 0 0; }

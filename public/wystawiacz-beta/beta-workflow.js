@@ -17,14 +17,17 @@
   modeSwitch.innerHTML = '<span>Tryb pracy</span><button id="betaModeStandard" type="button" aria-pressed="true">Standardowy</button><button id="betaModeAI" type="button" aria-pressed="false">AI / separatory</button><button id="betaModeApp" type="button" title="Import sesji, zdjec i komentarzy z telefonu">Z telefonu</button>';
   document.querySelector(".photos-card .card-heading").before(modeSwitch);
   window.BetaMode = "standard";
-  try { if (window.BetaStorage.getItem("workflow-mode") === "ai") window.BetaMode = "ai"; } catch { /* The editor can still work without saved preferences. */ }
+  try { const saved=window.BetaStorage.getItem("workflow-mode");if(saved==="ai"||saved==="phone")window.BetaMode=saved; } catch { /* The editor can still work without saved preferences. */ }
   function applyMode() {
     document.body.dataset.betaMode = window.BetaMode;
-    panel.hidden = window.BetaMode !== "ai";
+    panel.hidden = window.BetaMode === "standard";
     document.querySelector(".beta-qr-tools")?.toggleAttribute("hidden", window.BetaMode !== "ai");
     el("betaModeStandard").setAttribute("aria-pressed", String(window.BetaMode === "standard"));
     el("betaModeAI").setAttribute("aria-pressed", String(window.BetaMode === "ai"));
+    el("betaModeApp").setAttribute("aria-pressed", String(window.BetaMode === "phone"));
+    const importer=el("betaMobileImport");if(importer)importer.hidden=window.BetaMode!=="phone";
   }
+  function showPhone(){qrControl?.cancel();window.BetaMode="phone";try{window.BetaStorage.setItem("workflow-mode","phone");}catch{}applyMode();sync();}
   for (const [id, mode] of [["betaModeStandard", "standard"], ["betaModeAI", "ai"]]) el(id).onclick = () => {
     if (recording || pending || qrControl?.busy) return;
     window.BetaMode = mode;
@@ -40,7 +43,7 @@
   function storageStatus(message, error = false) { el("betaStorageStatus").textContent = message; el("betaStorageStatus").classList.toggle("error", error); }
   function editBlockReason() { if (!ready) return existing ? "Najpierw kliknij Przywroc zapis bety. Twoj poprzedni zapis nie zostanie nadpisany. Liste sesji telefonu mozesz odczytac bez przywracania." : "Pamiec Bety nie jest jeszcze gotowa. Poczekaj na jej otwarcie; nie usuwaj danych przegladarki."; if (recording || pending || qrControl?.busy) return "Zakoncz nagranie lub przetwarzanie przed zmiana aukcji."; return ""; }
   function writable() { const reason=editBlockReason();if(reason){status(reason,true);return false;}return true; }
-  el("betaModeApp").onclick=()=>{const importer=el("betaMobileImport");if(importer){importer.open=true;importer.scrollIntoView({behavior:"smooth",block:"start"});}else alert("Panel sesji telefonu nie zostal zaladowany. Odswiez strone bez czyszczenia danych przegladarki.");};
+  el("betaModeApp").onclick=()=>{showPhone();const importer=el("betaMobileImport");if(importer){importer.open=true;importer.scrollIntoView({behavior:"smooth",block:"start"});}else alert("Panel sesji telefonu nie zostal zaladowany. Odswiez strone bez czyszczenia danych przegladarki.");};
   function sync() {
     const product = current();
     el("betaCurrent").textContent = product ? `Komentarz - aukcja ${state.products.indexOf(product) + 1}${product.betaLocation ? ` | Magazyn: ${product.betaLocation}` : ""}` : "Komentarz: wybierz aukcje z listy.";
@@ -82,7 +85,7 @@
   function clearProposal() { proposal = null; el("betaProposal").replaceChildren(); el("betaProposal").hidden = true; }
   function stopTracks() { stream?.getTracks().forEach(track => track.stop()); stream = null; }
   el("betaRecord").onclick = async () => {
-    if (window.BetaMode !== "ai") return;
+    if (window.BetaMode === "standard") return;
     if (recording) { if (recorder?.state === "recording") recorder.stop(); return; }
     const product = current(); if (!product || !writable()) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { status("Ta przegladarka nie obsluguje nagrywania. Mozesz wpisac komentarz tekstowy.", true); return; }
@@ -115,7 +118,7 @@
     const data = await response.json(); if (!response.ok) throw new Error(data.message || "Blad AI."); return data;
   }
   async function process(transcribe) {
-    if (window.BetaMode !== "ai") return;
+    if (window.BetaMode === "standard") return;
     const product = current(); if (!product || !writable()) return;
     if(!el("betaConsent").checked){status("Najpierw zaznacz zgode na wyslanie wybranego komentarza do AI.",true);return;}
     pending = true; controller = new AbortController(); sync(); clearProposal();
@@ -262,9 +265,8 @@
   relinkFolderInput.addEventListener("change", event => {
     const names = new Set();
     for (const file of relinkFolderInput.files) {
+      if(!file.type.startsWith("image/")&&!/\.(heic|heif|jpe?g|png|webp)$/i.test(file.name))continue;
       if (names.has(file.name)) { event.stopImmediatePropagation(); event.preventDefault(); relinkFolderInput.value = ""; status("Folder zawiera powtorzone nazwy plikow. Nadaj zdjeciom unikalne nazwy przed importem.", true); return; }
-      const previous = state.localPhotosByName.get(file.name)?.file;
-      if (previous && (previous.size !== file.size || previous.lastModified !== file.lastModified)) { event.stopImmediatePropagation(); event.preventDefault(); relinkFolderInput.value = ""; status("Plik o tej nazwie ma juz inne dane w becie. Zmien nazwe nowego zdjecia, aby nie podmienic zdjec poprzedniej czesci.", true); return; }
       names.add(file.name);
     }
   }, true);
@@ -290,15 +292,15 @@
   sessionSnapshot = function () { return { ...originalSnapshot(), betaSeparators: qrControl.snapshot() }; };
   restoreSessionPayload = async function (payload) { await originalRestore(payload); qrControl.restore(payload.betaSeparators); };
   window.BetaSession.snapshot = sessionSnapshot; window.BetaSession.restore = restoreSessionPayload;
-  window.BetaWorkflow = { save, canEdit: writable, editBlockReason,
+  window.BetaWorkflow = { save, canEdit: writable, editBlockReason, showPhone,
     async importCapture(sessionId,items){
       if(!writable())throw Error("Najpierw przywroc zapis Bety lub zakoncz przetwarzanie.");
       if(state.products.length+items.filter(item=>!state.products.some(product=>product.id===item.id)).length>2000)throw Error("Lista Bety przekroczylaby 2000 pozycji.");
       for(const item of items){const existing=state.products.find(product=>product.id===item.id);if(existing&&existing.mobileCaptureSessionId!==sessionId)throw Error("Konflikt identyfikatora czesci. Niczego nie nadpisano.");for(const name of item.photoNames)if(state.products.some(product=>product.id!==item.id&&product.photoNames?.includes(name)))throw Error("Zdjecie jest juz przypisane do innej aukcji.");}
       if(activeProductId)saveActiveProductDraft();
       const settings=getFormProduct("defaults"),common={};for(const key of ["shippingRateId","shippingRateName","returnPolicyId","returnPolicyName","impliedWarrantyId","impliedWarrantyName","warrantyId","warrantyName","selectedVehicleId","descriptionVehicleFull","marketedBeforeGPSRObligation"])common[key]=settings[key];
-      for(const item of items){let product=state.products.find(value=>value.id===item.id);if(!product){product={...common,id:item.id,title:`Czesc ${state.products.length+1}`,enteredPartNumber:"",price:"",stock:1,stockUnit:"UNIT",categoryId:"",category:"",parameterValues:{},catalogProduct:null,catalogLinkRequested:false,photoNames:[],descriptionText:"{{TYTUL}}\n\nCzesc uzywana. Stan do sprawdzenia.\n\n{{AUTO}}",descriptionFullLayout:true,betaComment:item.comment,mobileCaptureSessionId:sessionId};state.products.push(product);}product.photoNames=[...new Set([...product.photoNames,...item.photoNames])];product.mobileExpectedPhotos=item.expectedPhotos;if(item.audioBlob&&!recordings.has(product.id))recordings.set(product.id,item.audioBlob);}
-      renderProducts();if(items[0])editProduct(items[0].id);lastId="";sync();schedule();while(saving)await new Promise(resolve=>setTimeout(resolve,25));await save();if(dirty)throw Error("Dane telefonu sa w pamieci, ale nie potwierdzono zapisu Bety. Nie zamykaj karty; sprawdz pamiec przegladarki i wyeksportuj sesje.");el("betaModeAI").click();
+      for(const item of items){let product=state.products.find(value=>value.id===item.id);if(!product){product={...common,id:item.id,title:`Czesc ${state.products.length+1}`,enteredPartNumber:"",price:"",stock:1,stockUnit:"UNIT",categoryId:"",category:"",parameterValues:{},catalogProduct:null,catalogLinkRequested:false,photoNames:[],descriptionText:"{{TYTUL}}\n\nCzesc uzywana. Stan do sprawdzenia.\n\n{{AUTO}}",descriptionFullLayout:true,betaComment:item.comment,mobileImportedComment:item.comment,mobileCaptureSessionId:sessionId};state.products.push(product);}else{if(!product.betaComment||typeof product.mobileImportedComment==="string"&&product.betaComment===product.mobileImportedComment)product.betaComment=item.comment;product.mobileImportedComment=item.comment;}product.photoNames=[...new Set([...product.photoNames,...item.photoNames])];product.mobileExpectedPhotos=item.expectedPhotos;if(item.audioBlob&&!recordings.has(product.id))recordings.set(product.id,item.audioBlob);}
+      renderProducts();if(items[0])editProduct(items[0].id);lastId="";sync();schedule();while(saving)await new Promise(resolve=>setTimeout(resolve,25));await save();if(dirty)throw Error("Dane telefonu sa w pamieci, ale nie potwierdzono zapisu Bety. Nie zamykaj karty; sprawdz pamiec przegladarki i wyeksportuj sesje.");showPhone();
     }
   };
   void window.getWystawiaczToken().then(token => fetch("/api/beta/status", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" })).then(async response => {
