@@ -5,10 +5,10 @@
  const el=id=>document.getElementById(id),uuid=/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
  let busy=false,controller,localSession;
  el("betaMobileAccount").textContent=`Konto Wystawiacza: ${window.BetaOwner}. Telefon musi uzywac tego samego konta.`;
- const status=message=>{el("betaMobileStatus").textContent=message;};
+ const status=(message,error=false)=>{el("betaMobileStatus").textContent=message;el("betaMobileStatus").setAttribute("role",error?"alert":"status");};
  function controls(){el("betaMobileFile").disabled=el("betaMobileList").disabled=el("betaMobileApply").disabled=el("betaMobileSession").disabled=busy;el("betaMobileCancel").disabled=!busy;}
  async function request(path,blob=false){const token=await window.getWystawiaczToken(),response=await fetch(`/api/capture/${path}`,{headers:{Authorization:`Bearer ${token}`},cache:"no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(40000)])});if(!response.ok)throw Error((await response.json()).message||"Nie odczytano sesji.");if(blob)return response.blob();const data=await response.json();if(data.owner!==window.BetaOwner)throw Error("Zmieniono konto. Niczego nie zaimportowano.");return data;}
- async function run(action){if(busy)return;if(!window.BetaWorkflow.canEdit())return;busy=true;controller=new AbortController();controls();try{await action();}catch(error){status(error.name==="AbortError"?"Anulowano. Dane pozostaly bez zmian.":error.message);}finally{busy=false;controller=null;controls();}}
+ async function run(action,requiresEdit=false){if(busy){status("Odczyt jest juz w toku. Mozesz uzyc Anuluj odczyt.");return;}if(requiresEdit&&!window.BetaWorkflow.canEdit()){status(window.BetaWorkflow.editBlockReason?.()||"Najpierw przywroc zapis Bety albo zakoncz przetwarzanie.",true);return;}busy=true;controller=new AbortController();controls();status("Odczytuje dane sesji...");try{await action();}catch(error){status(error.name==="AbortError"?"Anulowano. Dane pozostaly bez zmian.":error.message,true);}finally{busy=false;controller=null;controls();}}
  el("betaMobileCancel").onclick=()=>controller?.abort();
  el("betaMobileList").onclick=()=>void run(async()=>{const selected=el("betaMobileSession").value,data=await request("sessions");localSession=undefined;el("betaMobileSession").replaceChildren();for(const session of data.sessions||[]){if(!uuid.test(session.id))continue;const option=document.createElement("option");option.value=session.id;option.textContent=session.name;el("betaMobileSession").append(option);}if([...el("betaMobileSession").options].some(option=>option.value===selected))el("betaMobileSession").value=selected;el("betaMobileAccount").textContent=`Konto Wystawiacza: ${data.accountLabel||data.owner} (ID: ${data.owner}).`;status(el("betaMobileSession").options.length?`Sesje na serwerze: ${el("betaMobileSession").options.length}.`:"Brak sesji na tym koncie. Na telefonie kliknij Zapisz sesje na komputer i poczekaj na Sesja na serwerze. Porownaj konto Wystawiacza na telefonie i tutaj; login Allegro nie jest kontem Wystawiacza.");});
  panel.addEventListener("toggle",()=>{if(panel.open&&!busy&&!localSession)el("betaMobileList").click();});
@@ -41,5 +41,5 @@
   for(const [name,local] of aliases)state.localPhotosByName.set(name,local);
   await window.BetaWorkflow.importCapture(id,items);
   status(`Zaimportowano/uzupelniono ${items.length} czesci. Brakujace zdjecia: ${missing}; nagrania: ${audioMissing}. Istniejacych komentarzy i poprawionych pol nie nadpisano. Niczego nie wystawiono.${missing?" Wskaz folder rozpakowanych zdjec i ponow import tej sesji.":""}${audioMissing?" Zsynchronizuj nagrania na telefonie i ponow import.":""}`);
- });
+ },true);
 })();

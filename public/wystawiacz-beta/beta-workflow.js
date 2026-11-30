@@ -38,8 +38,9 @@
   const current = () => state.products.find(product => product.id === activeProductId);
   function status(message, error = false) { el("betaStatus").textContent = message; el("betaStatus").classList.toggle("error", error); }
   function storageStatus(message, error = false) { el("betaStorageStatus").textContent = message; el("betaStorageStatus").classList.toggle("error", error); }
-  function writable() { if (!ready) { status("Najpierw przywroc poprzedni zapis bety albo poczekaj na otwarcie pamieci.", true); return false; } if (recording || pending || qrControl?.busy) { status("Zakoncz nagranie lub przetwarzanie przed zmiana aukcji.", true); return false; } return true; }
-  el("betaModeApp").onclick=()=>{if(!writable())return;const importer=el("betaMobileImport");if(importer){importer.open=true;importer.scrollIntoView({behavior:"smooth",block:"start"});}};
+  function editBlockReason() { if (!ready) return existing ? "Najpierw kliknij Przywroc zapis bety. Twoj poprzedni zapis nie zostanie nadpisany. Liste sesji telefonu mozesz odczytac bez przywracania." : "Pamiec Bety nie jest jeszcze gotowa. Poczekaj na jej otwarcie; nie usuwaj danych przegladarki."; if (recording || pending || qrControl?.busy) return "Zakoncz nagranie lub przetwarzanie przed zmiana aukcji."; return ""; }
+  function writable() { const reason=editBlockReason();if(reason){status(reason,true);return false;}return true; }
+  el("betaModeApp").onclick=()=>{const importer=el("betaMobileImport");if(importer){importer.open=true;importer.scrollIntoView({behavior:"smooth",block:"start"});}else alert("Panel sesji telefonu nie zostal zaladowany. Odswiez strone bez czyszczenia danych przegladarki.");};
   function sync() {
     const product = current();
     el("betaCurrent").textContent = product ? `Komentarz - aukcja ${state.products.indexOf(product) + 1}${product.betaLocation ? ` | Magazyn: ${product.betaLocation}` : ""}` : "Komentarz: wybierz aukcje z listy.";
@@ -59,7 +60,7 @@
     el("betaDownloadAudio").disabled = !product || !recordings.has(activeProductId);
     el("betaCancelAI").disabled = !pending;
     el("betaUseWeb").disabled = el("betaFillEmpty").disabled = pending;
-    el("betaModeStandard").disabled = el("betaModeAI").disabled = el("betaModeApp").disabled = recording || pending || Boolean(qrControl?.busy);
+    el("betaModeStandard").disabled = el("betaModeAI").disabled = recording || pending || Boolean(qrControl?.busy);
     qrControl?.refresh();
     memory.refresh();
     document.querySelectorAll("#publishCurrentButton,#publishSelectedProducts,[data-publish-product-id]").forEach(button => { button.disabled = true; button.title = "Publikacja w becie jest zablokowana"; });
@@ -75,7 +76,7 @@
   };
   publishProduct = async function () { status("Publikacja z bety jest zablokowana. Stabilny Wystawiacz pozostaje bez zmian.", true); };
   document.addEventListener("click", event => {
-    if ((recording || pending || qrControl?.busy) && event.target.closest("button") && !event.target.closest("#betaRecord,#betaCancelAI,#betaCancelSplit")) { event.preventDefault(); event.stopImmediatePropagation(); status("Najpierw zakoncz nagranie lub anuluj oczekiwanie.", true); }
+    if ((recording || pending || qrControl?.busy) && event.target.closest("button") && !event.target.closest("#betaRecord,#betaCancelAI,#betaCancelSplit,#betaModeApp,#betaMobileList,#betaMobileFile,#betaMobileCancel,#betaMobileApply")) { event.preventDefault(); event.stopImmediatePropagation(); status("Najpierw zakoncz nagranie lub anuluj oczekiwanie.", true); }
   }, true);
   el("betaComment").oninput = () => { const product = current(); if (product) product.betaComment = el("betaComment").value; clearProposal(); sync(); schedule(); };
   function clearProposal() { proposal = null; el("betaProposal").replaceChildren(); el("betaProposal").hidden = true; }
@@ -289,7 +290,7 @@
   sessionSnapshot = function () { return { ...originalSnapshot(), betaSeparators: qrControl.snapshot() }; };
   restoreSessionPayload = async function (payload) { await originalRestore(payload); qrControl.restore(payload.betaSeparators); };
   window.BetaSession.snapshot = sessionSnapshot; window.BetaSession.restore = restoreSessionPayload;
-  window.BetaWorkflow = { save, canEdit: writable,
+  window.BetaWorkflow = { save, canEdit: writable, editBlockReason,
     async importCapture(sessionId,items){
       if(!writable())throw Error("Najpierw przywroc zapis Bety lub zakoncz przetwarzanie.");
       if(state.products.length+items.filter(item=>!state.products.some(product=>product.id===item.id)).length>2000)throw Error("Lista Bety przekroczylaby 2000 pozycji.");

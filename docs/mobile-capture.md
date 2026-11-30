@@ -28,6 +28,8 @@ Aktualizacja 2026-11-30: domyslny jest aparat systemowy (nie klatka video), kome
 
 ## Komputer / Beta
 
+Odczyt listy sesji, otwarcie panelu Z telefonu i wczytanie lokalnego manifestu nie wymagaja przywrocenia poprzedniego zapisu Bety. Wczesniej wspolna blokada edycji zatrzymywala te klikniecia, a powod trafial do ukrytego panelu AI. Dopiero Importuj / uzupelnij zdjecia wymaga gotowej pamieci i zakonczenia przetwarzania; przy blokadzie powod jest widoczny jako alert przy przycisku. Poprzedni lokalny zapis nadal trzeba jawnie przywrocic przed zmiana listy aukcji, bez cichego nadpisania.
+
 1. Rozpakuj pobrane ZIP-y do folderu na komputerze. Moze to byc tez folder z oryginalami JPEG/PNG/WebP z galerii telefonu. Przenies je bez rekompresji (nie komunikatorem ze zmniejszaniem). Dla HEIC przekonwertowanych przez aplikacje uzyj ZIP z aplikacji, bo oryginalny HEIC ma inna sume.
 2. Otworz Bete i przywroc jej dotychczasowy lokalny zapis, jesli jest dostepny. Wskaz folder ze zdjeciami zwyklym przyciskiem importu folderu.
 3. Wybierz Z telefonu / rozwin Sesje z telefonu: lista odczytuje sie automatycznie, mozna tez kliknac Odczytaj sesje telefonu. Przy pustej liscie panel pokazuje konto Wystawiacza i instrukcje sprawdzenia zapisu na telefonie. Wybierz sesje i Importuj / uzupelnij zdjecia. Awaryjnie kliknij Otworz sesje z ZIP / JSON i wybierz sesja-telefon.json z rozpakowanego ZIP, nastepnie wskaz folder zdjec i Importuj / uzupelnij zdjecia. Dla tekstow/zdjec import z tego pliku nie potrzebuje odczytu sesji z serwera. To jawny import wskazanego przez uzytkownika lokalnego pliku; dostep serwerowy do cudzych kont nie jest rozszerzany. Stare audio nadal wymaga wlasnego serwera i moze zostac zgloszone jako brak.

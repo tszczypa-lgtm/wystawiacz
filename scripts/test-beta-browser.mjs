@@ -173,8 +173,17 @@ try {
   await page.reload(); await page.locator("#betaRestore").waitFor({ state: "visible" });
   assert.equal(await page.locator("#betaModeAI").getAttribute("aria-pressed"), "true", "Workflow choice survives reload");
   assert.equal(await page.evaluate(() => state.products.length), 0, "Old local save is never overwritten by blank startup");
+  await page.locator("#betaModeStandard").click();
+  await page.locator("#betaModeApp").click();
+  await page.locator("#betaMobileStatus").filter({hasText:"Brak sesji na tym koncie"}).waitFor();
+  assert.equal(await page.evaluate(()=>BetaWorkflow.canEdit()),false,"Previous save remains protected before restore");
+  await page.locator("#betaMobileApply").click();
+  await page.locator("#betaMobileStatus").filter({hasText:"Najpierw kliknij Przywroc zapis bety"}).waitFor();
+  assert.equal(await page.locator("#betaMobileStatus").getAttribute("role"),"alert","Blocked import explains the reason next to the button, even in standard mode");
+  assert.equal(await page.evaluate(()=>state.products.length),0,"Reading phone sessions does not overwrite the saved Beta workspace");
   await page.locator("#betaRestore").click();
   await page.getByText(/Przywrocono bete wraz/).waitFor();
+  await page.locator("#betaModeAI").click();
   assert.equal(await page.evaluate(() => state.products.length), 2);
   assert.equal(await page.evaluate(() => state.localPhotosByName.size), 5);
   assert.equal(await page.evaluate(() => [...state.localPhotosByName.values()].filter(photo => photo.betaSeparatorBefore === "c.png").length), 1, "Generated image survives restore without duplication");
