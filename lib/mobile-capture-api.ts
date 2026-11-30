@@ -15,7 +15,7 @@ export async function handleCaptureApi(request:Request,env:AccountEnv){
    if(request.headers.get("Origin")!==url.origin||(env.APP_ORIGIN&&env.APP_ORIGIN!==url.origin))return reply({message:"Nieprawidlowe zrodlo."},403);
    const access=accountAccess(context.account,env.BILLING_ENFORCED==="true",context.isAdmin);if(!access.allowed)return reply({message:access.reason},403);
   }
-  if(path==="/sessions"&&request.method==="GET")return reply({owner,sessions:await context.db(`mobile_capture_sessions?owner_id=eq.${owner}&select=id,name,revision,updated_at&order=updated_at.desc&limit=100`)});
+  if(path==="/sessions"&&request.method==="GET")return reply({owner,accountLabel:context.account.email||owner,sessions:await context.db(`mobile_capture_sessions?owner_id=eq.${owner}&select=id,name,revision,updated_at&order=updated_at.desc&limit=100`)});
   const id=url.searchParams.get("id")||"";
   if(!captureUuid.test(id))return reply({message:"Nieprawidlowa sesja."},400);
   if(path==="/session"&&request.method==="PUT"){

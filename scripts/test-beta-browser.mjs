@@ -70,6 +70,8 @@ try {
   assert.equal(await page.locator(".beta-workflow").isVisible(), false);
   assert.equal(await page.locator("#betaModeApp").isDisabled(), false, "Phone capture import is available");
   await page.locator("#betaModeApp").click();assert.ok(await page.locator("#betaMobileList").isVisible());
+  await page.locator("#betaMobileStatus").filter({hasText:"Brak sesji na tym koncie"}).waitFor();
+  assert.match(await page.locator("#betaMobileAccount").textContent(),/00000000-0000-0000-0000-000000000001/,"Empty list identifies the current owner without exposing another account");
   await page.locator("#betaModeAI").click();
   assert.equal(await page.locator(".beta-qr-tools").isVisible(), true);
   assert.equal(await page.locator("#betaSplitAI").evaluate(button => getComputedStyle(button).backgroundColor), "rgb(109, 40, 217)");
