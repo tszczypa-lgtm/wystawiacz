@@ -12,7 +12,14 @@ function canvasPhoto(source:CanvasImageSource,width:number,height:number,mode:Ca
  context.drawImage(source,crop.sx,crop.sy,crop.sw,crop.sh,0,0,crop.width,crop.height);
  return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error("Nie zapisano klatki aparatu.")),"image/jpeg",0.94));
 }
-export function takeCameraPhoto(video:HTMLVideoElement,mode:CameraMode){if(video.readyState<2)throw Error("Poczekaj na podglad aparatu.");return canvasPhoto(video,video.videoWidth,video.videoHeight,mode);}
+export async function takeCameraPhoto(video:HTMLVideoElement,mode:CameraMode){
+ if(video.readyState<2)throw Error("Poczekaj na podglad aparatu.");
+ const track=(video.srcObject as MediaStream|null)?.getVideoTracks()[0];
+ const Capture=(window as unknown as {ImageCapture?:new(track:MediaStreamTrack)=>{takePhoto:()=>Promise<Blob>}}).ImageCapture;
+ if(!track||!Capture)throw Error("Ten telefon nie udostepnia zdjec HD z podgladu. W ustawieniach wybierz Aparat telefonu - nie zapisano slabszej klatki video.");
+ const blob=await new Capture(track).takePhoto();
+ return normalizeCapturePhoto(blob,mode);
+}
 export async function normalizeCapturePhoto(blob:Blob,mode:CameraMode="auto"){
  if(mode==="auto"&&["image/jpeg","image/png","image/webp"].includes(blob.type))return blob;
  const image=new Image(),url=URL.createObjectURL(blob);

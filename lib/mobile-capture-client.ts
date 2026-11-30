@@ -13,7 +13,7 @@ export function captureRead<T>(db:IDBDatabase,store:string,key?:string):Promise<
 export function captureWrite(db:IDBDatabase,store:string,key:string,value:unknown):Promise<void>{return new Promise((resolve,reject)=>{const transaction=db.transaction(store,"readwrite");transaction.objectStore(store).put(value,key);transaction.oncomplete=()=>resolve();transaction.onerror=transaction.onabort=()=>reject(transaction.error||Error("Brak miejsca na zapis lokalny."));});}
 export function captureDelete(db:IDBDatabase,store:string,key:string):Promise<void>{return new Promise((resolve,reject)=>{const transaction=db.transaction(store,"readwrite");transaction.objectStore(store).delete(key);transaction.oncomplete=()=>resolve();transaction.onerror=transaction.onabort=()=>reject(transaction.error||Error("Nie usunieto lokalnego pliku."));});}
 export function captureFileKey(session:string,part:string,file:string){return`${session}/${part}/${file}`;}
-export async function syncCapture(db:IDBDatabase,draft:CaptureDraft,owner:string){
+export async function syncCapture(db:IDBDatabase,draft:CaptureDraft,owner:string,uploadAudio=true){
  const identity=await captureIdentity();if(identity.user.id!==owner)throw Error("Zmieniono konto. Nie przeslano lokalnych danych.");
  let saved;
  try{saved=await captureRequest(`session?id=${draft.payload.id}`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({revision:draft.revision,payload:draft.payload})},owner);}
@@ -28,6 +28,7 @@ export async function syncCapture(db:IDBDatabase,draft:CaptureDraft,owner:string
  // Commit the revision before audio so a partial upload never repeats an old metadata write.
  await captureWrite(db,"drafts",draft.payload.id,{...result,dirty:true});
  for(const part of draft.payload.parts){
+  if(!uploadAudio)continue;
   if(!part.audio)continue;const key=captureFileKey(draft.payload.id,part.id,part.audio.id);
   if(await captureRead<string>(db,"receipts",key)===part.audio.sha256)continue;
   const blob=await captureRead<Blob|undefined>(db,"files",key);
