@@ -2,10 +2,10 @@ import {createSupabaseBrowserClient} from "./supabase";
 import {captureHash,validateCapture,type CaptureSession,type CaptureFile} from "./mobile-capture";
 export type CaptureDraft={payload:CaptureSession;revision:number;dirty:boolean;updatedAt?:number};
 let authClient:ReturnType<typeof createSupabaseBrowserClient>|undefined;
-export async function captureIdentity(){authClient||=createSupabaseBrowserClient();const {data}=await authClient.auth.getSession();if(!data.session)throw Error("Zaloguj sie ponownie.");return data.session;}
+export async function captureIdentity(){authClient||=createSupabaseBrowserClient();let timer:ReturnType<typeof setTimeout>|undefined;try{const {data}=await Promise.race([authClient.auth.getSession(),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error("Logowanie nie odpowiedzialo w 15 sekund. Otworz aplikacje ponownie; nie usuwaj danych telefonu.")),15000);})]);if(!data.session)throw Error("Zaloguj sie ponownie.");return data.session;}finally{clearTimeout(timer);}}
 export async function captureRequest(path:string,options:RequestInit={},expectedOwner?:string){
  const session=await captureIdentity();if(expectedOwner&&session.user.id!==expectedOwner)throw Error("Zmieniono konto. Nie przeslano lokalnych danych.");const response=await fetch(`/api/capture/${path}`,{...options,headers:{Authorization:`Bearer ${session.access_token}`,...options.headers},signal:options.signal||AbortSignal.timeout(40000)});
- const data=await response.json() as Record<string,any>;if(!response.ok)throw Object.assign(Error(data.message||"Nie odczytano sesji."),{status:response.status});
+ let data:Record<string,any>;try{data=await response.json();}catch{throw Error(`Serwer zwrocil nieprawidlowa odpowiedz (HTTP ${response.status}). Zapis nie zostal potwierdzony. Kopia pozostaje na telefonie.`);}if(!response.ok)throw Object.assign(Error(data.message||`Nie odczytano sesji (HTTP ${response.status}).`),{status:response.status});
  if(data.owner&&data.owner!==session.user.id)throw Error("Zmieniono konto. Odswiez aplikacje.");return data;
 }
 export function openCaptureStore(owner:string):Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const request=indexedDB.open(`wystawiacz-mobile-capture-${owner}`,1);request.onupgradeneeded=()=>{request.result.createObjectStore("drafts");request.result.createObjectStore("files");request.result.createObjectStore("receipts");};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
@@ -27,6 +27,8 @@ export async function syncCapture(db:IDBDatabase,draft:CaptureDraft,owner:string
  if(!Number.isInteger(result.revision)||result.revision<1)throw Error("Nie potwierdzono wersji zapisu.");
  // Commit the revision before audio so a partial upload never repeats an old metadata write.
  await captureWrite(db,"drafts",draft.payload.id,{...result,dirty:true});
+ const confirmed=await captureRequest(`session?id=${draft.payload.id}`,{},owner);
+ if(confirmed.revision!==result.revision||JSON.stringify(validateCapture(confirmed.payload))!==JSON.stringify(validateCapture(draft.payload)))throw Error("Serwer nie potwierdzil identycznej sesji po zapisie. Zachowano kopie lokalna. Nie usuwaj zdjec; mozesz przeniesc sesje przez ZIP.");
  for(const part of draft.payload.parts){
   if(!uploadAudio)continue;
   if(!part.audio)continue;const key=captureFileKey(draft.payload.id,part.id,part.audio.id);

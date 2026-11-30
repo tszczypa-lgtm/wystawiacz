@@ -8,9 +8,11 @@ async function bounded(request:Request,limit:number){
 }
 export async function handleCaptureApi(request:Request,env:AccountEnv){
  const reply=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
+ let stage="account";
  try{
   const context=await accountContext(request,env),url=new URL(request.url),path=url.pathname.slice("/api/capture".length),owner=context.user.id;
   if(context.account.suspended)return reply({message:"Konto zawieszone."},403);
+  stage="capture";
   if(request.method!=="GET"){
    if(request.headers.get("Origin")!==url.origin||(env.APP_ORIGIN&&env.APP_ORIGIN!==url.origin))return reply({message:"Nieprawidlowe zrodlo."},403);
    const access=accountAccess(context.account,env.BILLING_ENFORCED==="true",context.isAdmin);if(!access.allowed)return reply({message:access.reason},403);
@@ -50,5 +52,11 @@ export async function handleCaptureApi(request:Request,env:AccountEnv){
    return new Response(response.body,{headers:{"Content-Type":audio.mime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Disposition":"attachment; filename=komentarz"}});
   }
   return reply({message:"Nieznana operacja."},404);
- }catch(error){const status=error instanceof Error&&"status" in error?Number(error.status):error instanceof SyntaxError?400:503;return reply({message:status===401?"Zaloguj sie ponownie.":status===413?(error as Error).message:"Nie zapisano lub nie odczytano sesji. Sprawdz internet i migracje 030. Kopia lokalna nie zostala usunieta."},status);}
+ }catch(error){
+  const status=error instanceof Error&&"status" in error?Number(error.status):error instanceof SyntaxError?400:503;
+  const code=(error as {databaseCode?:string})?.databaseCode;
+  const schema=stage==="capture"&&code&&["42P01","42703","42883","42501","PGRST202","PGRST204","PGRST205"].includes(code);
+  const message=schema?`Baza sesji telefonu nie jest gotowa (kod ${code}). Uruchom supabase/030_mobile_capture.sql w Supabase SQL Editor. Push origin nie wykonuje migracji. Sesja i zdjecia pozostaly na telefonie; mozna je przeniesc przez ZIP.`:status===401?"Zaloguj sie ponownie.":status===413?(error as Error).message:stage==="account"&&error instanceof Error?error.message:"Nie zapisano lub nie odczytano sesji. Sprawdz internet i migracje 030. Kopia lokalna nie zostala usunieta.";
+  return reply({message,...(code?{code}:{})},status);
+ }
 }

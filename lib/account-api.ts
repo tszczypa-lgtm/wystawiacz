@@ -37,7 +37,11 @@ function database(env: AccountEnv) {
       apikey: env.SUPABASE_SERVICE_ROLE_KEY!, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
       "Content-Type": "application/json", ...options.headers,
     } });
-    if (!response.ok) throw new AccountError(503, "Nie udało się odczytać lub zapisać konta. Sprawdź migrację 003 w Supabase.");
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { code?: unknown } | null;
+      const databaseCode = typeof body?.code === "string" && /^(?:[0-9A-Z]{5}|PGRST[0-9]{3})$/.test(body.code) ? body.code : undefined;
+      throw Object.assign(new AccountError(503, "Nie udało się odczytać lub zapisać konta. Sprawdź migrację 003 w Supabase."), { databaseCode });
+    }
     return response.status === 204 ? null : response.json();
   };
 }
