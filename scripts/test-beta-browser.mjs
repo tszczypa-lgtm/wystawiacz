@@ -51,6 +51,13 @@ try {
   const context = await browser.newContext({ viewport: { width: 1500, height: 1050 } });
   const layoutContext = await browser.newContext({ viewport: { width: 1500, height: 1050 } });
   const layoutPage = await layoutContext.newPage();
+  await layoutPage.addInitScript(()=>{
+    window.SpeechRecognition=class {
+      start(){window.testDictation=this;}
+      stop(){this.onend?.();}
+      abort(){this.onend?.();}
+    };
+  });
   const layoutErrors=[];
   layoutPage.on("pageerror",error=>layoutErrors.push(error.message));
   await layoutPage.goto(`http://127.0.0.1:${server.address().port}/#owner=00000000-0000-0000-0000-000000000001`);
@@ -58,15 +65,22 @@ try {
   assert.equal(await layoutPage.locator("#betaAIDialog").isVisible(), false);
   assert.equal(await layoutPage.locator("#betaSessionsDialog").isVisible(), false);
   assert.equal(await layoutPage.locator(".photos-card .beta-workflow,.photos-card .beta-qr-tools,.photos-card #betaMobileImport").count(), 0, "Photo workspace has no expanded AI or session panels");
+  assert.ok(await layoutPage.locator(".beta-comment-panel #betaComment").isVisible(),"Comment stays above the photo even in Standard mode");
+  assert.ok(await layoutPage.evaluate(()=>Boolean(document.querySelector(".beta-toolbar").compareDocumentPosition(document.querySelector(".workspace-grid"))&Node.DOCUMENT_POSITION_FOLLOWING)),"Mode and option toolbar is above the editor columns");
+  assert.equal(await layoutPage.locator(".beta-toolbar #betaModeStandard,.beta-toolbar #betaModeAI,.beta-toolbar #betaModeAssistant").count(),3);
   await layoutPage.locator("#betaOpenAI").click();
   assert.ok(await layoutPage.locator("#betaAIDialog").isVisible());
   assert.ok(await layoutPage.locator("#betaConsent").isVisible());
   assert.ok(await layoutPage.locator("#betaComment").isVisible());
-  assert.ok(await layoutPage.locator(".beta-qr-tools").isVisible());
+  assert.equal(await layoutPage.locator(".beta-qr-tools").isVisible(),false);
+  assert.equal(await layoutPage.locator("#betaAIDialog #betaComment").count(),0,"AI options no longer contain the comment field");
   await layoutPage.keyboard.press("Escape");
   assert.equal(await layoutPage.locator("#betaAIDialog").isVisible(), false);
+  await layoutPage.locator("#betaModeAI").click();await layoutPage.locator("#betaOpenAI").click();
+  assert.ok(await layoutPage.locator(".beta-qr-tools").isVisible(),"Separators have their own input mode");
+  await layoutPage.keyboard.press("Escape");await layoutPage.locator("#betaModeAssistant").click();
   await layoutPage.locator("#betaOpenSessions").click();
-  assert.equal(await layoutPage.evaluate(()=>window.BetaMode),"ai","Viewing phone sessions does not silently change the editing mode");
+  assert.equal(await layoutPage.evaluate(()=>window.BetaMode),"assistant","Viewing phone sessions does not silently change the editing mode");
   await layoutPage.locator("#betaMobileStatus").filter({hasText:"Brak sesji na tym koncie"}).waitFor();
   assert.equal(await layoutPage.locator("#betaMobileFolder").isVisible(),false,"Photos are added only after opening the selected session");
   assert.equal(await layoutPage.locator("#betaSessionsDialog .beta-mode-switch").count(),0,"Import does not contain unrelated workflow switches");
@@ -94,8 +108,20 @@ try {
   assert.equal(await layoutPage.evaluate(()=>state.products[0].photoNames.length),1,"The three-step flow imports photos and server grouping together");
   await layoutPage.screenshot({path:fileURLToPath(new URL("../outputs/beta-preview/sessions-dialog-desktop.png",import.meta.url))});
   await layoutPage.locator("#betaSessionsDialog [data-beta-close]").click();
-  await layoutPage.locator("#betaOpenAI").click();
   assert.equal(await layoutPage.locator("#betaComment").inputValue(), "Komentarz przez nowe okno", "Moving the UI retains server comments and the active product");
+  await layoutPage.locator("#betaModeStandard").click();
+  layoutPage.once("dialog",dialog=>dialog.accept());
+  const transcriptionCalls=requests.filter(item=>item.path==="/api/beta/transcribe").length;
+  await layoutPage.locator("#betaRecord").click();
+  assert.equal(await layoutPage.locator("#betaRecord").getAttribute("aria-label"),"Zatrzymaj dyktowanie");
+  assert.ok(await layoutPage.locator("#betaModeAssistant").isDisabled(),"Cannot switch modes while dictating into the active part");
+  await layoutPage.evaluate(()=>testDictation.onresult({results:[[{transcript:"Modul uzywany cena sto zlotych"}]]}));
+  await layoutPage.locator("#betaRecord").click();
+  assert.match(await layoutPage.locator("#betaComment").inputValue(),/Komentarz przez nowe okno Modul uzywany cena sto zlotych/);
+  assert.equal(requests.filter(item=>item.path==="/api/beta/transcribe").length,transcriptionCalls,"Browser dictation stores text without sending audio to the app");
+  await layoutPage.locator("#betaModeAssistant").click();
+  await layoutPage.screenshot({path:fileURLToPath(new URL("../outputs/beta-preview/topbar-comment-desktop.png",import.meta.url))});
+  await layoutPage.locator("#betaOpenAI").click();
   assert.equal(await layoutPage.locator(".beta-qr-tools").isVisible(), false, "Phone workflow does not show separator actions");
   pendingAI=true;
   await layoutPage.locator("#betaConsent").check();
@@ -110,6 +136,10 @@ try {
   await layoutPage.screenshot({path:fileURLToPath(new URL("../outputs/beta-preview/ai-dialog.png",import.meta.url))});
   await layoutPage.locator("#betaAIDialog [data-beta-close]").click();
   await layoutPage.setViewportSize({width:390,height:844});
+  await layoutPage.locator(".beta-toolbar").scrollIntoViewIfNeeded();
+  assert.ok(await layoutPage.locator(".beta-toolbar").evaluate(node=>node.scrollWidth<=node.clientWidth),"Top controls fit on a narrow phone screen");
+  assert.ok(await layoutPage.locator(".beta-comment-row").evaluate(node=>node.scrollWidth<=node.clientWidth),"Comment and microphone fit above the photo on a phone");
+  await layoutPage.screenshot({path:fileURLToPath(new URL("../outputs/beta-preview/topbar-comment-mobile.png",import.meta.url))});
   await layoutPage.locator("#betaOpenSessions").click();
   assert.ok(await layoutPage.locator("#betaSessionsDialog").evaluate(node => node.getBoundingClientRect().width <= innerWidth));
   assert.ok(await layoutPage.locator("#betaSessionsDialog").evaluate(node => node.scrollWidth <= node.clientWidth), "Phone layout does not scroll horizontally");

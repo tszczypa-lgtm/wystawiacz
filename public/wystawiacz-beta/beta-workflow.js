@@ -15,20 +15,22 @@
   el("betaSuggest").before(intelligence);el("betaSuggest").textContent="AI: wypelnij pola";
   const modeSwitch = document.createElement("div"); modeSwitch.className = "beta-mode-switch"; modeSwitch.setAttribute("role", "group"); modeSwitch.setAttribute("aria-label", "Tryb pracy");
   modeSwitch.innerHTML = '<span>Tryb pracy</span><button id="betaModeStandard" type="button" aria-pressed="true">Standardowy</button><button id="betaModeAI" type="button" aria-pressed="false">AI / separatory</button><button id="betaModeApp" type="button" title="Import sesji, zdjec i komentarzy z telefonu">Z telefonu</button>';
+  const assistantMode = document.createElement("button"); assistantMode.id = "betaModeAssistant"; assistantMode.type = "button"; assistantMode.textContent = "AI"; assistantMode.setAttribute("aria-pressed", "false"); modeSwitch.querySelector("#betaModeApp").before(assistantMode);
   document.querySelector(".photos-card .card-heading").before(modeSwitch);
   window.BetaMode = "standard";
-  try { const saved=window.BetaStorage.getItem("workflow-mode");if(saved==="ai"||saved==="phone")window.BetaMode=saved; } catch { /* The editor can still work without saved preferences. */ }
+  try { const saved=window.BetaStorage.getItem("workflow-mode");if(saved==="ai"||saved==="phone"||saved==="assistant")window.BetaMode=saved; } catch { /* The editor can still work without saved preferences. */ }
   function applyMode() {
     document.body.dataset.betaMode = window.BetaMode;
-    panel.hidden = window.BetaMode === "standard";
+    panel.hidden = window.BetaMode === "standard" && !window.BetaBrowserDictation;
     document.querySelector(".beta-qr-tools")?.toggleAttribute("hidden", window.BetaMode !== "ai");
     el("betaModeStandard").setAttribute("aria-pressed", String(window.BetaMode === "standard"));
     el("betaModeAI").setAttribute("aria-pressed", String(window.BetaMode === "ai"));
+    el("betaModeAssistant").setAttribute("aria-pressed", String(window.BetaMode === "assistant"));
     el("betaModeApp").setAttribute("aria-pressed", String(window.BetaMode === "phone"));
     const importer=el("betaMobileImport");if(importer)importer.hidden=window.BetaMode!=="phone";
   }
   function showPhone(){qrControl?.cancel?.();window.BetaMode="phone";try{window.BetaStorage.setItem("workflow-mode","phone");}catch{}applyMode();sync();}
-  for (const [id, mode] of [["betaModeStandard", "standard"], ["betaModeAI", "ai"]]) el(id).onclick = () => {
+  for (const [id, mode] of [["betaModeStandard", "standard"], ["betaModeAI", "ai"], ["betaModeAssistant", "assistant"]]) el(id).onclick = () => {
     if (recording || pending || qrControl?.busy) return;
     window.BetaMode = mode;
     try { window.BetaStorage.setItem("workflow-mode", mode); } catch { /* Keep the selected mode for this tab. */ }
@@ -36,7 +38,7 @@
   };
   const aiStatus = document.createElement("small"); aiStatus.id = "betaAIStatus"; aiStatus.textContent = "Sprawdzam konfiguracje AI..."; el("betaConsent").closest("label").before(aiStatus);
   const recordings = new Map(), persistedPhotos = new Map(), persistedAudio = new Map();
-  let db, existing, ready = false, saving = false, dirty = false, timer, recording = false, pending = false, recorder, stream, audioUrl = "", lastId = "", controller, proposal = null, aiAvailable = false, qrControl;
+  let db, existing, ready = false, saving = false, dirty = false, timer, recording = false, pending = false, recorder, speech, stream, audioUrl = "", lastId = "", controller, proposal = null, aiAvailable = false, qrControl;
   const memory = window.BetaMemory.mount({ container: panel, blocked: () => !ready || recording || pending || Boolean(qrControl?.busy), request: apiRequest, connected: () => state.allegroConnected, category: () => state.categoryId, notify: status });
   const current = () => state.products.find(product => product.id === activeProductId);
   function status(message, error = false) { el("betaStatus").textContent = message; el("betaStatus").classList.toggle("error", error); }
@@ -53,17 +55,18 @@
       const audio = recordings.get(activeProductId); audioUrl = audio ? URL.createObjectURL(audio) : "";
       el("betaAudio").hidden = !audioUrl; if (audioUrl) el("betaAudio").src = audioUrl; else el("betaAudio").removeAttribute("src");
     }
-    el("betaComment").disabled = !product || pending;
-    el("betaRecord").disabled = !product || pending || Boolean(qrControl?.busy) || (recording && recorder?.state !== "recording");
+    el("betaComment").disabled = !product || pending || Boolean(speech);
+    el("betaRecord").disabled = !product || pending || Boolean(qrControl?.busy) || (recording && !speech && recorder?.state !== "recording");
     el("betaRecord").setAttribute("aria-pressed", String(recording));
-    el("betaRecord").setAttribute("aria-label", recording ? "Zatrzymaj nagranie" : "Nagraj komentarz");
-    el("betaRecord").title = recording ? "Zatrzymaj nagranie" : "Nagraj komentarz";
-    el("betaTranscribe").disabled = !aiAvailable || !product || !recordings.has(activeProductId) || recording || pending;
-    el("betaSuggest").disabled = !aiAvailable || !product || !el("betaComment").value.trim() || recording || pending;
+    const recordLabel = window.BetaBrowserDictation ? (recording ? "Zatrzymaj dyktowanie" : "Dyktuj komentarz") : (recording ? "Zatrzymaj nagranie" : "Nagraj komentarz");
+    el("betaRecord").setAttribute("aria-label", recordLabel);
+    el("betaRecord").title = recordLabel;
+    el("betaTranscribe").disabled = window.BetaMode === "standard" || !aiAvailable || !product || !recordings.has(activeProductId) || recording || pending;
+    el("betaSuggest").disabled = window.BetaMode === "standard" || !aiAvailable || !product || !el("betaComment").value.trim() || recording || pending;
     el("betaDownloadAudio").disabled = !product || !recordings.has(activeProductId);
     el("betaCancelAI").disabled = !pending;
     el("betaUseWeb").disabled = el("betaFillEmpty").disabled = pending;
-    el("betaModeStandard").disabled = el("betaModeAI").disabled = recording || pending || Boolean(qrControl?.busy);
+    el("betaModeStandard").disabled = el("betaModeAI").disabled = el("betaModeAssistant").disabled = recording || pending || Boolean(qrControl?.busy);
     qrControl?.refresh();
     memory.refresh();
     document.querySelectorAll("#publishCurrentButton,#publishSelectedProducts,[data-publish-product-id]").forEach(button => { button.disabled = true; button.title = "Publikacja w becie jest zablokowana"; });
@@ -84,7 +87,34 @@
   el("betaComment").oninput = () => { const product = current(); if (product) product.betaComment = el("betaComment").value; clearProposal(); sync(); schedule(); };
   function clearProposal() { proposal = null; el("betaProposal").replaceChildren(); el("betaProposal").hidden = true; }
   function stopTracks() { stream?.getTracks().forEach(track => track.stop()); stream = null; }
+  function dictate() {
+    if (speech) { speech.stop(); return; }
+    const product = current(); if (!product || !writable()) return;
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) { status("Dyktowanie nie jest dostepne w tej przegladarce. Uzyj Chrome lub mikrofonu klawiatury systemowej.", true); return; }
+    if (window.BetaStorage.getItem("browser-dictation-consent") !== "true") {
+      if (!confirm("Rozpoznawanie mowy moze wyslac glos do uslugi przegladarki (np. Google lub Apple). Wystawiacz zapisze tylko tekst komentarza. Zezwolic?")) return;
+      window.BetaStorage.setItem("browser-dictation-consent", "true");
+    }
+    const recognition = new Recognition(), base = el("betaComment").value.trim();
+    let failed = false;
+    recognition.lang = "pl-PL"; recognition.continuous = true; recognition.interimResults = true;
+    recognition.onresult = event => {
+      if (current()?.id !== product.id) { recognition.abort(); return; }
+      const transcript = Array.from(event.results, result => result[0]?.transcript || "").join(" ").trim();
+      product.betaComment = [base, transcript].filter(Boolean).join(" ").slice(0, 6000);
+      el("betaComment").value = product.betaComment; clearProposal(); schedule();
+    };
+    recognition.onerror = event => {
+      failed = true;
+      status(event.error === "not-allowed" ? "Zezwol przegladarce na dostep do mikrofonu." : event.error === "no-speech" ? "Nie wykryto mowy. Kliknij mikrofon i sprobuj ponownie." : "Nie udalo sie rozpoznac mowy. Sprawdz mikrofon i polaczenie z internetem.", true);
+    };
+    recognition.onend = () => { if (speech !== recognition) return; speech = null; recording = false; sync(); schedule(); if (!failed) status("Dyktowanie zakonczone. Tekst zostal przy tej aukcji."); };
+    speech = recognition; recording = true; sync(); status("Dyktuj komentarz. Kliknij mikrofon ponownie, aby zakonczyc.");
+    try { recognition.start(); } catch { speech = null; recording = false; sync(); status("Nie uruchomiono dyktowania. Sprawdz uprawnienia mikrofonu.", true); }
+  }
   el("betaRecord").onclick = async () => {
+    if (window.BetaBrowserDictation) { dictate(); return; }
     if (window.BetaMode === "standard") return;
     if (recording) { if (recorder?.state === "recording") recorder.stop(); return; }
     const product = current(); if (!product || !writable()) return;

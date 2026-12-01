@@ -1,10 +1,19 @@
 (function () {
   window.BetaPhoneImportIsolated = true;
+  window.BetaBrowserDictation = true;
   const el = id => document.getElementById(id);
   const toolbar = document.createElement("div");
   toolbar.className = "beta-toolbar";
-  toolbar.innerHTML = '<button id="betaOpenAI" type="button" aria-haspopup="dialog">AI</button><button id="betaOpenSessions" type="button" aria-haspopup="dialog">Sesje</button><small id="betaWorkspaceLabel"></small>';
-  document.querySelector(".photos-card .card-heading").before(toolbar);
+  toolbar.innerHTML = '<div class="beta-toolbar-actions"><button id="betaOpenAI" type="button" aria-haspopup="dialog">Opcje AI</button><button id="betaOpenSessions" type="button" aria-haspopup="dialog">Sesje</button><small id="betaWorkspaceLabel"></small></div>';
+  document.querySelector(".creation-heading").after(toolbar);
+  toolbar.prepend(document.querySelector(".beta-mode-switch"));
+  const comment = document.createElement("section");
+  comment.className = "beta-comment-panel";
+  comment.setAttribute("aria-label", "Komentarz do aukcji");
+  comment.append(el("betaCurrent"), document.querySelector(".beta-comment-row"), el("betaStatus"));
+  document.querySelector(".photos-card .card-heading").after(comment);
+  el("betaRecord").setAttribute("aria-label", "Dyktuj komentarz");
+  el("betaRecord").title = "Dyktuj komentarz";
 
   function dialog(id, title) {
     const node = document.createElement("dialog");
@@ -17,19 +26,15 @@
     node.addEventListener("click", event => { if (event.target === node && (event.clientX < node.getBoundingClientRect().left || event.clientX > node.getBoundingClientRect().right || event.clientY < node.getBoundingClientRect().top || event.clientY > node.getBoundingClientRect().bottom)) node.close(); });
     return node;
   }
-  const ai = dialog("betaAIDialog", "AI - komentarz i ustawienia");
+  const ai = dialog("betaAIDialog", "Opcje AI");
   const sessions = dialog("betaSessionsDialog", "Sesje");
   const aiContent = ai.querySelector(".beta-dialog-content");
   const sessionContent = sessions.querySelector(".beta-dialog-content");
   aiContent.append(document.querySelector(".beta-workflow"), document.querySelector(".beta-qr-tools"));
+  document.querySelector(".beta-workflow").hidden = false;
   el("betaAIDetails").open = true;
   sessionContent.innerHTML = '<div class="beta-session-tabs" role="tablist" aria-label="Obsluga sesji"><button id="betaSessionsPhone" type="button" role="tab" aria-controls="betaPhonePane" aria-selected="true">Z telefonu</button><button id="betaSessionsCurrent" type="button" role="tab" aria-controls="betaCurrentPane" aria-selected="false">Biezaca praca</button></div><section id="betaPhonePane" role="tabpanel" aria-labelledby="betaSessionsPhone"></section><section id="betaCurrentPane" role="tabpanel" aria-labelledby="betaSessionsCurrent" hidden></section>';
   const phonePane = el("betaPhonePane"), currentPane = el("betaCurrentPane");
-  const modeOptions = document.createElement("details");
-  modeOptions.className = "beta-session-advanced";
-  modeOptions.innerHTML = '<summary>Sposob pracy ze zdjeciami</summary>';
-  modeOptions.append(document.querySelector(".beta-mode-switch"));
-  aiContent.append(modeOptions);
   currentPane.append(document.querySelector(".session-card"));
   document.querySelector(".session-card h2").textContent = "Zapis na tym komputerze";
   el("sessionNameInput").setAttribute("placeholder", "Nazwa biezacej pracy");
@@ -44,9 +49,11 @@
   el("betaMobileList").textContent = "Odswiez liste";
   el("betaMobileFolder").textContent = "Dodaj zdjecia z folderu";
   el("betaMobileApply").textContent = "Odswiez komentarze i podzial";
-  el("betaModeStandard").textContent = "Recznie";
-  el("betaModeAI").textContent = "Separatory QR";
+  el("betaModeStandard").textContent = "Standard";
+  el("betaModeAI").textContent = "Separatory";
   el("betaModeApp").textContent = "Telefon";
+  el("betaModeApp").hidden = true;
+  document.querySelector(".beta-mode-switch > span").textContent = "Wprowadzanie aukcji";
   const phone = el("betaMobileImport");
   phonePane.append(phone);
   phone.querySelector("summary").hidden = true;
@@ -117,10 +124,7 @@
     for (const other of [ai, sessions]) if (other !== node && other.open) other.close();
     if (!node.open) node.showModal();
   }
-  el("betaOpenAI").onclick = () => {
-    if (window.BetaMode === "standard") el("betaModeAI").click();
-    if (window.BetaMode !== "standard") open(ai);
-  };
+  el("betaOpenAI").onclick = () => open(ai);
   el("betaOpenSessions").onclick = () => { open(sessions); selectTab(true); };
   el("betaModeApp").onclick = () => { open(sessions); selectTab(true); };
 
