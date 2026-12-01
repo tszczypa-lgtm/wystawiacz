@@ -2420,7 +2420,7 @@ function editProduct(id) {
       productList.scrollTo({ top: productList.scrollTop + cardBounds.top - top, behavior: "instant" });
     }
   }
-  (window.BetaMode === "standard" ? summaryCard : document.querySelector(".photos-card"))?.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (!window.BetaAIBatchRunning) (window.BetaMode === "standard" ? summaryCard : document.querySelector(".photos-card"))?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function navigateProduct(direction) {

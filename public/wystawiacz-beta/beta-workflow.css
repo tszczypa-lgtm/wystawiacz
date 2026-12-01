@@ -8,6 +8,13 @@
 .beta-comment-panel button { border: 1px solid #cbd5e1; border-radius: 8px; background: white; color: #17202a; cursor: pointer; }
 .beta-comment-panel button:disabled { opacity: .5; cursor: not-allowed; }
 .beta-comment-panel button[aria-pressed="true"] { border-color: #b42318; background: #fff1f0; }
+.beta-comment-panel .beta-comment-row { flex-wrap: wrap; }
+.beta-comment-panel .beta-comment-row textarea { flex: 1 1 200px; }
+#betaSuggest { padding: 8px 10px; background: #6d28d9; color: white; border-color: #6d28d9; font-size: 12px; }
+#betaCancelAI:disabled { display: none; }
+#betaBatchStatus { flex-basis: 100%; font-size: 12px; line-height: 1.5; }
+.beta-ai-result { display: block; color: #6d28d9; margin: 4px 0; font-size: 11px; overflow-wrap: anywhere; }
+#betaCancelBatch[hidden] { display: none !important; }
 .beta-toolbar button, .beta-tools-dialog > header button { padding: 8px 14px; border: 1px solid #cbd5e1; border-radius: 8px; background: white; color: #17202a; cursor: pointer; font: inherit; }
 .beta-toolbar #betaOpenAI { background: #f5f3ff; border-color: #c4b5fd; color: #6d28d9; }
 .beta-toolbar small { color: #667085; font-size: 12px; }
@@ -46,7 +53,7 @@
 .beta-tools-dialog .beta-actions input[type="checkbox"] { width: auto; margin: 0; }
 .beta-session-advanced { margin-top: 12px; font-size: 12px; }
 .beta-session-advanced summary { cursor: pointer; color: #667085; }
-@media (max-width: 520px) { #betaPhonePicker { flex-wrap: wrap; } }
+@media (max-width: 520px) { #betaPhonePicker { flex-wrap: wrap; } .beta-toolbar .beta-mode-switch > span { flex-basis: 100%; } }
 .beta-mode-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 12px; font-size: 12px; }
 .beta-mode-switch > span { margin-right: 5px; color: #667085; }
 .beta-mode-switch button { border: 1px solid #cbd5e1; border-radius: 8px; padding: 7px 9px; background: white; color: #17202a; font: inherit; cursor: pointer; }

@@ -11,6 +11,17 @@
   comment.className = "beta-comment-panel";
   comment.setAttribute("aria-label", "Komentarz do aukcji");
   comment.append(el("betaCurrent"), document.querySelector(".beta-comment-row"), el("betaStatus"));
+  el("betaSuggest").textContent = "Uzupelnij z komentarza";
+  el("betaCancelAI").textContent = "Przerwij";
+  comment.querySelector(".beta-comment-row").append(el("betaSuggest"), el("betaCancelAI"));
+  const batchButton=document.createElement("button");batchButton.id="betaSuggestSelected";batchButton.type="button";batchButton.textContent="Uzupelnij zaznaczone z komentarzy";
+  const batchCancel=document.createElement("button");batchCancel.id="betaCancelBatch";batchCancel.type="button";batchCancel.textContent="Przerwij AI";batchCancel.hidden=true;
+  const batchStatus=document.createElement("small");batchStatus.id="betaBatchStatus";batchStatus.setAttribute("role","status");
+  renderBatchToolbar();
+  el("publishSelectedProducts").before(batchButton,batchCancel,batchStatus);
+  batchButton.onclick=()=>void window.BetaWorkflow.fillSelected();batchCancel.onclick=()=>window.BetaWorkflow.cancelAI();
+  try { el("betaConsent").checked=window.BetaStorage.getItem("ai-processing-consent")==="true"; } catch {}
+  el("betaConsent").addEventListener("change",()=>window.BetaStorage.setItem("ai-processing-consent",String(el("betaConsent").checked)));
   document.querySelector(".photos-card .card-heading").after(comment);
   el("betaRecord").setAttribute("aria-label", "Dyktuj komentarz");
   el("betaRecord").title = "Dyktuj komentarz";
@@ -51,6 +62,7 @@
   el("betaMobileApply").textContent = "Odswiez komentarze i podzial";
   el("betaModeStandard").textContent = "Standard";
   el("betaModeAI").textContent = "Separatory";
+  el("betaModeAssistant").textContent = "Z aplikacji";
   el("betaModeApp").textContent = "Telefon";
   el("betaModeApp").hidden = true;
   document.querySelector(".beta-mode-switch > span").textContent = "Wprowadzanie aukcji";
@@ -125,8 +137,11 @@
     if (!node.open) node.showModal();
   }
   el("betaOpenAI").onclick = () => open(ai);
+  document.addEventListener("wystawiacz-ai-options",()=>open(ai));
   el("betaOpenSessions").onclick = () => { open(sessions); selectTab(true); };
   el("betaModeApp").onclick = () => { open(sessions); selectTab(true); };
+  el("betaModeAssistant").onclick = () => { open(sessions); selectTab(true); };
 
   phoneSteps();
+  window.BetaWorkflow.refresh();
 })();

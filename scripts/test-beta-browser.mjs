@@ -7,6 +7,7 @@ const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).h
 const root = new URL("../public/wystawiacz-beta/", import.meta.url);
 const requests = [];
 let aiCalls = 0, aiFailure = false, advancedAI = false, pendingAI = false;
+const aiFailureComments = new Set();
 const aiPayloads=[];
 let captureFixture;
 const phoneVoice=Buffer.from("phone voice"),phoneVoiceHash=Buffer.from(await crypto.subtle.digest("SHA-256",phoneVoice)).toString("hex");
@@ -29,7 +30,7 @@ const server = createServer(async (req, res) => {
     if (path === "/api/beta/transcribe") { aiCalls++; res.end(JSON.stringify({ text: "Pompa ABS 1234567 cena 200 zl, regal B3." })); return; }
     if (path === "/api/beta/suggest") {
       let body="";for await(const chunk of req)body+=chunk;const payload=JSON.parse(body);aiPayloads.push(payload);
-      aiCalls++; if (aiFailure) { res.statusCode = 502; res.end(JSON.stringify({ message: "OpenAI odrzucilo klucz API. Sprawdz sekret OPENAI_API_KEY. [pola; HTTP 401; invalid_api_key] Dane aukcji pozostaly bez zmian." })); return; }
+      aiCalls++; if (aiFailure || aiFailureComments.has(payload.comment)) { res.statusCode = 502; res.end(JSON.stringify({ message: "OpenAI odrzucilo klucz API. Sprawdz sekret OPENAI_API_KEY. [pola; HTTP 401; invalid_api_key] Dane aukcji pozostaly bez zmian." })); return; }
       if(pendingAI&&!payload.job){res.end(JSON.stringify({pending:true,job:"fixture-job",retryAfter:3}));return;}
       res.end(JSON.stringify({model:"fixture-model", proposal: { partName: "Pompa ABS", partNumber: advancedAI?"DV4T-15K866-BJ":"1234567", side: "lewy przod", conditionNotes: "Pekniety uchwyt, nie sprawdzono dzialania.", pricePLN: "200", location: "B3", warnings: ["Sprawdz numer"],...(advancedAI?{description:"Modul PDC. Uchwyt uszkodzony.",vehicleId:"car-fixture",parameters:[{id:"fixture-side",values:[],valueIds:["left"]},{id:"fixture-number",values:["AI-BAD"],valueIds:[]}],evidence:[{field:"description",source:"web",detail:"Pelny numer",url:"https://example.com/part"}],questions:["Czy sprawdzono dzialanie?"],memorySuggestions:[{scope:"today",text:"Dzisiaj wystawiamy uzywane.",quote:"Dzisiaj wystawiamy uzywane."}]}:{}) } })); return;
     }
@@ -78,9 +79,10 @@ try {
   assert.equal(await layoutPage.locator("#betaAIDialog").isVisible(), false);
   await layoutPage.locator("#betaModeAI").click();await layoutPage.locator("#betaOpenAI").click();
   assert.ok(await layoutPage.locator(".beta-qr-tools").isVisible(),"Separators have their own input mode");
-  await layoutPage.keyboard.press("Escape");await layoutPage.locator("#betaModeAssistant").click();
-  await layoutPage.locator("#betaOpenSessions").click();
-  assert.equal(await layoutPage.evaluate(()=>window.BetaMode),"assistant","Viewing phone sessions does not silently change the editing mode");
+  await layoutPage.keyboard.press("Escape");
+  assert.equal(await layoutPage.locator("#betaModeAssistant").textContent(),"Z aplikacji");
+  await layoutPage.locator("#betaModeAssistant").click();
+  assert.equal(await layoutPage.evaluate(()=>window.BetaMode),"ai","Viewing app sessions does not silently change the editing mode");
   await layoutPage.locator("#betaMobileStatus").filter({hasText:"Brak sesji na tym koncie"}).waitFor();
   assert.equal(await layoutPage.locator("#betaMobileFolder").isVisible(),false,"Photos are added only after opening the selected session");
   assert.equal(await layoutPage.locator("#betaSessionsDialog .beta-mode-switch").count(),0,"Import does not contain unrelated workflow switches");
@@ -119,19 +121,69 @@ try {
   await layoutPage.locator("#betaRecord").click();
   assert.match(await layoutPage.locator("#betaComment").inputValue(),/Komentarz przez nowe okno Modul uzywany cena sto zlotych/);
   assert.equal(requests.filter(item=>item.path==="/api/beta/transcribe").length,transcriptionCalls,"Browser dictation stores text without sending audio to the app");
-  await layoutPage.locator("#betaModeAssistant").click();
   await layoutPage.screenshot({path:fileURLToPath(new URL("../outputs/beta-preview/topbar-comment-desktop.png",import.meta.url))});
-  await layoutPage.locator("#betaOpenAI").click();
+  await layoutPage.locator("#betaSuggest").click();
+  assert.ok(await layoutPage.locator("#betaAIDialog").isVisible(),"First use opens options for consent, not an implicit paid call");
   assert.equal(await layoutPage.locator(".beta-qr-tools").isVisible(), false, "Phone workflow does not show separator actions");
   pendingAI=true;
   await layoutPage.locator("#betaConsent").check();
+  await layoutPage.locator("#betaAIDialog [data-beta-close]").click();
   await layoutPage.locator("#betaSuggest").click();
   await layoutPage.waitForFunction(()=>!document.getElementById("betaCancelAI").disabled);
-  await layoutPage.locator("#betaAIDialog [data-beta-close]").click();
   await layoutPage.locator("#betaOpenAI").click();
+  await layoutPage.locator("#betaAIDialog [data-beta-close]").click();
   await layoutPage.locator("#betaCancelAI").click();
   await layoutPage.waitForFunction(()=>document.getElementById("betaCancelAI").disabled);
   pendingAI=false;
+  const batchIds=await layoutPage.evaluate(()=>{
+    window.beforeBatchId=activeProductId;
+    const template=state.products[0],ids=[];
+    for(const [index,comment] of ["Batch dobry","Batch blad","Batch po bledzie",""].entries()){
+      const product={...structuredClone(template),id:crypto.randomUUID(),title:`Czesc ${index+2}`,enteredPartNumber:index===0?"KEEP-123":"",price:index===0?"333":"",photoNames:[],betaComment:comment};
+      delete product.betaAIJob;delete product.betaAIProposal;delete product.betaAIResult;
+      state.products.push(product);ids.push(product.id);
+    }
+    renderProducts();return ids;
+  });
+  aiFailureComments.add("Batch blad");
+  for(const id of batchIds)await layoutPage.locator(`[data-select-product-id="${id}"]`).check();
+  const batchPayloadStart=aiPayloads.length;
+  await layoutPage.locator("#betaSuggestSelected").click();
+  await layoutPage.locator("#betaBatchStatus").filter({hasText:"Gotowe: 2; bledy: 1; bez komentarza: 1"}).waitFor();
+  assert.deepEqual(aiPayloads.slice(batchPayloadStart).map(p=>p.comment),["Batch dobry","Batch blad","Batch po bledzie"],"Batch processes only selected comments, continues after an error and skips empty ones");
+  assert.equal(await layoutPage.evaluate(()=>activeProductId===beforeBatchId),true,"Batch restores the original active item");
+  const batchProducts=await layoutPage.evaluate(ids=>ids.map(id=>state.products.find(p=>p.id===id)),batchIds);
+  assert.equal(batchProducts[0].enteredPartNumber,"KEEP-123");assert.equal(batchProducts[0].price,"333","Existing fields are not overwritten");
+  assert.match(batchProducts[0].title,/Pompa ABS/);assert.match(batchProducts[1].betaAIResult,/invalid_api_key/);assert.match(batchProducts[2].title,/Pompa ABS/);assert.match(batchProducts[3].betaAIResult,/brak komentarza/);
+  aiFailureComments.clear();
+  await layoutPage.locator(`.edit-button[data-product-id="${batchIds[0]}"]`).click();
+  await layoutPage.locator("#betaOpenAI").click();assert.ok(await layoutPage.locator("#betaProposal").isVisible(),"Each auction retains its reviewable AI proposals after batch navigation");
+  await layoutPage.locator("#betaAIDialog [data-beta-close]").click();
+  await layoutPage.locator("#clearProductSelection").click();
+  for(const id of batchIds.slice(0,2))await layoutPage.locator(`[data-select-product-id="${id}"]`).check();
+  pendingAI=true;
+  const cancelPayloadStart=aiPayloads.length;
+  await layoutPage.locator("#betaSuggestSelected").click();await layoutPage.waitForFunction(()=>!document.getElementById("betaCancelAI").disabled);
+  assert.ok(await layoutPage.locator(".details-card").evaluate(node=>node.inert),"Batch locks editor fields while processing a selected auction");
+  await layoutPage.locator("#betaCancelBatch").click();
+  await layoutPage.locator("#betaBatchStatus").filter({hasText:"Przerwano."}).waitFor();
+  assert.ok(aiPayloads.length-cancelPayloadStart<=1,"Cancel prevents starting the next selected auction");pendingAI=false;
+  assert.equal(await layoutPage.locator(".details-card").evaluate(node=>node.inert),false,"Cancel restores editor interaction");
+  await layoutPage.evaluate(()=>editProduct(beforeBatchId));
+  await layoutPage.locator("#betaModeAI").click();await layoutPage.locator("#betaComment").fill("Separator komentarz");
+  const separatorPayloadStart=aiPayloads.length;
+  await layoutPage.locator("#betaSuggest").click();await layoutPage.waitForFunction(()=>!document.getElementById("betaSuggest").disabled);
+  assert.equal(aiPayloads[separatorPayloadStart].comment,"Separator komentarz","Separator input uses the same direct comment AI action");
+  await layoutPage.locator("#clearProductSelection").click();
+  const publishedId=await layoutPage.evaluate(()=>{const product={...structuredClone(state.products[0]),id:crypto.randomUUID(),title:"Juz wystawiona",allegroOfferId:"9999"};state.products.push(product);resetForm();renderProducts();return product.id;});
+  await layoutPage.locator("#titleInput").fill("Nowy niezapisany szkic");await layoutPage.locator("#priceInput").fill("918");
+  for(const id of [batchIds[3],publishedId])await layoutPage.locator(`[data-select-product-id="${id}"]`).check();
+  const draftPayloadStart=aiPayloads.length;
+  await layoutPage.locator("#betaSuggestSelected").click();await layoutPage.locator("#betaBatchStatus").filter({hasText:"Wystawione pominiete: 1"}).waitFor();
+  assert.equal(await layoutPage.locator("#titleInput").inputValue(),"Nowy niezapisany szkic","Batch preserves an unsaved new-item draft");
+  assert.equal(await layoutPage.locator("#priceInput").inputValue(),"918");assert.equal(await layoutPage.evaluate(()=>activeProductId),"");
+  assert.equal(aiPayloads.length,draftPayloadStart,"Published and empty-comment items do not invoke paid AI");
+  await layoutPage.locator("#betaOpenAI").click();
   await mkdir(new URL("../outputs/beta-preview/", import.meta.url), {recursive:true});
   await layoutPage.screenshot({path:fileURLToPath(new URL("../outputs/beta-preview/ai-dialog.png",import.meta.url))});
   await layoutPage.locator("#betaAIDialog [data-beta-close]").click();

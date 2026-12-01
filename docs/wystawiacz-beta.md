@@ -11,7 +11,7 @@
 
 ## Zdjecia i aukcje
 
-1. Nad obiema kolumnami edytora jest pasek Standard / Separatory / AI oraz przyciski Opcje AI i Sesje. Wybor jest zapamietywany lokalnie dla wlasciciela. Standard jest domyslny, Separatory wlacza narzedzia QR, AI pozwala analizowac komentarz bez separatorow. Komentarz i dyktowanie sa zawsze nad podgladem zdjecia. Przelaczenie nie kasuje danych i jest blokowane podczas dyktowania/przetwarzania. Sesje z telefonu pozostaja osobna operacja w oknie Sesje; patrz `docs/mobile-capture.md`. Nadal jest to beta bez publikacji.
+1. Nad obiema kolumnami edytora jest pasek Standard / Separatory / Z aplikacji oraz przyciski Opcje AI i Sesje. Standard jest domyslny, Separatory wlacza narzedzia QR, Z aplikacji otwiera wybor sesji telefonu. AI nie jest osobnym sposobem dzielenia aukcji: Uzupelnij z komentarza dziala w kazdym trybie. Komentarz i dyktowanie sa zawsze nad podgladem zdjecia. Przelaczenie nie kasuje danych i jest blokowane podczas dyktowania/przetwarzania. Sesje z telefonu pozostaja osobna operacja w oknie Sesje; patrz `docs/mobile-capture.md`. Nadal jest to beta bez publikacji.
 2. Utworz QR otwiera kartke do druku lub pobrania PNG. Ten sam kod fotografuje sie przed kazda kolejna czescia. Obecny QR jest separatorem, nie kodem konkretnego auta.
 3. Wskaz folder zdjec. Nazwy plikow musza byc unikalne. Kolejnosc podzialu to naturalne sortowanie nazw plikow (1, 2, 10), a nie data skopiowania pliku ani EXIF.
 4. Brak zdjecia QR: ustaw podglad na pierwszym zdjeciu kolejnej czesci i kliknij Wstaw zdjecie separatora. Powstaje lokalny obraz PNG z QR, widoczny PRZED tym zdjeciem w miniaturach i duzym podgladzie. Usun separator usuwa tylko wygenerowany obraz, nie oryginal. Bez dodatkowego komunikatu. Obraz nie trafia do galerii aukcji i nie jest zapisywany do folderu na dysku.
@@ -56,10 +56,17 @@ Dokumentacja implementacji OpenAI:
 
 ## Okna narzedzi i sesji
 
-- Nad kolumnami jest pasek Standard / Separatory / AI, Opcje AI i Sesje oraz rodzaj listy. Okno AI zawiera zgode, internet, wypelnianie pustych pol, propozycje, pamiec/styl i narzedzia separatorow QR (tylko w tym trybie); komentarz z mikrofonem i status sa bezposrednio nad zdjeciem. Otwarcie samych opcji AI nie zmienia trybu.
+- Nad kolumnami jest pasek Standard / Separatory / Z aplikacji, Opcje AI i Sesje oraz rodzaj listy. Okno AI zawiera zgode, internet, wypelnianie pustych pol, propozycje, pamiec/styl i narzedzia separatorow QR (tylko w tym trybie); komentarz z mikrofonem, przycisk Uzupelnij z komentarza i status sa bezposrednio nad zdjeciem. Otwarcie samych opcji AI nie zmienia trybu.
 - Okno Sesje ma dwie zakladki: Z telefonu (wybor sesji, otwarcie osobnej listy, dodanie folderu zdjec) i Biezaca praca (nazwa, zapis lokalny, wznowienie/powrot do recznej listy). Folder telefonu jest dostepny po otwarciu wybranej sesji; podzial i komentarze importuja sie automatycznie. Samo ogladanie listy sesji nie zmienia trybu pracy. Nowy uklad wymaga osobnego otwarcia sesji przed importem, nie dolacza danych do recznej listy. Kopie JSON, awaryjny import i konto/ID sa zwijane. Okno zapisu ma jednokolumnowy uklad zamiast odziedziczonej siatki karty.
 - Zamkniecie okna (przycisk, Escape, tlo) nie kasuje danych ani nie anuluje analizy. Mozna otworzyc AI ponownie i anulowac oczekiwanie. Mechanizm izolowanych baz sesji, hashy zdjec i ochrony recznych komentarzy pozostaje bez zmian.
 - Test przegladarkowy sprawdza rzeczywiste okna, import komentarza przez nowe okno i szerokosc telefonu; dalsze testy funkcjonalne uruchamiaja stary rozwiniety uklad bez skryptu prezentacji okien.
+
+## Uzupelnianie zaznaczonych z komentarzy
+
+- Checkboxy listy sluza tez do akcji Uzupelnij zaznaczone z komentarzy. To ten sam proces co przy pojedynczej czesci, niezalezny od sposobu podzialu zdjec. Nie ma ustawien przy przyciskach: obie akcje korzystaja z Opcji AI (internet, zasady/styl, wypelnianie pustych pol). Zgoda na platne przetwarzanie jest pamietana lokalnie dla konta i mozna ja odznaczyc w opcjach; bez zgody otwieramy okno, nie wykonujemy zapytania.
+- Przetwarzanie jest sekwencyjne. Puste komentarze i wystawione aukcje sa pomijane, blad jednej pozycji nie zatrzymuje kolejnych. Lista pokazuje wynik kazdej pozycji i wspolny postep. Nie nadpisujemy automatycznie istniejacych wartosci. Propozycje sa zapisywane przy ID aukcji i mozna je pozniej przejrzec w Opcjach AI; zmiana komentarza je uniewaznia.
+- Kolejka blokuje zmiane aukcji/sesji i pozwala przerwac oczekiwanie oraz dalsze pozycje. Nie anuluje to kosztu juz uruchomionego zadania dostawcy. Nie ponawiamy platnych POST automatycznie. Lokalna kolejka ogranicza starty nowych analiz do 6/min (wlicza dwustopniowe rozpoznanie kategorii); globalne limity serwera i dostawcy nadal obowiazuja, inne karty moga je zuzyc.
+- Przed zmiana pozycji czekamy na rozpoczte odczyty kategorii, aby nie mieszac parametrow aukcji. Po kolejce wracamy do poprzednio otwartej pozycji albo odtwarzamy niezapisany szkic nowej aukcji. Nie publikujemy ofert. Testy przegladarkowe obejmuja selekcje, bledy, puste komentarze, przerwanie, zachowanie ceny/numeru/szkicu, pomijanie wystawionych i przeglad zapisanych propozycji; AI jest atrapa.
 
 ## Pamiec i styl
 
