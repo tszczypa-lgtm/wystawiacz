@@ -1,4 +1,28 @@
 .beta-workflow { border-top: 1px solid #dce1e8; padding-top: 10px; margin-top: 12px; color: #17202a; }
+.beta-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.beta-toolbar button, .beta-tools-dialog > header button { padding: 8px 14px; border: 1px solid #cbd5e1; border-radius: 8px; background: white; color: #17202a; cursor: pointer; font: inherit; }
+.beta-toolbar #betaOpenAI { background: #f5f3ff; border-color: #c4b5fd; color: #6d28d9; }
+.beta-toolbar small { color: #667085; font-size: 12px; }
+.beta-tools-dialog { box-sizing: border-box; width: min(760px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid #cbd5e1; border-radius: 14px; background: white; color: #17202a; overflow: auto; }
+.beta-tools-dialog::backdrop { background: rgb(15 23 42 / 45%); }
+.beta-tools-dialog > header { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid #e2e8f0; background: white; }
+.beta-tools-dialog h2 { margin: 0; font-size: 18px; }
+.beta-dialog-content { padding: 16px 18px; }
+.beta-tools-dialog .beta-workflow { margin: 0; padding: 0; border: 0; }
+.beta-tools-dialog .session-card { margin: 16px 0 0; padding: 12px 0; border: 0; box-shadow: none; background: white; }
+.beta-tools-dialog .session-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.beta-tools-dialog .session-name, #betaMobileSession { width: 100%; }
+#betaMobileImport > .beta-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#betaMobileSession { grid-column: 1 / -1; grid-row: 1; padding: 10px; }
+#betaMobileAccount { color: #667085; font-size: 11px; overflow-wrap: anywhere; }
+#betaMobileStatus { font-size: 12px; overflow-wrap: anywhere; }
+#betaMobileStatus[role="alert"] { color: #a22010; }
+#betaMobileCancel:disabled { display: none; }
+.beta-tools-dialog .beta-actions label { display: inline-flex; align-items: center; gap: 5px; }
+.beta-tools-dialog .beta-actions input[type="checkbox"] { width: auto; margin: 0; }
+.beta-session-advanced { margin-top: 12px; font-size: 12px; }
+.beta-session-advanced summary { cursor: pointer; color: #667085; }
+@media (max-width: 520px) { #betaMobileImport > .beta-actions { grid-template-columns: 1fr; } }
 .beta-mode-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 12px; font-size: 12px; }
 .beta-mode-switch > span { margin-right: 5px; color: #667085; }
 .beta-mode-switch button { border: 1px solid #cbd5e1; border-radius: 8px; padding: 7px 9px; background: white; color: #17202a; font: inherit; cursor: pointer; }

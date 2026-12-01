@@ -54,6 +54,13 @@ Dokumentacja implementacji OpenAI:
 - https://developers.openai.com/api/docs/guides/tools-web-search
 - https://developers.openai.com/api/docs/guides/background
 
+## Okna narzedzi i sesji
+
+- Nad zdjeciami zostaja tylko przyciski AI i Sesje oraz nazwa rodzaju listy. Okno AI zawiera komentarz, mikrofon, zgode, internet, wypelnianie pustych pol, propozycje, pamiec/styl i narzedzia separatorow QR (tylko w tym trybie).
+- Okno Sesje zbiera wybor trybu Recznie / Separatory QR / Telefon, liste sesji telefonu, osobne otwieranie sesji, folder zdjec i uzupelnianie komentarzy. Zapis lokalny jest oddzielony od kopii plikowych; kopie JSON, awaryjny import i dolaczanie do starej listy sa w opcjach dodatkowych.
+- Zamkniecie okna (przycisk, Escape, tlo) nie kasuje danych ani nie anuluje analizy. Mozna otworzyc AI ponownie i anulowac oczekiwanie. Mechanizm izolowanych baz sesji, hashy zdjec i ochrony recznych komentarzy pozostaje bez zmian.
+- Test przegladarkowy sprawdza rzeczywiste okna, import komentarza przez nowe okno i szerokosc telefonu; dalsze testy funkcjonalne uruchamiaja stary rozwiniety uklad bez skryptu prezentacji okien.
+
 ## Pamiec i styl
 
 - Pod komentarzem jest zwijana sekcja Zasady pracy AI i styl kategorii. Glowne pole Zasady pracy (do 2000 znakow) obowiazuje w kolejnych sesjach do recznej zmiany/usuniecia. Opcjonalne ustalenia Na dzis obowiazuja do polnocy w strefie Europe/Warsaw. Nie traktujemy pamieci wylacznie jako ustawiania stanu uzywany/nowy. Wpisy sa zapisywane bez dodatkowego wywolania AI.

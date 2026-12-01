@@ -79,7 +79,7 @@
   };
   publishProduct = async function () { status("Publikacja z bety jest zablokowana. Stabilny Wystawiacz pozostaje bez zmian.", true); };
   document.addEventListener("click", event => {
-    if ((recording || pending || qrControl?.busy) && event.target.closest("button") && !event.target.closest("#betaRecord,#betaCancelAI,#betaCancelSplit,#betaModeApp,#betaMobileList,#betaMobileFile,#betaMobileCancel,#betaMobileApply")) { event.preventDefault(); event.stopImmediatePropagation(); status("Najpierw zakoncz nagranie lub anuluj oczekiwanie.", true); }
+    if ((recording || pending || qrControl?.busy) && event.target.closest("button") && !event.target.closest("#betaRecord,#betaCancelAI,#betaCancelSplit,#betaModeApp,#betaMobileList,#betaMobileFile,#betaMobileCancel,#betaMobileApply,#betaOpenAI,#betaOpenSessions,[data-beta-close]")) { event.preventDefault(); event.stopImmediatePropagation(); status("Najpierw zakoncz nagranie lub anuluj oczekiwanie.", true); }
   }, true);
   el("betaComment").oninput = () => { const product = current(); if (product) product.betaComment = el("betaComment").value; clearProposal(); sync(); schedule(); };
   function clearProposal() { proposal = null; el("betaProposal").replaceChildren(); el("betaProposal").hidden = true; }
