@@ -57,7 +57,7 @@ Dokumentacja implementacji OpenAI:
 ## Okna narzedzi i sesji
 
 - Nad zdjeciami zostaja tylko przyciski AI i Sesje oraz nazwa rodzaju listy. Okno AI zawiera komentarz, mikrofon, zgode, internet, wypelnianie pustych pol, propozycje, pamiec/styl i narzedzia separatorow QR (tylko w tym trybie).
-- Okno Sesje zbiera wybor trybu Recznie / Separatory QR / Telefon, liste sesji telefonu, osobne otwieranie sesji, folder zdjec i uzupelnianie komentarzy. Zapis lokalny jest oddzielony od kopii plikowych; kopie JSON, awaryjny import i dolaczanie do starej listy sa w opcjach dodatkowych.
+- Okno Sesje ma dwie zakladki: Z telefonu (wybor sesji, otwarcie osobnej listy, dodanie folderu zdjec) i Biezaca praca (nazwa, zapis lokalny, wznowienie/powrot do recznej listy). Folder telefonu jest dostepny po otwarciu wybranej sesji; podzial i komentarze importuja sie automatycznie. Samo ogladanie listy sesji nie zmienia trybu pracy. Nowy uklad wymaga osobnego otwarcia sesji przed importem, nie dolacza danych do recznej listy. Kopie JSON, awaryjny import i konto/ID sa zwijane. Tryby Recznie / Separatory QR / Telefon sa w dodatkowych opcjach okna AI, nie w imporcie. Okno zapisu ma jednokolumnowy uklad zamiast odziedziczonej siatki karty.
 - Zamkniecie okna (przycisk, Escape, tlo) nie kasuje danych ani nie anuluje analizy. Mozna otworzyc AI ponownie i anulowac oczekiwanie. Mechanizm izolowanych baz sesji, hashy zdjec i ochrony recznych komentarzy pozostaje bez zmian.
 - Test przegladarkowy sprawdza rzeczywiste okna, import komentarza przez nowe okno i szerokosc telefonu; dalsze testy funkcjonalne uruchamiaja stary rozwiniety uklad bez skryptu prezentacji okien.
 

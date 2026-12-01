@@ -1,4 +1,5 @@
 (function () {
+  window.BetaPhoneImportIsolated = true;
   const el = id => document.getElementById(id);
   const toolbar = document.createElement("div");
   toolbar.className = "beta-toolbar";
@@ -22,33 +23,95 @@
   const sessionContent = sessions.querySelector(".beta-dialog-content");
   aiContent.append(document.querySelector(".beta-workflow"), document.querySelector(".beta-qr-tools"));
   el("betaAIDetails").open = true;
-  sessionContent.append(document.querySelector(".beta-mode-switch"), el("betaMobileImport"), document.querySelector(".session-card"));
-  document.querySelector(".session-card h2").textContent = "Zapis i kopie sesji";
-  el("betaSave").textContent = "Zapisz teraz";
-  el("betaRestore").textContent = "Kontynuuj zapis lokalny";
-  el("betaMobileNewWorkspace").textContent = "Otworz osobna sesje";
+  sessionContent.innerHTML = '<div class="beta-session-tabs" role="tablist" aria-label="Obsluga sesji"><button id="betaSessionsPhone" type="button" role="tab" aria-controls="betaPhonePane" aria-selected="true">Z telefonu</button><button id="betaSessionsCurrent" type="button" role="tab" aria-controls="betaCurrentPane" aria-selected="false">Biezaca praca</button></div><section id="betaPhonePane" role="tabpanel" aria-labelledby="betaSessionsPhone"></section><section id="betaCurrentPane" role="tabpanel" aria-labelledby="betaSessionsCurrent" hidden></section>';
+  const phonePane = el("betaPhonePane"), currentPane = el("betaCurrentPane");
+  const modeOptions = document.createElement("details");
+  modeOptions.className = "beta-session-advanced";
+  modeOptions.innerHTML = '<summary>Sposob pracy ze zdjeciami</summary>';
+  modeOptions.append(document.querySelector(".beta-mode-switch"));
+  aiContent.append(modeOptions);
+  currentPane.append(document.querySelector(".session-card"));
+  document.querySelector(".session-card h2").textContent = "Zapis na tym komputerze";
+  el("sessionNameInput").setAttribute("placeholder", "Nazwa biezacej pracy");
+  const nameLabel = document.createElement("label");
+  nameLabel.className = "beta-session-name-label";
+  nameLabel.textContent = "Nazwa biezacej pracy";
+  el("sessionNameInput").before(nameLabel);
+  nameLabel.append(el("sessionNameInput"));
+  el("betaSave").textContent = "Zapisz biezaca prace";
+  el("betaRestore").textContent = "Wznow poprzednia prace";
+  el("betaMobileNewWorkspace").textContent = "Otworz te sesje";
   el("betaMobileList").textContent = "Odswiez liste";
-  el("betaMobileFolder").textContent = "Wybierz folder zdjec";
-  el("betaMobileApply").textContent = "Uzupelnij zdjecia i komentarze";
+  el("betaMobileFolder").textContent = "Dodaj zdjecia z folderu";
+  el("betaMobileApply").textContent = "Odswiez komentarze i podzial";
   el("betaModeStandard").textContent = "Recznie";
   el("betaModeAI").textContent = "Separatory QR";
   el("betaModeApp").textContent = "Telefon";
   const phone = el("betaMobileImport");
-  phone.querySelector("summary").textContent = "Z telefonu";
-  phone.querySelector("p").textContent = "1. Wybierz sesje. 2. Otworz ja osobno. 3. Wskaz folder zdjec. Komentarze i podzial pobierzemy z serwera.";
-  // Keep file recovery and joining the old list available, but out of the main path.
-  const advanced = document.createElement("details");
-  advanced.className = "beta-session-advanced";
-  advanced.innerHTML = '<summary>Kopie i opcje dodatkowe</summary>';
-  advanced.append(document.querySelector(".session-file-controls"), el("betaMobileRestore"));
-  const storageNote = document.querySelector(".beta-storage-note");
-  if (storageNote) advanced.append(storageNote);
+  phonePane.append(phone);
+  phone.querySelector("summary").hidden = true;
+  phone.querySelector("p").remove();
   const phoneActions = phone.querySelector(".beta-actions");
   const fallback = phoneActions.querySelector("details");
   const phoneLink = phoneActions.querySelector("a");
-  advanced.append(fallback, phoneLink);
-  phoneActions.append(el("betaMobileSession"), el("betaMobileNewWorkspace"), el("betaMobileFolder"), el("betaMobileApply"), el("betaMobileList"), el("betaMobileCancel"));
-  sessionContent.append(advanced);
+  const steps = document.createElement("div");
+  steps.className = "beta-phone-steps";
+  steps.innerHTML = '<section><h3>1. Wybierz sesje z telefonu</h3><div id="betaPhonePicker"></div></section><section><h3>2. Otworz wybrana sesje</h3><p>Otworzy sie osobna lista. Twoja poprzednia praca zostanie zachowana.</p><div id="betaPhoneOpen"></div></section><section id="betaPhonePhotos" hidden><h3>3. Dodaj zdjecia</h3><p>Podzial na aukcje i komentarze wczytamy automatycznie z serwera.</p></section>';
+  phoneActions.before(steps);
+  el("betaPhonePicker").append(el("betaMobileSession"), el("betaMobileList"));
+  el("betaPhoneOpen").append(el("betaMobileNewWorkspace"));
+  const opened = document.createElement("p");
+  opened.id = "betaPhoneOpened";
+  opened.textContent = "Ta sesja jest juz otwarta. Teraz dodaj jej zdjecia.";
+  opened.hidden = true;
+  el("betaPhoneOpen").append(opened);
+  el("betaPhonePhotos").append(el("betaMobileFolder"));
+  phoneActions.append(el("betaMobileCancel"));
+
+  const advanced = document.createElement("details");
+  advanced.className = "beta-session-advanced";
+  advanced.innerHTML = '<summary>Kopia do pliku i pozostale ustawienia</summary>';
+  advanced.append(document.querySelector(".session-file-controls"), document.querySelector(".session-photo-controls"), el("sessionStatus"));
+  const storageNote = document.querySelector(".beta-storage-note");
+  if (storageNote) advanced.append(storageNote);
+  currentPane.append(advanced);
+  const recovery = document.createElement("details");
+  recovery.className = "beta-session-advanced";
+  recovery.innerHTML = '<summary>Pomoc i ponowny import</summary>';
+  recovery.append(el("betaMobileApply"), fallback, el("betaMobileRestore"), phoneLink, el("betaMobileAccount"));
+  phonePane.append(recovery);
+
+  function phoneSteps() {
+    const active = Boolean(window.BetaPhoneWorkspace && el("betaMobileSession").value === window.BetaPhoneWorkspace);
+    el("betaPhonePhotos").hidden = !active;
+    el("betaMobileNewWorkspace").hidden = active;
+    opened.hidden = !active;
+    el("betaWorkspaceLabel").textContent = window.BetaPhoneWorkspace ? "Sesja z telefonu" : "Lista reczna";
+  }
+  new MutationObserver(phoneSteps).observe(el("betaMobileSession"), {childList:true});
+  el("betaMobileSession").addEventListener("change", phoneSteps);
+  function selectTab(phoneSelected) {
+    phonePane.hidden = !phoneSelected;
+    currentPane.hidden = phoneSelected;
+    el("betaSessionsPhone").setAttribute("aria-selected", String(phoneSelected));
+    el("betaSessionsCurrent").setAttribute("aria-selected", String(!phoneSelected));
+    if (phoneSelected) {
+      phone.hidden = false;
+      const wasOpen = phone.open;
+      phone.open = true;
+      if (wasOpen) el("betaMobileList").click();
+      phoneSteps();
+    }
+  }
+  el("betaSessionsPhone").onclick = () => selectTab(true);
+  el("betaSessionsCurrent").onclick = () => selectTab(false);
+  for (const id of ["betaSessionsPhone", "betaSessionsCurrent"]) el(id).addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const phoneSelected = event.key === "Home" || event.key !== "End" && id !== "betaSessionsPhone";
+    selectTab(phoneSelected);
+    el(phoneSelected ? "betaSessionsPhone" : "betaSessionsCurrent").focus();
+  });
 
   function open(node) {
     for (const other of [ai, sessions]) if (other !== node && other.open) other.close();
@@ -58,9 +121,8 @@
     if (window.BetaMode === "standard") el("betaModeAI").click();
     if (window.BetaMode !== "standard") open(ai);
   };
-  el("betaOpenSessions").onclick = () => open(sessions);
-  const phoneClick = el("betaModeApp").onclick;
-  el("betaModeApp").onclick = () => { phoneClick(); open(sessions); };
+  el("betaOpenSessions").onclick = () => { open(sessions); selectTab(true); };
+  el("betaModeApp").onclick = () => { open(sessions); selectTab(true); };
 
-  el("betaWorkspaceLabel").textContent = window.BetaPhoneWorkspace ? "Sesja z telefonu" : "Lista reczna";
+  phoneSteps();
 })();

@@ -40,6 +40,7 @@
  async function importSession(){
   if(!window.BetaWorkflow.canEdit())throw Error(window.BetaWorkflow.editBlockReason());
   const id=el("betaMobileSession").value;if(!uuid.test(id))throw Error("Odczytaj i wybierz sesje telefonu.");
+  if(window.BetaPhoneImportIsolated&&window.BetaPhoneWorkspace!==id)throw Error("Najpierw kliknij Otworz te sesje. Nie dolaczono danych telefonu do biezacej listy.");
   const session=localSession?.id===id?localSession:(await request(`session?id=${id}`)).payload;
   const products=state.products,targetId=activeProductId,checkedFiles=new Map();let byHash;
   async function findPhoto(photo,partId){const named=state.localPhotosByName.get(photo.name);if(named?.file){if(await hash(named.file)!==photo.sha256)throw Error(`Zdjecie ${photo.name} ma inna zawartosc. Przerwano bez dopisania aukcji.`);return named;}

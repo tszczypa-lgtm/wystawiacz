@@ -9,11 +9,27 @@
 .beta-tools-dialog h2 { margin: 0; font-size: 18px; }
 .beta-dialog-content { padding: 16px 18px; }
 .beta-tools-dialog .beta-workflow { margin: 0; padding: 0; border: 0; }
-.beta-tools-dialog .session-card { margin: 16px 0 0; padding: 12px 0; border: 0; box-shadow: none; background: white; }
-.beta-tools-dialog .session-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.beta-tools-dialog .session-card { display: block; margin: 0; padding: 0; border: 0; box-shadow: none; background: white; }
+.beta-tools-dialog .session-actions { display: flex; flex-direction: column; align-items: stretch; gap: 16px; margin-top: 16px; }
 .beta-tools-dialog .session-name, #betaMobileSession { width: 100%; }
-#betaMobileImport > .beta-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-#betaMobileSession { grid-column: 1 / -1; grid-row: 1; padding: 10px; }
+#betaMobileSession { padding: 10px; }
+#betaSessionsDialog { width: min(620px, calc(100vw - 24px)); }
+#betaSessionsDialog #betaMobileRestore { display: none !important; }
+.beta-tools-dialog [hidden] { display: none !important; }
+.beta-session-tabs { display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 1px solid #e2e8f0; padding-bottom: 12px; }
+.beta-session-tabs button { padding: 9px 14px; border: 1px solid #cbd5e1; border-radius: 8px; color: #334155; background: white; cursor: pointer; font: inherit; }
+.beta-session-tabs button[aria-selected="true"] { background: #164e63; border-color: #164e63; color: white; }
+.beta-phone-steps { display: grid; gap: 18px; }
+.beta-phone-steps section { min-width: 0; }
+.beta-phone-steps h3 { font-size: 14px; margin: 0 0 8px; }
+.beta-phone-steps p { margin: 0 0 10px; color: #667085; line-height: 1.5; }
+#betaPhonePicker { display: flex; align-items: center; gap: 8px; }
+#betaPhonePicker select { flex: 1; min-width: 0; }
+#betaPhonePicker button { flex-shrink: 0; }
+.beta-session-name-label { display: grid; gap: 8px; font-size: 13px; }
+#betaCurrentPane .beta-session-tools button { margin: 0 8px 8px 0; }
+#betaCurrentPane .beta-status { margin-top: 4px; }
+.beta-session-advanced > *:not(summary) { margin-top: 12px; }
 #betaMobileAccount { color: #667085; font-size: 11px; overflow-wrap: anywhere; }
 #betaMobileStatus { font-size: 12px; overflow-wrap: anywhere; }
 #betaMobileStatus[role="alert"] { color: #a22010; }
@@ -22,7 +38,7 @@
 .beta-tools-dialog .beta-actions input[type="checkbox"] { width: auto; margin: 0; }
 .beta-session-advanced { margin-top: 12px; font-size: 12px; }
 .beta-session-advanced summary { cursor: pointer; color: #667085; }
-@media (max-width: 520px) { #betaMobileImport > .beta-actions { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { #betaPhonePicker { flex-wrap: wrap; } }
 .beta-mode-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 12px; font-size: 12px; }
 .beta-mode-switch > span { margin-right: 5px; color: #667085; }
 .beta-mode-switch button { border: 1px solid #cbd5e1; border-radius: 8px; padding: 7px 9px; background: white; color: #17202a; font: inherit; cursor: pointer; }
