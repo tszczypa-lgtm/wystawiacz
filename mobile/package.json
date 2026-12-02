@@ -1,0 +1,32 @@
+{
+  "name": "wystawiacz-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start --dev-client",
+    "typecheck": "tsc --noEmit",
+    "android:preview": "eas build --platform android --profile preview",
+    "ios:preview": "eas build --platform ios --profile preview",
+    "expo:whoami": "eas whoami"
+  },
+  "dependencies": {
+    "expo": "~58.1.1",
+    "expo-camera": "~58.0.14",
+    "expo-media-library": "~58.0.14",
+    "expo-file-system": "~58.0.16",
+    "expo-crypto": "~58.0.9",
+    "expo-dev-client": "~58.0.22",
+    "react-native-safe-area-context": "~5.11.1",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "expo-status-bar": "~58.0.5"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0",
+    "typescript": "~6.0.3",
+    "eas-cli": "28.0.0"
+  },
+  "packageManager": "npm@11.6.2"
+}
