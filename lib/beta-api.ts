@@ -1,7 +1,7 @@
-import { accountContext, type AccountEnv } from "./account-api";
+import { accountContext, accountAccess, type AccountEnv } from "./account-api";
 import { betaSuggest } from "./beta-ai";
 
-export type BetaEnv = AccountEnv & { BETA_ENABLED?: string; BETA_AI_ENABLED?: string; BETA_AI_MODEL?:string; OPENAI_API_KEY?: string };
+export type BetaEnv = AccountEnv & { BETA_ENABLED?: string; LISTING_TOOLS_ENABLED?: string; BETA_AI_ENABLED?: string; BETA_AI_MODEL?:string; OPENAI_API_KEY?: string };
 const limits = new Map<string, number[]>();
 async function providerFailure(response: Response, stage: string) {
   const knownCodes = new Set(["invalid_api_key", "insufficient_permissions", "model_not_found", "insufficient_quota", "billing_hard_limit_reached", "billing_not_active", "rate_limit_exceeded", "invalid_json_schema", "unsupported_parameter", "unsupported_value"]);
@@ -41,13 +41,16 @@ export async function handleBetaApi(request: Request, env: BetaEnv) {
   const reply = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
   try {
     const context = await accountContext(request, env);
-    if (!context.isAdmin || context.account.suspended || env.BETA_ENABLED === "false") return reply({ message: "Beta jest dostepna tylko dla administratora i moze byc wylaczona." }, 403);
-    const url = new URL(request.url), path = url.pathname.slice("/api/beta".length);
+    const url = new URL(request.url), released = url.pathname.startsWith("/api/listing-tools/");
+    if (context.account.suspended || (released ? env.LISTING_TOOLS_ENABLED === "false" : !context.isAdmin || env.BETA_ENABLED === "false")) return reply({ message: released ? "Nowe tryby wystawiania sa niedostepne na tym koncie lub zostaly wylaczone." : "Beta jest dostepna tylko dla administratora i moze byc wylaczona." }, 403);
+    const path = url.pathname.slice((released ? "/api/listing-tools" : "/api/beta").length);
+    const access = accountAccess(context.account, env.BILLING_ENFORCED === "true", context.isAdmin);
     const enabled = env.BETA_AI_ENABLED === "true" && Boolean(env.OPENAI_API_KEY);
-    if (path === "/status" && request.method === "GET") return reply({ allowed: true, owner: context.user.id, aiEnabled: enabled, publishing: false });
+    if (path === "/status" && request.method === "GET") return reply({ allowed: true, owner: context.user.id, aiEnabled: enabled && (!released || access.allowed), publishing: released && access.allowed });
     if (!["/suggest", "/transcribe"].includes(path)) return reply({ message: "Nieznana operacja bety." }, 404);
     if (request.method !== "POST") return reply({ message: "Nieprawidlowa metoda." }, 405);
     if (request.headers.get("Origin") !== url.origin || (env.APP_ORIGIN && env.APP_ORIGIN !== url.origin)) return reply({ message: "Nieprawidlowe zrodlo." }, 403);
+    if (released && !access.allowed) return reply({ message: access.reason }, 403);
     if (!enabled) return reply({ message: "AI bety nie jest wlaczone. Administrator musi ustawic BETA_AI_ENABLED=true i serwerowy OPENAI_API_KEY. Zdjecia i nagrania mozna przygotowywac bez AI." }, 503);
     if(path==="/suggest"&&!request.headers.get("Content-Type")?.startsWith("application/json"))return reply({message:"Wyslij komentarz i kontekst jako JSON."},400);
     const suggestInput=path==="/suggest"?JSON.parse(new TextDecoder().decode(await boundedBody(request,262144))):undefined;

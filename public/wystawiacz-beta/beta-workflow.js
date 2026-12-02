@@ -1,6 +1,7 @@
 (function () {
-  document.querySelector(".brand strong").textContent = "Wystawiacz Beta";
-  document.querySelector(".brand small").textContent = "Beta - przygotowanie, bez publikacji";
+  document.querySelector(".brand strong").textContent = window.BetaRelease ? "Wystawiacz" : "Wystawiacz Beta";
+  document.querySelector(".brand small").textContent = window.BetaRelease ? "Separatory i aplikacja - osobna lista" : "Beta - przygotowanie, bez publikacji";
+  if (window.BetaRelease) document.title = "Wystawiacz - separatory i aplikacja";
   for (const [href, text] of [["/panel", "Panel konta"], ["/panel/offers", "Stabilny Wystawiacz"]]) { const link = document.createElement("a"); link.href = href; link.target = "_top"; link.textContent = text; document.getElementById("accountNavigation").append(link); }
   const panel = document.createElement("section"); panel.className = "beta-workflow";
   panel.innerHTML = '<small id="betaCurrent"></small><div class="beta-comment-row"><textarea id="betaComment" rows="2" maxlength="6000" placeholder="Komentarz do tej czesci..." aria-label="Komentarz do aukcji beta"></textarea><button id="betaRecord" class="beta-mic" type="button" aria-label="Nagraj komentarz" title="Nagraj komentarz" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg><span class="beta-stop-icon" aria-hidden="true"></span></button></div><details id="betaAIDetails"><summary>AI i nagranie</summary><audio id="betaAudio" controls hidden></audio><button id="betaDownloadAudio" type="button" disabled>Zapisz nagranie</button><label class="beta-consent"><input id="betaConsent" type="checkbox"><span>Zgadzam sie wyslac wybrany komentarz lub nagranie do OpenAI. Bez zdjec. Nie nagrywaj danych klientow ani hasel. API moze generowac koszty.</span></label><label class="beta-consent"><input id="betaAutoAI" type="checkbox"><span>Po nagraniu przepisz komentarz i przygotuj pola AI.</span></label><div class="beta-actions"><button id="betaTranscribe" type="button">Przepisz nagranie</button><button id="betaSuggest" type="button">AI: przygotuj pola</button><button id="betaCancelAI" type="button" disabled>Anuluj oczekiwanie</button></div></details><p id="betaStatus" class="beta-status" role="status"></p><div id="betaProposal" class="beta-proposal" hidden></div>';
@@ -19,6 +20,7 @@
   document.querySelector(".photos-card .card-heading").before(modeSwitch);
   window.BetaMode = "standard";
   try { const saved=window.BetaStorage.getItem("workflow-mode");if(saved==="ai"||saved==="phone"||saved==="assistant")window.BetaMode=saved; } catch { /* The editor can still work without saved preferences. */ }
+  if (window.BetaEntryMode) window.BetaMode = window.BetaEntryMode;
   function applyMode() {
     document.body.dataset.betaMode = window.BetaMode;
     panel.hidden = window.BetaMode === "standard" && !window.BetaBrowserDictation;
@@ -95,7 +97,15 @@
     if (!state.selectedPhotoNames.includes(name) && state.products.some(product => product.id !== activeProductId && product.photoNames?.includes(name))) { status("To zdjecie jest juz w innej aukcji. Najpierw usun je z tamtego zestawu, jesli chcesz je przeniesc.", true); return; }
     originalTogglePhoto(name); schedule();
   };
-  publishProduct = async function () { status("Publikacja z bety jest zablokowana. Stabilny Wystawiacz pozostaje bez zmian.", true); };
+  if (!window.BetaRelease) publishProduct = async function () { status("Publikacja z bety jest zablokowana. Stabilny Wystawiacz pozostaje bez zmian.", true); };
+  else {
+    const publish = publishProduct;
+    publishProduct = async function (id) {
+      if (!writable()) return;
+      try { await publish(id); }
+      finally { schedule(); await save(); }
+    };
+  }
   document.addEventListener("click", event => {
     if ((recording || pending || batch || qrControl?.busy) && event.target.closest("button") && !event.target.closest("#betaRecord,#betaCancelAI,#betaCancelBatch,#betaCancelSplit,#betaModeApp,#betaMobileList,#betaMobileFile,#betaMobileCancel,#betaMobileApply,#betaOpenAI,#betaOpenSessions,[data-beta-close]")) { event.preventDefault(); event.stopImmediatePropagation(); status("Najpierw zakoncz nagranie lub anuluj oczekiwanie.", true); }
   }, true);
@@ -316,7 +326,8 @@
     if (!window.BetaOwner) throw new Error("Otworz bete przez panel konta.");
     const phone=window.BetaStorage.getItem("active-phone-workspace");window.BetaPhoneWorkspace=/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(phone||"")?phone:"";
     el("betaManualWorkspace").hidden=!window.BetaPhoneWorkspace;
-    const name=window.BetaPhoneWorkspace?`wystawiacz-beta-phone-v1-${window.BetaOwner}-${window.BetaPhoneWorkspace}`:`wystawiacz-beta-v1-${window.BetaOwner}`;
+    const prefix = window.BetaDatabasePrefix || "wystawiacz-beta";
+    const name=window.BetaPhoneWorkspace?`${prefix}-phone-v1-${window.BetaOwner}-${window.BetaPhoneWorkspace}`:`${prefix}-v1-${window.BetaOwner}`;
     return new Promise((resolve, reject) => { const req = indexedDB.open(name, 1); req.onupgradeneeded = () => { for (const name of ["session", "photos", "audio"]) req.result.createObjectStore(name); }; req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); });
   }
   async function changeWorkspace(phone){

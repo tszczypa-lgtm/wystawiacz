@@ -15,7 +15,7 @@ function load(file) {
 }
 const { handleBetaApi } = load(path.join(root, "lib/beta-api.ts"));
 const originalFetch = globalThis.fetch;
-let admin = true, suspended = false, user = 1, calls = [], invalid = false, providerError = null, queued = false, customProposal = null;
+let admin = true, suspended = false, entitled = false, user = 1, calls = [], invalid = false, providerError = null, queued = false, customProposal = null;
 const proposal = () => ({partName:"Pompa ABS",partNumber:"1234567",side:null,conditionNotes:null,pricePLN:invalid?"-10":"200",location:"B3",description:null,vehicleId:null,categoryId:null,parameters:[],evidence:["partName","partNumber","pricePLN","location"].map(field=>({field,source:"comment",detail:"Komentarz sprzedawcy",url:null})),warnings:["Sprawdz numer czesci"],questions:[]});
 const owner = () => `00000000-0000-0000-0000-${String(user).padStart(12, "0")}`;
 const env = { SUPABASE_SERVICE_ROLE_KEY: "db-key", BETA_AI_ENABLED: "true", OPENAI_API_KEY: "fixture-secret" };
@@ -23,7 +23,7 @@ const request = (path, method = "GET", body, origin = true) => new Request(`http
 globalThis.fetch = async (input, options = {}) => {
   const url = new URL(input);
   if (url.pathname === "/auth/v1/user") return Response.json({ id: owner(), email_confirmed_at: new Date().toISOString() });
-  if (url.pathname.includes("customer_accounts")) return Response.json([{ owner_id: owner(), suspended, company: {} }]);
+  if (url.pathname.includes("customer_accounts")) return Response.json([{ owner_id: owner(), suspended, company: {}, access_mode: entitled ? "free" : "standard" }]);
   if (url.pathname.includes("account_admins")) return Response.json(admin ? [{ owner_id: owner() }] : []);
   assert.equal(url.origin, "https://api.openai.com"); calls.push({ url, options });
   assert.equal(new Headers(options.headers).get("Authorization"), "Bearer fixture-secret");
@@ -45,6 +45,31 @@ globalThis.fetch = async (input, options = {}) => {
 try {
   assert.equal((await handleBetaApi(new Request("https://beta.test/api/beta/status"), env)).status, 401);
   admin = false; assert.equal((await handleBetaApi(request("/status"), env)).status, 403); admin = true;
+  const releasedRequest = (path, method = "GET", body, origin = true) => {
+    const original = request(path, method, body, origin);
+    return new Request(original.url.replace('/api/beta/', '/api/listing-tools/'), original);
+  };
+  admin = false;
+  const releasedEnv = { ...env, BILLING_ENFORCED: "true" };
+  assert.equal((await handleBetaApi(new Request('https://beta.test/api/listing-tools/status'), releasedEnv)).status, 401);
+  assert.equal((await handleBetaApi(request('/status?release=1'), releasedEnv)).status, 403, 'A query flag never opens admin Beta');
+  let releasedStatus = await (await handleBetaApi(releasedRequest('/status'), releasedEnv)).json();
+  assert.equal(releasedStatus.allowed, true, 'An expired account can still open its isolated drafts');
+  assert.equal(releasedStatus.aiEnabled, false);
+  assert.equal(releasedStatus.publishing, false);
+  assert.equal((await handleBetaApi(releasedRequest('/suggest', 'POST', JSON.stringify({comment:'Pompa'})), releasedEnv)).status, 403);
+  entitled = true;
+  releasedStatus = await (await handleBetaApi(releasedRequest('/status'), releasedEnv)).json();
+  assert.equal(releasedStatus.owner, owner());
+  assert.equal(releasedStatus.aiEnabled, true);
+  assert.equal(releasedStatus.publishing, true);
+  assert.equal((await handleBetaApi(releasedRequest('/status'), {...releasedEnv, BETA_ENABLED:'false'})).status, 200);
+  assert.equal((await handleBetaApi(releasedRequest('/status'), {...releasedEnv, LISTING_TOOLS_ENABLED:'false'})).status, 403);
+  suspended = true;
+  assert.equal((await handleBetaApi(releasedRequest('/status'), releasedEnv)).status, 403);
+  suspended = false;
+  assert.equal((await handleBetaApi(releasedRequest('/suggest','POST',JSON.stringify({comment:'Pompa'}),false), releasedEnv)).status, 403);
+  entitled = false; admin = true;
   suspended = true; assert.equal((await handleBetaApi(request("/status"), env)).status, 403); suspended = false;
   assert.equal((await handleBetaApi(request("/status"), { ...env, BETA_ENABLED: "false" })).status, 403);
   const status = await (await handleBetaApi(request("/status"), env)).json();

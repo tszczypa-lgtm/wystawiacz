@@ -25,6 +25,8 @@ export function OriginalWystawiacz() {
   return (
     <main className="min-h-screen bg-[#f5f6f8]">
       {navigation && createPortal(<>
+        <a href="/panel/offers/separators" target="_blank" rel="noopener noreferrer" title="Osobna lista w nowej karcie. Standardowe wystawianie pozostaje otwarte.">Z separatorami</a>
+        <a href="/panel/offers/from-app" target="_blank" rel="noopener noreferrer" title="Sesje z aplikacji w nowej karcie. Standardowe wystawianie pozostaje otwarte.">Z aplikacji</a>
         <a href="/panel" target="_top" onClick={(event) => {
           if (!window.confirm("Wrócić do panelu konta? Przed wyjściem zapisz sesję w Wystawiaczu, aby nie stracić pracy.")) event.preventDefault();
         }}>Powrót do panelu konta</a>

@@ -1,7 +1,11 @@
 (function () {
-  const owner = new URLSearchParams(location.hash.slice(1)).get("owner") || "locked";
+  const params = new URLSearchParams(location.hash.slice(1));
+  const owner = params.get("owner") || "locked";
+  window.BetaRelease = params.get("release") === "1";
+  window.BetaEntryMode = window.BetaRelease && ["ai", "phone"].includes(params.get("mode")) ? params.get("mode") : "";
+  window.BetaDatabasePrefix = window.BetaRelease ? "wystawiacz-tools" : "wystawiacz-beta";
   const valid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(owner);
-  const prefix = `wystawiacz-beta-v1:${valid ? owner : "locked"}:`;
+  const prefix = `${window.BetaDatabasePrefix}-v1:${valid ? owner : "locked"}:`;
   window.BetaStorage = {
     getItem(key) { return localStorage.getItem(prefix + key); },
     setItem(key, value) { if (!valid) throw new Error("Otworz bete przez panel."); localStorage.setItem(prefix + key, value); },
@@ -13,6 +17,10 @@
     const request = new Request(input instanceof Request ? input.clone() : new URL(input, location.href), options);
     const url = new URL(request.url);
     if (url.origin === location.origin) {
+      if (window.BetaRelease && url.pathname.startsWith("/api/beta/")) {
+        url.pathname = url.pathname.replace("/api/beta/", "/api/listing-tools/");
+        return network(new Request(url, request));
+      }
       if (url.pathname === "/api/workspace/preferences") {
         if (!valid) return Response.json({ message: "Otworz bete przez panel." }, { status: 403 });
         if (request.method === "GET") return Response.json({ descriptionTemplate: window.BetaStorage.getItem("templates") });
@@ -23,7 +31,7 @@
           return Response.json({ ok: true });
         }
       }
-      if (url.pathname.startsWith("/api/workspace/") || (url.pathname.startsWith("/api/allegro/") && request.method !== "GET")) {
+      if (url.pathname.startsWith("/api/workspace/") || (!window.BetaRelease && url.pathname.startsWith("/api/allegro/") && request.method !== "GET")) {
         return Response.json({ message: "Beta: publikacja, zmiany Allegro i zapis w stabilnych sesjach sa zablokowane." }, { status: 403 });
       }
     }

@@ -61,6 +61,7 @@
   el("betaMobileFolder").textContent = "Dodaj zdjecia z folderu";
   el("betaMobileApply").textContent = "Odswiez komentarze i podzial";
   el("betaModeStandard").textContent = "Standard";
+  if (window.BetaRelease) el("betaModeStandard").onclick = () => window.open("/panel/offers", "_blank", "noopener,noreferrer");
   el("betaModeAI").textContent = "Separatory";
   el("betaModeAssistant").textContent = "Z aplikacji";
   el("betaModeApp").textContent = "Telefon";
@@ -144,4 +145,8 @@
 
   phoneSteps();
   window.BetaWorkflow.refresh();
+  if (window.BetaRelease && window.BetaEntryMode === "phone") {
+    open(sessions);
+    selectTab(true);
+  }
 })();

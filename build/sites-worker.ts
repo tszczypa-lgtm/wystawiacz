@@ -27,7 +27,7 @@ export default {
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
     if (new URL(request.url).pathname.startsWith("/api/capture/")) return handleCaptureApi(request, env as AccountEnv);
     if (new URL(request.url).pathname.startsWith("/api/ovoko/")) return handleOvokoApi(request, env as AccountEnv);
-    if (new URL(request.url).pathname.startsWith("/api/beta/")) return handleBetaApi(request, env as BetaEnv);
+    if (new URL(request.url).pathname.startsWith("/api/beta/") || new URL(request.url).pathname.startsWith("/api/listing-tools/")) return handleBetaApi(request, env as BetaEnv);
     if (new URL(request.url).pathname.startsWith("/api/account/tpay/")) {
       const response = await handleTpayApi(request, env as TpayEnv);
       if (new URL(request.url).pathname.endsWith("/webhook") && request.method === "POST" && response.ok) ctx.waitUntil(deliverOrderMail(env as OrderMailEnv));
