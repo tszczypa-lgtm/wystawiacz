@@ -55,14 +55,14 @@ export async function handleBetaApi(request: Request, env: BetaEnv) {
     if (!enabled) return reply({ message: "AI bety nie jest wlaczone. Administrator musi ustawic BETA_AI_ENABLED=true i serwerowy OPENAI_API_KEY. Zdjecia i nagrania mozna przygotowywac bez AI." }, 503);
     if(path==="/suggest"&&!request.headers.get("Content-Type")?.startsWith("application/json"))return reply({message:"Wyslij komentarz i kontekst jako JSON."},400);
     const suggestInput=path==="/suggest"?JSON.parse(new TextDecoder().decode(await boundedBody(request,262144))):undefined;
-    const polling=Boolean(suggestInput?.job),limitKey=context.user.id+(polling?":poll":""),now = Date.now(), recent = (limits.get(limitKey) || []).filter(time => now - time < 60000);
-    if (recent.length >= (polling?30:6)) return reply({ message: polling?"Poczekaj przed kolejnym odczytem AI.":"Limit 6 zadan AI na minute. Poczekaj chwile." }, 429);
+    const polling=Boolean(suggestInput?.job),ocr=path==="/ocr",limitKey=context.user.id+(polling?":poll":ocr?":ocr":""),now = Date.now(), recent = (limits.get(limitKey) || []).filter(time => now - time < 60000);
+    if (recent.length >= (polling?30:ocr?60:6)) return reply({ message: polling?"Poczekaj przed kolejnym odczytem AI.":ocr?"Limit 60 odczytow zdjec na minute. Poczekaj chwile.":"Limit 6 zadan AI na minute. Poczekaj chwile." }, 429);
     if (limits.size > 100) limits.delete(limits.keys().next().value!);
     limits.set(limitKey, [...recent, now]);
     if (path === "/ocr") {
       if (!request.headers.get("Content-Type")?.startsWith("application/json")) return reply({ message: "Wyslij jedno zdjecie jako JSON." }, 400);
       const image = labelImage(JSON.parse(new TextDecoder().decode(await boundedBody(request, 4 * 1024 * 1024 + 128))));
-      const model = env.BETA_OCR_MODEL || "gpt-4.1-mini";
+      const model = env.BETA_OCR_MODEL || "gpt-4.1";
       const response = await fetch("https://api.openai.com/v1/responses", { method: "POST", redirect: "manual", headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" }, body: JSON.stringify(labelRequest(image, model)), signal: AbortSignal.timeout(60000) });
       if (!response.ok) return reply(await providerFailure(response, "odczyt etykiety"), response.status === 429 ? 429 : 502);
       const data = JSON.parse(new TextDecoder().decode(await boundedBody(response, 32768)));

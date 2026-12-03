@@ -218,7 +218,7 @@ try {
     const product=state.products.find(product=>product.photoNames?.includes(photo.name));
     editProduct(product.id);partNumber.value="KEEP-123";photo.file=new File([photo.file],photo.name,{type:photo.file.type});
     document.getElementById("betaConsent").checked=true;
-    window.BetaStorage.setItem("label-ocr-consent","true");window.BetaWorkflow.refresh();
+    window.BetaStorage.setItem("label-ocr-all-consent","true");window.BetaWorkflow.refresh();
   });
   const originalImage = await layoutPage.evaluate(()=>state.localPhotosByName.get(previewPhotoName).file.size);
   assert.equal(await layoutPage.locator("#betaReadLabel").count(),0,"OCR has no second visible action");

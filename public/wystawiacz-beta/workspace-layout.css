@@ -218,7 +218,14 @@
 .list-layout-options { display: flex; gap: 4px; }
 #productCount { display: inline-block; min-width: 28px; padding: 3px 6px; border-radius: 6px; background: #fff0e5; color: var(--orange-dark); font-size: 15px; text-align: center; }
 .product-number { position: absolute; top: 10px; left: 6px; display: grid; place-items: center; min-width: 44px; min-height: 28px; padding: 4px; border-radius: 7px; background: var(--navy); color: #fff; font-size: 14px; font-weight: 900; font-variant-numeric: tabular-nums; }
-#productList { max-height: var(--ten-auctions-height,1000px); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 3px; align-content: start; }
+#productList { max-height: var(--ten-auctions-height,1000px); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 3px; align-content: start; grid-auto-rows: max-content; }
+#productList .product-card { align-self: start; min-width: 0; }
+#productList .product-price label { display: grid; gap: 2px; margin-bottom: 4px; font-size: 9px; color: #526174; line-height: 1.2; }
+#productList .product-ovoko-price { color: #163963; }
+#productList .product-price input { width: 86px; max-width: 100%; padding: 4px; font-size: 11px; text-align: right; }
+#productList .product-ovoko-price input { background: #edf3fa; border-color: #9ab0cd; }
+#productList .product-row-actions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; width: 240px; max-width: 100%; }
+#productList .product-row-actions button { grid-column: auto; grid-row: auto; margin: 0; min-width: 0; width: 100%; min-height: 24px; padding: 4px; font-size: 10px; line-height: 1.2; white-space: normal; align-self: stretch; }
 .product-card > div:not(.product-image):not(.product-price):not(.product-row-actions) { min-width: 0; }
 .product-card h3 { overflow-wrap: anywhere; }
 .list-controls { display: flex; gap: 6px; align-items: center; font-size: 11px; }
@@ -239,6 +246,8 @@
   body.auction-list-left .product-card p:nth-of-type(n+2):not(.publish-error) { display: none; }
   body.auction-list-left .product-price { padding: 0; grid-column: 2; grid-row: 1; align-self: start; }
   body.auction-list-left .product-price-input { width: 65px; padding: 5px 2px; font-size: 11px; }
+  body.auction-list-left #productList .product-price input { width: 65px; }
+  body.auction-list-left #productList .product-row-actions { grid-column: 1 / -1; grid-row: 2; margin: 0; width: 100%; max-width: none; }
   body.auction-list-left .product-price span { font-size: 9px; overflow-wrap: anywhere; }
   body.auction-list-left .publish-button { grid-column: 2; grid-row: 1; margin-top: 51px; align-self: start; padding: 5px; width: 100%; font-size: 11px; }
   body.auction-list-left .product-row-actions { grid-column: 2; grid-row: 1; margin-top: 83px; align-self: start; }
@@ -255,6 +264,7 @@
   .product-image { width: 40px; height: 40px; }
   .product-card .publish-button { grid-column: 2; }
   .product-card .product-row-actions { grid-column: 3; }
+  #productList .product-row-actions { grid-column: 2 / -1; width: 100%; }
   .product-price-input { width: 76px; }
 }
 .cloud-session-list > div { display: flex; flex-wrap: wrap; gap: 8px; }

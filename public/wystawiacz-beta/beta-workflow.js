@@ -11,9 +11,6 @@
   document.querySelector(".session-actions").append(storage);
   const el = id => document.getElementById(id);
   const ocrResult = document.createElement("div"); ocrResult.className = "beta-proposal"; ocrResult.id = "betaLabelResult"; ocrResult.hidden = true; ocrResult.style.flexBasis = "100%"; document.querySelector(".beta-comment-row").append(ocrResult);
-  let labelPhotoName="";
-  const renderLabelPhotos=renderPhotos;
-  renderPhotos=function(...args){const result=renderLabelPhotos(...args);if(labelPhotoName&&previewPhotoName!==labelPhotoName)ocrResult.hidden=true;return result;};
   el("betaConsent").nextElementSibling.textContent="Zgadzam sie wyslac komentarz, pamiec ustalen, wzorce moich opisow, dane listy aut i widoczne pola do OpenAI oraz wyszukiwac publiczne informacje o czesci. Bez zdjec i nagran innych aukcji. Nie wpisuj danych klientow ani hasel. API jest platne; analiza w tle jest przechowywana u dostawcy.";
   const intelligence=document.createElement("div");intelligence.className="beta-actions";
   intelligence.innerHTML='<label><input id="betaUseWeb" type="checkbox" checked> Internet</label><label><input id="betaFillEmpty" type="checkbox" checked> Wypelniaj puste pola</label>';
@@ -178,53 +175,64 @@
     const data = await response.json(); if (!response.ok) throw new Error(data.message || "Blad AI."); return data;
   }
   const labelCache = new WeakMap();
-  async function reserveAIStart() {
-    while(analysisStarts.length&&analysisStarts[0]<=Date.now()-61000)analysisStarts.shift();
-    if(batch&&analysisStarts.length>=6){status("Czekam na limit AI. Kolejka wznowi sie automatycznie; mozesz kliknac Przerwij.");await waitAI(Math.max(1,analysisStarts[analysisStarts.length-6]+61000-Date.now()));}
-    analysisStarts.push(Date.now());
+  const imageStarts = [];
+  async function reserveAIStart(image = false) {
+    const starts=image?imageStarts:analysisStarts,limit=image?60:6;
+    while(starts.length&&starts[0]<=Date.now()-61000)starts.shift();
+    if((batch||image)&&starts.length>=limit){status("Czekam na limit AI. Kolejka wznowi sie automatycznie; mozesz kliknac Przerwij.");await waitAI(Math.max(1,starts[starts.length-limit]+61000-Date.now()));}
+    starts.push(Date.now());
   }
   async function checkLabel(product) {
-    const name = state.selectedPhotoNames.includes(previewPhotoName) ? previewPhotoName : state.selectedPhotoNames[0];
-    const photo = state.localPhotosByName.get(name);
-    if (!photo?.file) return { number: partNumber.value, warning: "Brak lokalnego zdjecia etykiety. Analiza korzystala z komentarza i wpisanych danych." };
-    if(previewPhotoName!==name){previewPhotoName=name;renderPhotos();}
-    if (window.BetaStorage.getItem("label-ocr-consent") !== "true") {
-      if (!confirm("Wypelnij AI moze odczytac etykiete z aktualnej fotografii tej aukcji (lub pierwszej fotografii w analizie listy). Wysle tylko to zdjecie do OpenAI. API jest platne. Nie wysylaj danych osobowych. Oryginaly pozostaja bez zmian. Zezwolic na odczyt zdjec?")) return { number: partNumber.value, warning: "Nie udzielono zgody na zdjecia. AI korzystalo tylko z komentarza i wpisanych danych." };
-      window.BetaStorage.setItem("label-ocr-consent", "true");
+    const names=[...state.selectedPhotoNames],snapshots=names.map(name=>({name,photo:state.localPhotosByName.get(name)}));
+    const available=snapshots.filter(item=>item.photo?.file);
+    if(!available.length)return {number:partNumber.value,numbers:[],warning:"Brak lokalnych zdjec tej aukcji. Analiza korzystala z komentarza i wpisanych danych."};
+    if(window.BetaStorage.getItem("label-ocr-all-consent")!=="true"){
+      if(!confirm("Wypelnij AI sprawdzi WSZYSTKIE zdjecia przypisane do analizowanej aukcji. Do OpenAI wysylamy je osobno, bez innych aukcji i bez zmiany oryginalow. To platne API. Przy analizie zaznaczonych dotyczy kazdej zaznaczonej aukcji. Zezwolic?"))return {number:partNumber.value,numbers:[],warning:"Nie udzielono zgody na zdjecia. AI korzystalo tylko z komentarza i wpisanych danych."};
+      window.BetaStorage.setItem("label-ocr-all-consent","true");
     }
-    const file = photo.file, numberBefore = partNumber.value;
-    ocrResult.hidden = true;
-    status("Odczytuje oznaczenia z wybranej fotografii. Nie zmieniam pol ani zdjec...");
-    let data = labelCache.get(file);
-    if (!data) {
-      const image = await window.LabelOCR.imageData(file);
-      if (controller.signal.aborted) throw new DOMException("Anulowano", "AbortError");
-      await reserveAIStart();
-      data = await ai("ocr", JSON.stringify({ image }), "application/json"); labelCache.set(file, data);
+    const numberBefore=partNumber.value,reads=[];
+    const unchanged=()=>current()?.id===product.id&&partNumber.value===numberBefore&&JSON.stringify(state.selectedPhotoNames)===JSON.stringify(names)&&available.every(item=>state.localPhotosByName.get(item.name)?.file===item.photo.file);
+    ocrResult.hidden=true;
+    for(const [index,{name,photo}] of available.entries()){
+      if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
+      status(`Sprawdzam zdjecie ${index+1}/${available.length} tej aukcji. Szukam oznaczen...`);
+      let data=labelCache.get(photo.file);
+      if(!data){
+        const image=await window.LabelOCR.imageData(photo.file);
+        if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
+        await reserveAIStart(true);
+        data=await ai("ocr",JSON.stringify({image}),"application/json");labelCache.set(photo.file,data);
+      }
+      if(!unchanged())throw Error("Zmieniono aukcje lub zdjecia podczas odczytu. Pola pozostaly bez zmian.");
+      reads.push({name,data});
     }
-      product.betaLabelOCR = { photoName: name, numbers: data.numbers, lines:data.lines, warnings: data.warnings, model: data.model, readAt: new Date().toISOString() }; schedule();
-      const compact = value => String(value||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
-      const clear = data.numbers.filter(item => item.legibility === "clear");
-      const matched = numberBefore && clear.some(item => compact(item.number) === compact(numberBefore));
-      const preferred = clear.some(item=>item.kind==="oem") ? clear.filter(item=>item.kind==="oem") : clear;
-      if (matched) return { number: numberBefore, warning: data.warnings.join(" ") };
-      if (!numberBefore && preferred.length===1 && preferred[0].kind==="oem" && !data.warnings.length && data.numbers.every(item=>item.legibility==="clear")) return { number: preferred[0].number, warning: data.warnings.join(" ") };
-      if (!data.numbers.length) return { number: numberBefore, warning: "Na zdjeciu nie znaleziono czytelnego numeru. AI korzystalo z komentarza i wpisanych danych. "+data.warnings.join(" ") };
-      labelPhotoName=name;
-      window.LabelOCR.show(ocrResult, data, {
-        photo:{name,url:photo.url},
-        currentNumber: numberBefore,
-        valid: () => { if (!writable() || current()?.id !== product.id || partNumber.value !== numberBefore || previewPhotoName!==name || !state.selectedPhotoNames.includes(name) || state.localPhotosByName.get(name)?.file !== file) { status("Aukcja, numer lub zdjecie zmienily sie. Uruchom odczyt ponownie.", true); return false; } return true; },
-        apply: async (number, enrich) => {
-          partNumber.value = number; partNumber.dispatchEvent(new Event("input", { bubbles: true }));
-          clearProposal(); saveActiveProductDraft(); schedule(); sync();
-          status("Zatwierdzono numer z etykiety. Dopisek i format katalogowy pozostaly bez zmian.");
-          if (enrich) await process(false, undefined, true);
+    const data=window.LabelOCR.combine(reads);
+    if(available.length!==names.length)data.warnings.push("Nie wszystkie przypisane zdjecia sa dostepne lokalnie. Dodaj brakujace pliki.");
+    product.betaLabelOCR={photoName:available[0].name,numbers:data.numbers,photos:data.photos,warnings:data.warnings,readAt:new Date().toISOString()};schedule();
+    const compact=value=>String(value||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
+    const clear=data.numbers.filter(item=>item.legibility==="clear");
+    const preferred=clear.some(item=>item.kind==="oem")?clear.filter(item=>item.kind==="oem"):clear;
+    const review=()=>{
+      window.LabelOCR.show(ocrResult,data,{
+        photos:data.photos,
+        photoFor:item=>{const photo=state.localPhotosByName.get(item.photoName);return photo?{name:item.photoName,url:photo.url}:null;},
+        currentNumber:numberBefore,
+        valid:()=>{if(!writable()||!unchanged()){status("Aukcja, numer lub zdjecia zmienily sie. Uruchom odczyt ponownie.",true);return false;}return true;},
+        apply:async(number,enrich,item)=>{
+          if(item?.photoName){previewPhotoName=item.photoName;renderPhotos();}
+          partNumber.value=number;partNumber.dispatchEvent(new Event("input",{bubbles:true}));
+          clearProposal();saveActiveProductDraft();schedule();sync();
+          if(enrich)await process(false,undefined,true);
         }
       });
-      product.betaAIResult="AI: numer ze zdjecia wymaga potwierdzenia.";
-      status("Numer ze zdjecia jest niepewny lub sprzeczny z wpisanym. Wybierz poprawny numer ponizej, aby kontynuowac.",true);
-      return null;
+    };
+    if(numberBefore&&clear.some(item=>compact(item.number)===compact(numberBefore)))return {number:numberBefore,numbers:[],warning:data.warnings.join(" ")};
+    if(!numberBefore&&preferred.length===1&&preferred[0].kind==="oem"&&!data.warnings.length&&data.numbers.every(item=>item.legibility==="clear"))return {number:preferred[0].number,numbers:[],warning:""};
+    if(!data.numbers.length)return {number:numberBefore,numbers:[],warning:`Sprawdzono ${available.length} zdjec; nie odczytano numeru. AI korzystalo z komentarza i wpisanych danych. `+data.warnings.join(" ")};
+    if(!numberBefore&&clear.length===data.numbers.length)return {number:"",numbers:clear.map(item=>({number:item.number,kind:item.kind})),warning:data.warnings.join(" "),review};
+    review();product.betaAIResult="AI: numery ze zdjec wymagaja potwierdzenia.";
+    status("Odczyty sa niepewne lub sprzeczne z wpisanym numerem. Pokazano numery wraz ze zdjeciami zrodlowymi.",true);
+    return null;
   }
   function waitAI(milliseconds) {
     const signal=controller.signal;
@@ -274,7 +282,7 @@
         delete product.betaAIJob;
         return data;
         }
-        const withLabel=()=>{const payload=buildPayload();payload.context.current.partNumber=label.number;return payload;};
+        const withLabel=()=>{const payload=buildPayload();payload.context.current.partNumber=label.number;payload.context.labelNumbers=(label.numbers||[]).slice(0,64);return payload;};
         let data=await analyze(withLabel());
         const categoryPhrase = data.proposal.title || data.proposal.partName;
         if((!state.categoryId||!categoryLocked)&&categoryPhrase&&state.allegroConnected&&(!state.categoryId||categorySelection.query!==categoryPhrase)){
@@ -286,6 +294,7 @@
           if(!state.categoryId){data.proposal.categoryId=null;data.proposal.warnings=[...(data.proposal.warnings||[]),"Nie potwierdzono kategorii dla pelnego tytulu. Wybierz ja recznie; nie przywracamy wczesniejszej sugestii."];}
         }
         if(label.warning)data.proposal.warnings=[...(data.proposal.warnings||[]),label.warning];
+        if(label.numbers?.length&&!data.proposal.partNumber&&!partNumber.value.trim())label.review?.();
         // Recover provenance of older AI-generated fields, never of manually changed text.
         const previous=previousProposal;
         if(previous){

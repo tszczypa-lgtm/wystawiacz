@@ -177,6 +177,16 @@ try {
   assert.ok(editorialRequest.instructions.includes(remembered.context.memory.permanent),"Approved editorial rules reach the instruction layer, not just untrusted part data");
   assert.match(editorialRequest.instructions,/stan nadal moze trafic do parametru Stan/);
   assert.match(editorialRequest.instructions,/vehicleId=null/);
+  const photoInput={comment:"Sterownik silnika",context:{labelNumbers:[{number:"0 261 201 110",kind:"supplier"}]}};
+  customProposal={...proposal(),partNumber:"0 261 201 110",evidence:[{field:"partNumber",source:"web",detail:"Pelny numer 0 261 201 110",url:"https://example.com/part"}]};
+  user++;const researched=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(photoInput)),env)).json();
+  assert.equal(researched.proposal.partNumber,"0 261 201 110","A visible OCR candidate may be selected after cited web confirmation");
+  customProposal.evidence=[{field:"partNumber",source:"current",detail:"Domysl",url:null}];
+  user++;const unverifiedPhoto=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(photoInput)),env)).json();
+  assert.equal(unverifiedPhoto.proposal.partNumber,null,"An unknown OCR candidate cannot be promoted without a confirmed source");
+  customProposal={...proposal(),partNumber:"A1669000518",evidence:[{field:"partNumber",source:"web",detail:"Obcy numer",url:"https://example.com/part"}]};
+  user++;assert.equal((await(await handleBetaApi(request("/suggest","POST",JSON.stringify(photoInput)),env)).json()).proposal.partNumber,null,"Research cannot substitute an unseen number for the label candidates");
+  customProposal=null;
   user++;
   const image = "data:image/png;base64," + Buffer.from("\x89PNG\r\n\x1a\nfixture", "binary").toString("base64");
   const label = await handleBetaApi(request("/ocr", "POST", JSON.stringify({image})), env);

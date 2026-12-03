@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {readFile,mkdir} from 'node:fs/promises';
 import {createServer} from 'node:http';
-import {pathToFileURL} from 'node:url';
+import {pathToFileURL,fileURLToPath} from 'node:url';
 const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const root=new URL('../public/wystawiacz-beta/',import.meta.url),queries=[],suggestions=[],held=new Map();
-let holdName='',holdParameter='';
+let holdName='',holdParameter='',ocrCount=0;
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://fixture'),path=url.pathname;
   const send=data=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));};
   if(path.startsWith('/api/')){
     if(path.endsWith('/status'))return send({allowed:true,aiEnabled:true});
     if(path.endsWith('/health'))return send({connected:false});
-    if(path.endsWith('/ocr'))return send({model:'fixture-vision',lines:['S118731201'],numbers:[{number:'S118731201',lineIndex:0,kind:'unknown',legibility:'clear'}],warnings:[]});
+    if(path.endsWith('/ocr')){ocrCount++;return send({model:'fixture-vision',lines:['S118731201'],numbers:[{number:'S118731201',lineIndex:0,kind:'unknown',legibility:'clear'}],warnings:[]});}
     if(path.endsWith('/matching-categories')){
       const name=url.searchParams.get('name');queries.push(name);
       if(name===holdName)await new Promise(resolve=>held.set('name',resolve));
@@ -90,14 +90,35 @@ try{
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
     for(const name of ['label-a.png','label-b.png']){const file=new File([blob],name,{type:'image/png'});state.localPhotosByName.set(name,{name,file,url:URL.createObjectURL(file)});}
     state.selectedPhotoNames=['label-a.png','label-b.png'];previewPhotoName='label-a.png';partNumber.value='';
-    state.products.find(p=>p.id===activeProductId).photoNames=[...state.selectedPhotoNames];BetaStorage.setItem('label-ocr-consent','true');renderPhotos();BetaWorkflow.refresh();
+    state.products.find(p=>p.id===activeProductId).photoNames=[...state.selectedPhotoNames];BetaStorage.setItem('label-ocr-all-consent','true');renderPhotos();BetaWorkflow.refresh();
   });
   await page.locator('#betaSuggest').click();await page.locator('#betaLabelResult').waitFor({state:'visible'});await page.waitForFunction(()=>!document.getElementById('betaSuggest').disabled);
   assert.equal(await page.locator('#partNumber').inputValue(),'','Unknown OCR type must not fill a number automatically');
-  assert.equal(suggestions.length,beforeUnknown,'Unconfirmed OCR cannot launch a search as an approved part number');
+  assert.ok(suggestions.length>beforeUnknown,'Clear unknown markings are researched without being treated as an approved number');
+  assert.equal(suggestions.at(-1).context.current.partNumber,'');
+  assert.equal(suggestions.at(-1).context.labelNumbers[0].number,'S118731201');
+  assert.equal(ocrCount,2,'All assigned photos are checked, not just the preview');
   assert.match(await page.locator('#betaLabelResult').textContent(),/label-a.png/);
   assert.equal(await page.locator('#betaLabelResult img').getAttribute('src'),await page.evaluate(()=>state.localPhotosByName.get('label-a.png').url),'OCR result shows its actual source image');
-  await page.evaluate(()=>{previewPhotoName='label-b.png';renderPhotos();});assert.equal(await page.locator('#betaLabelResult').isVisible(),false,'Changing the preview hides the previous image result');
+  await page.evaluate(()=>{previewPhotoName='label-b.png';renderPhotos();});assert.equal(await page.locator('#betaLabelResult').isVisible(),true,'Multi-image results retain explicit sources when the preview changes');
+  await page.locator('#betaSuggest').click();await page.waitForFunction(()=>!document.getElementById('betaSuggest').disabled);assert.equal(ocrCount,2,'Repeat analysis reuses both photo reads');
+  await page.setViewportSize({width:1500,height:1000});await page.locator('[data-list-layout="left"]').click();
+  await page.addScriptTag({url:'/wystawiacz/listing-ovoko.js'});
+  await page.evaluate(()=>window.ListingOvoko.mount({selected:getSelectedVehicle,toast:showToast,upload:product=>uploadProductImages(product),publishCurrent:publishCurrentTarget,useHistory(){}}));
+  await page.evaluate(()=>{for(let n=0;n<12;n++)state.products.push({...state.products[0],id:'layout-'+n,title:'Sterownik testowy dluzszy tytul '+n,ovokoListing:{price:'45.50'},price:'80'});renderProducts();});
+  const layoutCard=page.locator('[data-product-id="layout-0"].product-card');
+  assert.equal(await layoutCard.locator('.product-price-input').inputValue(),'80');assert.equal(await layoutCard.locator('.product-ovoko-price-input').inputValue(),'45.50');
+  assert.ok(await layoutCard.evaluate(card=>{const box=card.getBoundingClientRect();return [...card.querySelectorAll('button,input')].every(control=>{const b=control.getBoundingClientRect();return b.left>=box.left&&b.right<=box.right+1&&b.top>=box.top&&b.bottom<=box.bottom+1;});}),'Every button and both prices stay inside the card');
+  await layoutCard.locator('.product-ovoko-price-input').fill('59.90');await layoutCard.locator('.product-ovoko-price-input').dispatchEvent('change');
+  assert.equal(await page.evaluate(()=>state.products.find(p=>p.id==='layout-0').ovokoListing.price),'59.90');assert.equal(await page.evaluate(()=>state.products.find(p=>p.id==='layout-0').price),'80','Ovoko price does not overwrite Allegro price');
+  await page.evaluate(()=>editProduct('layout-0'));
+  await layoutCard.locator('.product-ovoko-price-input').fill('61.00');await layoutCard.locator('.product-ovoko-price-input').dispatchEvent('change');await page.evaluate(()=>saveActiveProductDraft());
+  assert.equal(await page.evaluate(()=>state.products.find(p=>p.id==='layout-0').ovokoListing.price),'61.00','Saving the open draft preserves its inline Ovoko price');
+  assert.equal(await layoutCard.locator('.product-ovoko-price-input').inputValue(),'61.00','The list continues displaying the saved Ovoko price');
+  await mkdir(new URL('../outputs/beta-preview/',import.meta.url),{recursive:true});
+  await page.locator('.list-section').screenshot({path:fileURLToPath(new URL('../outputs/beta-preview/compact-prices.png',import.meta.url))});
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await layoutCard.evaluate(card=>{const box=card.getBoundingClientRect();return [...card.querySelectorAll('button,input')].every(control=>{const b=control.getBoundingClientRect();return b.left>=box.left&&b.right<=box.right+1&&b.top>=box.top&&b.bottom<=box.bottom+1;});}),'Compact actions and both prices also fit on a narrow screen');
   assert.deepEqual(errors,[]);
   console.log('Category refinement and OCR source: final-title refresh, manual locks, stale requests, unknown-number blocking and exact source image association passed. Allegro/AI mocked.');
 }finally{for(const resolve of held.values())resolve();await browser?.close();await new Promise(resolve=>server.close(resolve));}

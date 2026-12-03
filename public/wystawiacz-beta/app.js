@@ -719,9 +719,10 @@ function renderProducts() {
           ${product.ovokoListing?.price || product.ovokoListing?.enabled ? `<p class="ovoko-field">Ovoko: ${escapeHtml(product.ovokoListing.price)} PLN. ${escapeHtml(product.ovokoStatus || "")}</p>${product.ovokoError ? `<p class="publish-error">${escapeHtml(product.ovokoError)}</p>` : ""}` : ""}
         </div>
         <div class="product-price">
-          <label>
-            <input class="product-price-input" type="number" min="0" step="0.01" value="${escapeHtml(product.ovokoNativeStarted?product.ovokoListing?.price:product.price)}" data-product-id="${escapeHtml(product.id)}" aria-label="Cena produktu" ${product.allegroOfferId || product.ovokoNativeStarted || publishingProducts.has(product.id) ? "disabled" : ""} />
+          <label>Allegro PLN
+            <input class="product-price-input" type="number" min="0" step="0.01" value="${escapeHtml(product.price)}" data-product-id="${escapeHtml(product.id)}" aria-label="Cena Allegro" ${product.allegroOfferId || product.ovokoNativeStarted || publishingProducts.has(product.id) ? "disabled" : ""} />
           </label>
+          <label class="product-ovoko-price">Ovoko ${escapeHtml(Object.hasOwn(product.ovokoListing||{},"currency")?product.ovokoListing.currency||"":"PLN")}<input class="product-ovoko-price-input" type="number" min="0.01" step="0.01" placeholder="—" value="${escapeHtml(product.ovokoListing?.price||"")}" data-product-id="${escapeHtml(product.id)}" aria-label="Cena Ovoko" ${product.ovokoNativeStarted||product.ovokoResult?.done||publishingProducts.has(product.id)?"disabled":""}></label>
           <span>${escapeHtml(!product.allegroOfferId&&product.ovokoResult?.done?"WYSTAWIONO OVOKO":product.publishStatus || (product.allegroOfferId ? "WYSTAWIONO" : "GOTOWE"))}</span>
         </div>
         <div class="product-row-actions">
@@ -777,7 +778,20 @@ function renderProducts() {
       const product = state.products.find((item) => item.id === input.dataset.productId);
       if (!product) return;
       product.price = input.value;
+      if(activeProductId===product.id){priceInput.value=input.value;updateSummary();}
+      document.dispatchEvent(new Event("wystawiacz-session-change"));
       showToast("Cena zapisana w sesji.");
+    });
+  });
+  productList.querySelectorAll(".product-ovoko-price-input").forEach(input=>{
+    input.addEventListener("click",event=>event.stopPropagation());
+    input.addEventListener("change",()=>{
+      const product=state.products.find(item=>item.id===input.dataset.productId);
+      if(!product||product.ovokoNativeStarted||product.ovokoResult?.done||publishingProducts.has(product.id))return;
+      if(input.value!==""&&(!input.validity.valid||!Number.isFinite(Number(input.value))||Number(input.value)<=0)){input.value=product.ovokoListing?.price||"";showToast("Wpisz poprawna cene Ovoko, wieksza od zera.");return;}
+      product.ovokoListing={...(product.ovokoListing||{}),price:input.value};
+      if(activeProductId===product.id){const field=document.getElementById("listingOvokoPrice");if(field){field.value=input.value;field.dispatchEvent(new Event("input",{bubbles:true}));}}
+      document.dispatchEvent(new Event("wystawiacz-session-change"));showToast("Cena Ovoko zapisana w szkicu.");
     });
   });
   productList.querySelectorAll(".product-card").forEach((card) => {
@@ -2586,7 +2600,7 @@ function getFormProduct(id) {
   product.sourceVehicleTitle = state.sourceVehicleTitle || "";
   product.selectedVehicleId = state.selectedVehicleId;
   product.vehicleSnapshot = getSelectedVehicle() ? {...getSelectedVehicle()} : null;
-  product.ovokoListing = window.ListingOvoko?.capture(getSelectedVehicle());
+  product.ovokoListing = window.ListingOvoko?.capture(getSelectedVehicle()) ?? state.products.find(item => item.id === id)?.ovokoListing;
   return product;
 }
 
