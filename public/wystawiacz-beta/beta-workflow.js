@@ -13,8 +13,14 @@
   const ocrResult = document.createElement("div"); ocrResult.className = "beta-proposal"; ocrResult.id = "betaLabelResult"; ocrResult.hidden = true; ocrResult.style.flexBasis = "100%"; document.querySelector(".beta-comment-row").append(ocrResult);
   el("betaConsent").nextElementSibling.textContent="Zgadzam sie wyslac komentarz, pamiec ustalen, wzorce moich opisow, dane listy aut i widoczne pola do OpenAI oraz wyszukiwac publiczne informacje o czesci. Bez zdjec i nagran innych aukcji. Nie wpisuj danych klientow ani hasel. API jest platne; analiza w tle jest przechowywana u dostawcy.";
   const intelligence=document.createElement("div");intelligence.className="beta-actions";
-  intelligence.innerHTML='<label><input id="betaUseWeb" type="checkbox" checked> Internet</label><label><input id="betaFillEmpty" type="checkbox" checked> Wypelniaj puste pola</label>';
+  intelligence.innerHTML='<label><input id="betaUseWeb" type="checkbox" checked> Internet</label><label><input id="betaFillEmpty" type="checkbox" checked> Wypelniaj puste pola</label><label title="Przy Wypelnij AI oznacz zdjecia z kodami i pomin je przy publikacji. Zdjecia zostaja w sesji; kliknij ! przy zdjeciu, aby zmienic wybor."><input id="betaSkipCodePhotos" type="checkbox"> Pomijaj zdjecia z kodami</label>';
   el("betaSuggest").before(intelligence);el("betaSuggest").textContent="AI: wypelnij pola";
+  el("betaSkipCodePhotos").checked=window.BetaStorage.getItem("skip-code-photos")==="true";
+  el("betaSkipCodePhotos").onchange=()=>{
+    const excluded=el("betaSkipCodePhotos").checked;window.BetaStorage.setItem("skip-code-photos",String(excluded));
+    for(const name of current()?.photoNames||[]){const info=getPhotoCodeInfo(name);if(info)info.excluded=excluded;}
+    renderPhotos();document.dispatchEvent(new Event("wystawiacz-session-change"));
+  };
   const modeSwitch = document.createElement("div"); modeSwitch.className = "beta-mode-switch"; modeSwitch.setAttribute("role", "group"); modeSwitch.setAttribute("aria-label", "Tryb pracy");
   modeSwitch.innerHTML = '<span>Tryb pracy</span><button id="betaModeStandard" type="button" aria-pressed="true">Standardowy</button><button id="betaModeAI" type="button" aria-pressed="false">AI / separatory</button><button id="betaModeApp" type="button" title="Import sesji, zdjec i komentarzy z telefonu">Z telefonu</button>';
   const assistantMode = document.createElement("button"); assistantMode.id = "betaModeAssistant"; assistantMode.type = "button"; assistantMode.textContent = "AI"; assistantMode.setAttribute("aria-pressed", "false"); modeSwitch.querySelector("#betaModeApp").before(assistantMode);
@@ -77,7 +83,7 @@
     el("betaSuggest").disabled = !aiAvailable || !product || !(el("betaComment").value.trim() || partNumber.value.trim() || state.selectedPhotoNames.some(name=>state.localPhotosByName.get(name)?.file)) || recording || pending || Boolean(batch);
     el("betaDownloadAudio").disabled = !product || !recordings.has(activeProductId);
     el("betaCancelAI").disabled = !pending && !batch;
-    el("betaUseWeb").disabled = el("betaFillEmpty").disabled = el("betaConsent").disabled = pending || Boolean(batch);
+    el("betaUseWeb").disabled = el("betaFillEmpty").disabled = el("betaConsent").disabled = el("betaSkipCodePhotos").disabled = pending || Boolean(batch);
     el("betaModeStandard").disabled = el("betaModeAI").disabled = el("betaModeAssistant").disabled = recording || pending || Boolean(batch) || Boolean(qrControl?.busy);
     if (el("betaSuggestSelected")) el("betaSuggestSelected").disabled = !aiAvailable || !ready || recording || pending || Boolean(batch) || Boolean(qrControl?.busy) || !state.products.some(p => selectedProductIds.has(p.id));
     if (el("betaCancelBatch")) el("betaCancelBatch").hidden = !batch;
@@ -204,6 +210,11 @@
         data=await ai("ocr",JSON.stringify({image}),"application/json");labelCache.set(photo.file,data);
       }
       if(!unchanged())throw Error("Zmieniono aukcje lub zdjecia podczas odczytu. Pola pozostaly bez zmian.");
+      product.betaPhotoCodes={...(product.betaPhotoCodes||{})};
+      const previous=getPhotoCodeInfo(name,product);
+      if(data.codes?.length)product.betaPhotoCodes[name]={types:data.codes,size:photo.file.size,lastModified:photo.file.lastModified,excluded:previous?previous.excluded:el("betaSkipCodePhotos").checked};
+      else delete product.betaPhotoCodes[name];
+      schedule();renderPhotos();
       reads.push({name,data});
     }
     const data=window.LabelOCR.combine(reads);

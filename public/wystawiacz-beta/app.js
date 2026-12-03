@@ -640,6 +640,34 @@ function revealPreviewPhoto() {
   const grid=photoGrid.getBoundingClientRect(),item=button.getBoundingClientRect();
   if(item.top<grid.top||item.bottom>grid.bottom)photoGrid.scrollTo({top:photoGrid.scrollTop+item.top-grid.top-photoGrid.clientTop,behavior:"instant"});
 }
+function getPhotoCodeInfo(name, product = state.products.find(item => item.id === activeProductId)) {
+  const info=product?.betaPhotoCodes?.[name],file=state.localPhotosByName.get(name)?.file;
+  return info&&Array.isArray(info.types)&&info.types.length&&file&&info.size===file.size&&info.lastModified===file.lastModified?info:null;
+}
+
+function publicationPhotoNames(product) {
+  return (product.photoNames||[]).filter(name=>getPhotoCodeInfo(name,product)?.excluded!==true);
+}
+
+function photoCodeBadge(name) {
+  const info=getPhotoCodeInfo(name);
+  if(!info)return "";
+  const label=info.excluded?"Kod na zdjeciu: pomijane w aukcji. Kliknij, aby dolaczyc.":"Kod na zdjeciu: dolaczone do aukcji. Kliknij, aby pominac.";
+  return `<button type="button" class="photo-code-badge ${info.excluded?"excluded":""}" data-code-photo="${escapeHtml(name)}" title="${label}" aria-label="${label}" aria-pressed="${info.excluded===true}">!</button>`;
+}
+
+function bindPhotoCodeBadges(container) {
+  container.querySelectorAll("[data-code-photo]").forEach(button=>button.onclick=event=>{
+    event.stopPropagation();
+    if(window.BetaWorkflow&&!window.BetaWorkflow.canEdit()||window.BetaAIBatchRunning||batchPublishing||publishingProducts.size)return;
+    const info=getPhotoCodeInfo(button.dataset.codePhoto);
+    if(!info)return;
+    info.excluded=!info.excluded;
+    renderPhotos();document.dispatchEvent(new Event("wystawiacz-session-change"));
+    showToast(info.excluded?"Zdjecie zostaje do odczytu, ale nie trafi do oferty.":"Zdjecie ponownie dolaczone do oferty.");
+  });
+}
+
 function renderPhotos() {
   for (const name of state.selectedPhotoNames) {
     const photo = state.localPhotosByName.get(name);
@@ -660,6 +688,10 @@ function renderPhotos() {
   const preview = state.localPhotosByName.get(previewPhotoName) || folderPhotos[0];
   photoPreview.src = preview?.url || "";
   photoPreviewName.textContent = preview?.name || "";
+  let codeStatus=document.getElementById("photoCodeStatus");
+  if(!codeStatus){codeStatus=document.createElement("span");codeStatus.id="photoCodeStatus";photoPreviewName.after(codeStatus);}
+  codeStatus.innerHTML=preview?photoCodeBadge(preview.name):"";bindPhotoCodeBadges(codeStatus);
+  codeStatus.hidden=!codeStatus.childElementCount;
   rotatePhotoLeftButton.disabled = !preview || Boolean(preview.rotating);
   rotatePhotoRightButton.disabled = !preview || Boolean(preview.rotating);
   mainPhotoStatus.textContent = preview?.name && state.selectedPhotoNames[0] === preview.name ? "ZDJĘCIE GŁÓWNE" : "";
@@ -672,11 +704,12 @@ function renderPhotos() {
   nextPhotoButton.disabled = folderPhotos.length < 2;
   photoGrid.innerHTML = folderPhotos
     .map(({ name, url }) => `
-      <button class="photo-choice ${state.selectedPhotoNames.includes(name) ? "selected" : ""} ${state.selectedPhotoNames[0] === name ? "main-photo" : ""}" type="button" data-photo-name="${escapeHtml(name)}" title="${escapeHtml(name)}">
+      <div class="photo-code-tile ${getPhotoCodeInfo(name)?.excluded?"code-photo-excluded":""}"><button class="photo-choice ${state.selectedPhotoNames.includes(name) ? "selected" : ""} ${state.selectedPhotoNames[0] === name ? "main-photo" : ""}" type="button" data-photo-name="${escapeHtml(name)}" title="${escapeHtml(name)}">
         <img class="photo-thumb" src="${url}" alt="${escapeHtml(name)}" />
-      </button>
+      </button>${photoCodeBadge(name)}</div>
     `)
     .join("");
+  bindPhotoCodeBadges(photoGrid);
   photoGrid.querySelectorAll(".photo-choice").forEach((button) => {
     button.addEventListener("click", () => togglePhoto(button.dataset.photoName));
   });
@@ -1843,8 +1876,10 @@ async function applyPhotoRotation(photo, turns) {
   }
   const url = URL.createObjectURL(file);
   URL.revokeObjectURL(photo.url);
+  const codeReadings=state.products.map(product=>getPhotoCodeInfo(photo.name,product)).filter(Boolean);
   photo.file = file;
   photo.url = url;
+  for(const info of codeReadings){info.size=file.size;info.lastModified=file.lastModified;}
 }
 
 function setPreviewAsMainPhoto() {
@@ -2180,7 +2215,7 @@ function validateProductBeforePublish(product) {
   if (!product.shippingRateId) return "Brakuje profilu wysyłki Allegro.";
   if (!product.returnPolicyId) return "Wybierz warunki zwrotu Allegro.";
   if (!product.impliedWarrantyId) return "Wybierz warunki reklamacji Allegro.";
-  if (!product.photoNames?.length) return "Brakuje zdjęć.";
+  if (!publicationPhotoNames(product).length) return "Brakuje zdjec do publikacji. Wszystkie zdjecia moga byc oznaczone jako pomijane z powodu kodu; dolacz przynajmniej jedno.";
   const missingPhoto = product.photoNames.find((name) => !state.localPhotosByName.has(name));
   if (missingPhoto) return `Nie widzę pliku zdjęcia: ${missingPhoto}. Wskaż folder zdjęć ponownie.`;
   return "";
@@ -2218,8 +2253,10 @@ function savePublishLocation(location) {
 }
 
 async function uploadProductImages(product) {
+  const photoNames=publicationPhotoNames(product);
+  if(!photoNames.length)throw new Error("Nie ma zdjec do publikacji. Dolacz co najmniej jedno zdjecie bez wykluczenia.");
   const urls = [];
-  for (const photoName of product.photoNames) {
+  for (const photoName of photoNames) {
     const photo = state.localPhotosByName.get(photoName);
     if (!photo?.file) throw new Error(`Brakuje lokalnego pliku zdjęcia: ${photoName}`);
     if (photo.rotating) throw new Error("Poczekaj na zakonczenie obracania zdjecia.");
@@ -2237,7 +2274,7 @@ async function uploadProductImages(product) {
         // Only retry the image upload, never offer creation; strip problematic metadata.
         result = await upload(await window.PhotoUpload.prepare(photo.file, true));
       }
-    } catch (error) { throw new Error(`Zdjecie ${urls.length + 1}/${product.photoNames.length} (${photoName}): ${error.message}`); }
+    } catch (error) { throw new Error(`Zdjecie ${urls.length + 1}/${photoNames.length} (${photoName}): ${error.message}`); }
     const url = result.location || result.url || result.imageUrl;
     if (!url) throw new Error("Allegro nie zwróciło adresu przesłanego zdjęcia.");
     urls.push(url);

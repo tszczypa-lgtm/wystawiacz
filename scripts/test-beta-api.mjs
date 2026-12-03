@@ -24,6 +24,8 @@ const grounded=parsedLabel({lines:["0 261 201 110","S118731201 A 1663000880","DV
  {number:"DV4T15K866BJ",lineIndex:2,kind:"oem",legibility:"clear"}
 ],warnings:[]});
 assert.deepEqual(grounded.numbers.map(item=>item.number),["0 261 201 110"],"Reject ungrounded/joined numbers and merge whitespace variants without changing visible formatting");
+assert.deepEqual(parsedLabel({lines:[],numbers:[],warnings:[],codes:["qr","barcode","qr"]}).codes,["qr","barcode"],"Code detection is independent of legible part numbers");
+assert.throws(()=>parsedLabel({lines:[],numbers:[],warnings:[],codes:["guessed-number"]}),/schema/);
 const originalFetch = globalThis.fetch;
 let admin = true, suspended = false, entitled = false, user = 1, calls = [], invalid = false, providerError = null, queued = false, customProposal = null;
 const proposal = () => ({partName:"Pompa ABS",partNumber:"1234567",side:null,conditionNotes:null,pricePLN:invalid?"-10":"200",location:"B3",description:null,vehicleId:null,categoryId:null,parameters:[],evidence:["partName","partNumber","pricePLN","location"].map(field=>({field,source:"comment",detail:"Komentarz sprzedawcy",url:null})),warnings:["Sprawdz numer czesci"],questions:[]});

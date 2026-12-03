@@ -43,6 +43,13 @@
 .photo-rotate-left { left: 10px; }
 .photo-rotate-right { right: 10px; }
 .photo-rotate:hover, .photo-rotate:focus-visible { color: var(--orange-dark); border-color: var(--orange); }
+.photo-code-tile { position: relative; min-width: 0; }
+.photo-code-tile > .photo-choice { display: block; width: 100%; }
+.photo-code-badge { display: inline-grid; place-items: center; flex: 0 0 auto; width: 21px; height: 21px; padding: 0; border: 1px solid #995500; border-radius: 50%; background: #fff1bd; color: #713e00; font-size: 13px; font-weight: 900; cursor: pointer; }
+.photo-code-tile > .photo-code-badge { position: absolute; top: 5px; left: 5px; z-index: 2; }
+.photo-code-badge.excluded { background: #783c00; color: #fff; }
+.code-photo-excluded .photo-thumb { opacity: .5; }
+.photo-code-badge:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
 .photo-rotate:disabled { opacity: .5; cursor: wait; }
 .photo-preview.zooming:has(.photo-rotate:hover) img { transform: none; }
 .vehicle-picker-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

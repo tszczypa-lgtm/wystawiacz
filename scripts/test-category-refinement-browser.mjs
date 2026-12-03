@@ -11,7 +11,7 @@ const server=createServer(async(req,res)=>{
   if(path.startsWith('/api/')){
     if(path.endsWith('/status'))return send({allowed:true,aiEnabled:true});
     if(path.endsWith('/health'))return send({connected:false});
-    if(path.endsWith('/ocr')){ocrCount++;return send({model:'fixture-vision',lines:['S118731201'],numbers:[{number:'S118731201',lineIndex:0,kind:'unknown',legibility:'clear'}],warnings:[]});}
+    if(path.endsWith('/ocr')){ocrCount++;return send({model:'fixture-vision',codes:ocrCount===1?['qr','barcode']:[],lines:['S118731201'],numbers:[{number:'S118731201',lineIndex:0,kind:'unknown',legibility:'clear'}],warnings:[]});}
     if(path.endsWith('/matching-categories')){
       const name=url.searchParams.get('name');queries.push(name);
       if(name===holdName)await new Promise(resolve=>held.set('name',resolve));
@@ -44,6 +44,7 @@ try{
   const page=await browser.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/#owner=00000000-0000-0000-0000-000000000001`);
   await page.waitForFunction(()=>window.BetaWorkflow?.canEdit());
+  assert.equal(await page.locator('#betaSkipCodePhotos').isChecked(),false,'Detection does not exclude photos by default');
   await page.evaluate(()=>{state.allegroConnected=true;state.products.push({id:'a',title:'Czesc 1',photoNames:[],categoryId:'',betaComment:'Sterownik LPG DE815402'}, {id:'b',title:'Inna czesc',photoNames:[],categoryId:''});editProduct('a');});
 
   holdName='Niepelna nazwa';await page.evaluate(()=>{titleInput.value='Niepelna nazwa';void loadAllegroCategory(titleInput.value);});
@@ -90,7 +91,7 @@ try{
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
     for(const name of ['label-a.png','label-b.png']){const file=new File([blob],name,{type:'image/png'});state.localPhotosByName.set(name,{name,file,url:URL.createObjectURL(file)});}
     state.selectedPhotoNames=['label-a.png','label-b.png'];previewPhotoName='label-a.png';partNumber.value='';
-    state.products.find(p=>p.id===activeProductId).photoNames=[...state.selectedPhotoNames];BetaStorage.setItem('label-ocr-all-consent','true');renderPhotos();BetaWorkflow.refresh();
+    state.products.find(p=>p.id===activeProductId).photoNames=[...state.selectedPhotoNames];BetaStorage.setItem('label-ocr-all-consent','true');document.getElementById('betaSkipCodePhotos').checked=true;renderPhotos();BetaWorkflow.refresh();
   });
   await page.locator('#betaSuggest').click();await page.locator('#betaLabelResult').waitFor({state:'visible'});await page.waitForFunction(()=>!document.getElementById('betaSuggest').disabled);
   assert.equal(await page.locator('#partNumber').inputValue(),'','Unknown OCR type must not fill a number automatically');
@@ -98,6 +99,22 @@ try{
   assert.equal(suggestions.at(-1).context.current.partNumber,'');
   assert.equal(suggestions.at(-1).context.labelNumbers[0].number,'S118731201');
   assert.equal(ocrCount,2,'All assigned photos are checked, not just the preview');
+  assert.deepEqual(await page.evaluate(()=>publicationPhotoNames(state.products.find(p=>p.id===activeProductId))),['label-b.png'],'Photo with a code is excluded from publication, not from OCR');
+  assert.deepEqual(await page.evaluate(()=>state.selectedPhotoNames),['label-a.png','label-b.png'],'Code photo stays assigned to the auction');
+  assert.equal(await page.locator('#photoGrid [data-code-photo="label-a.png"]').getAttribute('aria-pressed'),'true');
+  await page.locator('#photoGrid [data-code-photo="label-a.png"]').click();
+  assert.deepEqual(await page.evaluate(()=>publicationPhotoNames(state.products.find(p=>p.id===activeProductId))),['label-a.png','label-b.png'],'Badge can restore a code photo without removing or moving it');
+  await page.locator('#photoGrid [data-code-photo="label-a.png"]').click();
+  const uploaded=await page.evaluate(async()=>{const original=apiRequest,names=[];apiRequest=async(path,options)=>{names.push(options.body.name);return {url:'https://fixture.test/image.jpg'};};try{await uploadProductImages(state.products.find(p=>p.id===activeProductId));return names;}finally{apiRequest=original;}});
+  assert.deepEqual(uploaded,['label-b.png'],'The common Allegro/Ovoko uploader does not upload excluded photos');
+  assert.equal(await page.evaluate(async()=>{const p=state.products.find(p=>p.id===activeProductId);try{await uploadProductImages({...p,photoNames:['label-a.png']});return false;}catch(error){return /Nie ma zdjec/.test(error.message);}}),true,'All-excluded auctions stop before publishing');
+  await page.evaluate(()=>{const option=document.getElementById('betaSkipCodePhotos');option.checked=false;option.dispatchEvent(new Event('change',{bubbles:true}));});
+  assert.deepEqual(await page.evaluate(()=>publicationPhotoNames(state.products.find(p=>p.id===activeProductId))),['label-a.png','label-b.png'],'The small option also updates already detected code photos');
+  await page.evaluate(()=>{const option=document.getElementById('betaSkipCodePhotos');option.checked=true;option.dispatchEvent(new Event('change',{bubbles:true}));saveActiveProductDraft();});
+  assert.equal(await page.evaluate(()=>JSON.parse(JSON.stringify(BetaSession.snapshot())).products.find(p=>p.id===activeProductId).betaPhotoCodes['label-a.png'].excluded),true,'Code flags survive a serializable session snapshot');
+  assert.equal(await page.evaluate(()=>{const photo=state.localPhotosByName.get('label-a.png'),original=photo.file;photo.file=new File(['replacement'],'label-a.png',{type:'image/png',lastModified:1});const result=getPhotoCodeInfo('label-a.png');photo.file=original;return result===null;}),true,'Replacing a same-name photo does not silently inherit exclusions');
+  await mkdir(new URL('../outputs/beta-preview/',import.meta.url),{recursive:true});
+  await page.locator('#photoGrid').screenshot({path:fileURLToPath(new URL('../outputs/beta-preview/photo-codes.png',import.meta.url))});
   assert.match(await page.locator('#betaLabelResult').textContent(),/label-a.png/);
   assert.equal(await page.locator('#betaLabelResult img').getAttribute('src'),await page.evaluate(()=>state.localPhotosByName.get('label-a.png').url),'OCR result shows its actual source image');
   await page.evaluate(()=>{previewPhotoName='label-b.png';renderPhotos();});assert.equal(await page.locator('#betaLabelResult').isVisible(),true,'Multi-image results retain explicit sources when the preview changes');
@@ -124,5 +141,5 @@ try{
   await page.setViewportSize({width:390,height:844});
   assert.ok(await layoutCard.evaluate(card=>{const box=card.getBoundingClientRect();return [...card.querySelectorAll('button,input')].every(control=>{const b=control.getBoundingClientRect();return b.left>=box.left&&b.right<=box.right+1&&b.top>=box.top&&b.bottom<=box.bottom+1;});}),'Compact actions and both prices also fit on a narrow screen');
   assert.deepEqual(errors,[]);
-  console.log('Category refinement and OCR source: final-title refresh, manual locks, stale requests, unknown-number blocking and exact source image association passed. Allegro/AI mocked.');
+  console.log('Category/OCR: category refresh, source photos, code badges, exclusion controls, session metadata, shared upload filtering and compact card layout passed. Allegro/AI mocked.');
 }finally{for(const resolve of held.values())resolve();await browser?.close();await new Promise(resolve=>server.close(resolve));}

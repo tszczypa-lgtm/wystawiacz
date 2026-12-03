@@ -28,7 +28,7 @@
         previous.kind=kind;
       }
     }
-    return {numbers:[...numbers.values()],warnings:[...new Set(warnings)],photos:reads.map(read=>({photoName:read.name,lines:read.data.lines||[],numbers:read.data.numbers,model:read.data.model}))};
+    return {numbers:[...numbers.values()],warnings:[...new Set(warnings)],photos:reads.map(read=>({photoName:read.name,lines:read.data.lines||[],numbers:read.data.numbers,codes:read.data.codes||[],model:read.data.model}))};
   }
   function show(container, data, context) {
     container.replaceChildren(); container.hidden = false;
