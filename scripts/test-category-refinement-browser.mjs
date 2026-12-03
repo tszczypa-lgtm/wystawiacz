@@ -107,6 +107,10 @@ try{
   await page.evaluate(()=>window.ListingOvoko.mount({selected:getSelectedVehicle,toast:showToast,upload:product=>uploadProductImages(product),publishCurrent:publishCurrentTarget,useHistory(){}}));
   await page.evaluate(()=>{for(let n=0;n<12;n++)state.products.push({...state.products[0],id:'layout-'+n,title:'Sterownik testowy dluzszy tytul '+n,ovokoListing:{price:'45.50'},price:'80'});renderProducts();});
   const layoutCard=page.locator('[data-product-id="layout-0"].product-card');
+  assert.deepEqual(await layoutCard.locator('.product-row-actions button').allTextContents(),['Allegro','Na obu','Ovoko'],'Both portals stays between Allegro and Ovoko');
+  assert.equal(await layoutCard.locator('.product-card-tools button').count(),2,'Draft editing and removal are compact tools above prices');
+  assert.ok(await layoutCard.locator('.publish-both-button').evaluate(node=>getComputedStyle(node).backgroundImage.includes('linear-gradient')),'Both portals uses the combined channel colors');
+  assert.ok(await layoutCard.locator('.product-card-tools').evaluate(node=>node.getBoundingClientRect().bottom<=node.closest('.product-price').querySelector('label').getBoundingClientRect().top),'Icon tools sit above the prices');
   assert.equal(await layoutCard.locator('.product-price-input').inputValue(),'80');assert.equal(await layoutCard.locator('.product-ovoko-price-input').inputValue(),'45.50');
   assert.ok(await layoutCard.evaluate(card=>{const box=card.getBoundingClientRect();return [...card.querySelectorAll('button,input')].every(control=>{const b=control.getBoundingClientRect();return b.left>=box.left&&b.right<=box.right+1&&b.top>=box.top&&b.bottom<=box.bottom+1;});}),'Every button and both prices stay inside the card');
   await layoutCard.locator('.product-ovoko-price-input').fill('59.90');await layoutCard.locator('.product-ovoko-price-input').dispatchEvent('change');

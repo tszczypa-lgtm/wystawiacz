@@ -719,6 +719,10 @@ function renderProducts() {
           ${product.ovokoListing?.price || product.ovokoListing?.enabled ? `<p class="ovoko-field">Ovoko: ${escapeHtml(product.ovokoListing.price)} PLN. ${escapeHtml(product.ovokoStatus || "")}</p>${product.ovokoError ? `<p class="publish-error">${escapeHtml(product.ovokoError)}</p>` : ""}` : ""}
         </div>
         <div class="product-price">
+          <div class="product-card-tools">
+            ${!product.allegroOfferId&&!product.ovokoNativeStarted&&!product.ovokoResult?.done?`<button class="edit-button" type="button" data-product-id="${escapeHtml(product.id)}" aria-label="Popraw szkic" title="Popraw szkic" ${publishingProducts.has(product.id)?"disabled":""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15z"/></svg></button>`:""}
+            <button class="remove-product-button" type="button" data-remove-product-id="${escapeHtml(product.id)}" aria-label="Usuń z listy" title="Usuń tylko z listy Wystawiacza, nie z portali" ${batchPublishing || publishingProducts.has(product.id) ? "disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button>
+          </div>
           <label>Allegro PLN
             <input class="product-price-input" type="number" min="0" step="0.01" value="${escapeHtml(product.price)}" data-product-id="${escapeHtml(product.id)}" aria-label="Cena Allegro" ${product.allegroOfferId || product.ovokoNativeStarted || publishingProducts.has(product.id) ? "disabled" : ""} />
           </label>
@@ -726,12 +730,10 @@ function renderProducts() {
           <span>${escapeHtml(!product.allegroOfferId&&product.ovokoResult?.done?"WYSTAWIONO OVOKO":product.publishStatus || (product.allegroOfferId ? "WYSTAWIONO" : "GOTOWE"))}</span>
         </div>
         <div class="product-row-actions">
-          ${product.allegroOfferId?`<button type="button" data-edit-allegro-id="${escapeHtml(product.id)}">Edytuj Allegro</button>`:!product.ovokoNativeStarted?`<button class="publish-button" type="button" data-publish-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Wystaw Allegro</button>`:""}
-          ${product.ovokoResult?.done&&product.ovokoResult?.partId?`<button class="ovoko-button" type="button" data-edit-ovoko-id="${escapeHtml(product.id)}">Edytuj Ovoko</button>`:!product.ovokoResult?.done?`<button class="ovoko-button" type="button" data-ovoko-target="ovoko" data-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>${product.ovokoNativeStarted?"Ponow Ovoko":"Wystaw Ovoko"}</button>`:""}
-          ${!product.allegroOfferId&&!product.ovokoNativeStarted&&!product.ovokoResult?.done?`<button class="ovoko-button" type="button" data-ovoko-target="both" data-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Na obu</button>`:""}
+          ${product.allegroOfferId?`<button type="button" data-edit-allegro-id="${escapeHtml(product.id)}">Edytuj Allegro</button>`:!product.ovokoNativeStarted?`<button class="publish-button" type="button" aria-label="Wystaw Allegro" title="Wystaw Allegro" data-publish-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Allegro</button>`:""}
+          ${!product.allegroOfferId&&!product.ovokoNativeStarted&&!product.ovokoResult?.done?`<button class="publish-both-button" type="button" data-ovoko-target="both" data-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Na obu</button>`:""}
+          ${product.ovokoResult?.done&&product.ovokoResult?.partId?`<button class="ovoko-button" type="button" data-edit-ovoko-id="${escapeHtml(product.id)}">Edytuj Ovoko</button>`:!product.ovokoResult?.done?`<button class="ovoko-button" type="button" aria-label="${product.ovokoNativeStarted?"Ponow Ovoko":"Wystaw Ovoko"}" title="${product.ovokoNativeStarted?"Ponow Ovoko":"Wystaw Ovoko"}" data-ovoko-target="ovoko" data-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>${product.ovokoNativeStarted?"Ponow Ovoko":"Ovoko"}</button>`:""}
           ${!product.ovokoResult?.done&&product.ovokoError&&!product.ovokoNativeStarted?`<button class="ovoko-button" type="button" data-edit-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Uzupelnij Ovoko</button>`:""}
-          ${!product.allegroOfferId&&!product.ovokoNativeStarted&&!product.ovokoResult?.done?`<button class="edit-button" type="button" data-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Popraw szkic</button>`:""}
-          <button class="remove-product-button" type="button" data-remove-product-id="${escapeHtml(product.id)}" aria-label="Usuń z listy: ${escapeHtml(product.title)}" title="Usuń tylko z listy Wystawiacza, nie z Allegro" ${batchPublishing || publishingProducts.has(product.id) ? "disabled" : ""}>Usuń</button>
         </div>
       </article>
     `)

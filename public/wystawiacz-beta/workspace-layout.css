@@ -224,6 +224,12 @@
 #productList .product-ovoko-price { color: #163963; }
 #productList .product-price input { width: 86px; max-width: 100%; padding: 4px; font-size: 11px; text-align: right; }
 #productList .product-ovoko-price input { background: #edf3fa; border-color: #9ab0cd; }
+#productList .product-card-tools { display: flex; justify-content: flex-end; gap: 4px; margin-bottom: 5px; }
+#productList .product-card-tools button { display: grid; place-items: center; width: 23px; height: 23px; min-height: 0; padding: 3px; margin: 0; border: 1px solid var(--line); border-radius: 5px; background: #fff; cursor: pointer; }
+#productList .product-card-tools button:hover { background: #edf3fa; }
+#productList .product-card-tools button:disabled { opacity: .45; cursor: not-allowed; }
+#productList .product-card-tools svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#productList .product-row-actions .publish-both-button { background: linear-gradient(110deg,var(--orange) 0%,var(--orange) 43%,#163963 57%,#163963 100%); color: #fff; border: 1px solid #163963; border-radius: 6px; font-weight: 800; cursor: pointer; text-shadow: 0 1px 2px #14213d; }
 #productList .product-row-actions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; width: 240px; max-width: 100%; }
 #productList .product-row-actions button { grid-column: auto; grid-row: auto; margin: 0; min-width: 0; width: 100%; min-height: 24px; padding: 4px; font-size: 10px; line-height: 1.2; white-space: normal; align-self: stretch; }
 .product-card > div:not(.product-image):not(.product-price):not(.product-row-actions) { min-width: 0; }
@@ -237,7 +243,7 @@
   body.auction-list-left .list-header h2 { font-size: 17px; }
   body.auction-list-left .list-header .eyebrow { display: none; }
   body.auction-list-left #productList { flex: 1; min-height: 0; max-height: none; }
-  body.auction-list-left .product-card { grid-template-columns: minmax(0,1fr) 70px; grid-template-rows: auto; gap: 8px; min-height: 147px; padding: 9px 6px 9px 56px; align-items: start; }
+  body.auction-list-left .product-card { grid-template-columns: minmax(0,1fr) 70px; grid-template-rows: auto; gap: 6px; min-height: 132px; padding: 9px 6px 9px 56px; align-items: start; }
   body.auction-list-left .product-select { top: 47px; left: 20px; }
   body.auction-list-left .product-image { position: absolute; top: 76px; left: 10px; width: 36px; height: 36px; }
   body.auction-list-left .product-card > div:not(.product-image):not(.product-price):not(.product-row-actions) { grid-column: 1; grid-row: 1; }
