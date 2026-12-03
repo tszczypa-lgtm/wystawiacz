@@ -25,8 +25,7 @@ export function OriginalWystawiacz() {
   return (
     <main className="min-h-screen bg-[#f5f6f8]">
       {navigation && createPortal(<>
-        <a href="/panel/offers/separators" target="_blank" rel="noopener noreferrer" title="Osobna lista w nowej karcie. Standardowe wystawianie pozostaje otwarte.">Z separatorami</a>
-        <a href="/panel/offers/from-app" target="_blank" rel="noopener noreferrer" title="Sesje z aplikacji w nowej karcie. Standardowe wystawianie pozostaje otwarte.">Z aplikacji</a>
+        <label>Sposob wystawiania <select aria-label="Sposob wystawiania" value="standard" onChange={event=>{const target=event.currentTarget.value;if(target!=="standard")window.open(target==="separators"?"/panel/offers/separators":"/panel/offers/from-app","_blank","noopener,noreferrer");}}><option value="standard">Standard</option><option value="separators">Separatory</option><option value="app">Z aplikacji</option></select></label>
         <a href="/panel" target="_top" onClick={(event) => {
           if (!window.confirm("Wrócić do panelu konta? Przed wyjściem zapisz sesję w Wystawiaczu, aby nie stracić pracy.")) event.preventDefault();
         }}>Powrót do panelu konta</a>

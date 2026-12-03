@@ -37,7 +37,9 @@
     function ordered() {
       const photos = [...options.state.localPhotosByName.values()];
       const separators = new Map(photos.filter(photo => photo.betaSeparatorBefore).map(photo => [photo.betaSeparatorBefore, photo]));
-      return photos.filter(photo => !photo.betaSeparatorBefore).sort(compare).flatMap(photo => separators.has(photo.name) ? [separators.get(photo.name), photo] : [photo]);
+      const positions=new Map((options.state.photoOrder||[]).map((name,index)=>[name,index]));
+      const byOrder=(a,b)=>positions.has(a.name)||positions.has(b.name)?(positions.get(a.name)??Number.MAX_SAFE_INTEGER)-(positions.get(b.name)??Number.MAX_SAFE_INTEGER)||compare(a,b):compare(a,b);
+      return photos.filter(photo => !photo.betaSeparatorBefore).sort(byOrder).flatMap(photo => separators.has(photo.name) ? [separators.get(photo.name), photo] : [photo]);
     }
     function manualTarget() { return options.state.localPhotosByName.get(options.previewName())?.betaSeparatorBefore || options.previewName(); }
     function addImage(before) {

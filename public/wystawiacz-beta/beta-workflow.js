@@ -2,7 +2,7 @@
   document.querySelector(".brand strong").textContent = window.BetaRelease ? "Wystawiacz" : "Wystawiacz Beta";
   document.querySelector(".brand small").textContent = window.BetaRelease ? "Separatory i aplikacja - osobna lista" : "Beta - przygotowanie, bez publikacji";
   if (window.BetaRelease) document.title = "Wystawiacz - separatory i aplikacja";
-  for (const [href, text] of [["/panel", "Panel konta"], ["/panel/offers", "Stabilny Wystawiacz"]]) { const link = document.createElement("a"); link.href = href; link.target = "_top"; link.textContent = text; document.getElementById("accountNavigation").append(link); }
+  for (const [href, text] of [["/panel", "Panel konta"]]) { const link = document.createElement("a"); link.href = href; link.target = "_top"; link.textContent = text; document.getElementById("accountNavigation").append(link); }
   const panel = document.createElement("section"); panel.className = "beta-workflow";
   panel.innerHTML = '<small id="betaCurrent"></small><div class="beta-comment-row"><textarea id="betaComment" rows="2" maxlength="6000" placeholder="Komentarz do tej czesci..." aria-label="Komentarz do aukcji beta"></textarea><button id="betaRecord" class="beta-mic" type="button" aria-label="Nagraj komentarz" title="Nagraj komentarz" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg><span class="beta-stop-icon" aria-hidden="true"></span></button></div><details id="betaAIDetails"><summary>AI i nagranie</summary><audio id="betaAudio" controls hidden></audio><button id="betaDownloadAudio" type="button" disabled>Zapisz nagranie</button><label class="beta-consent"><input id="betaConsent" type="checkbox"><span>Zgadzam sie wyslac wybrany komentarz lub nagranie do OpenAI. Bez zdjec. Nie nagrywaj danych klientow ani hasel. API moze generowac koszty.</span></label><label class="beta-consent"><input id="betaAutoAI" type="checkbox"><span>Po nagraniu przepisz komentarz i przygotuj pola AI.</span></label><div class="beta-actions"><button id="betaTranscribe" type="button">Przepisz nagranie</button><button id="betaSuggest" type="button">AI: przygotuj pola</button><button id="betaCancelAI" type="button" disabled>Anuluj oczekiwanie</button></div></details><p id="betaStatus" class="beta-status" role="status"></p><div id="betaProposal" class="beta-proposal" hidden></div>';
   document.querySelector(".photos-card").append(panel);
@@ -41,7 +41,7 @@
   const aiStatus = document.createElement("small"); aiStatus.id = "betaAIStatus"; aiStatus.textContent = "Sprawdzam konfiguracje AI..."; el("betaConsent").closest("label").before(aiStatus);
   const recordings = new Map(), persistedPhotos = new Map(), persistedAudio = new Map();
   const analysisStarts = [];
-  let db, existing, ready = false, saving = false, dirty = false, timer, recording = false, pending = false, batch = null, recorder, speech, stream, audioUrl = "", lastId = "", controller, proposal = null, aiAvailable = false, qrControl;
+  let db, existing, ready = false, saving = false, dirty = false, timer, recording = false, pending = false, batch = null, recorder, speech, stream, audioUrl = "", lastId = "", controller, proposal = null, aiAvailable = false, publishingAllowed = false, qrControl;
   const categoryLoads = new Set();
   function trackCategoryLoad(original) { return function (...args) {
     const task = original(...args); categoryLoads.add(task);
@@ -85,7 +85,8 @@
     if(batch)document.querySelectorAll("#productList input").forEach(input=>{input.disabled=true;});
     qrControl?.refresh();
     memory.refresh();
-    document.querySelectorAll("#publishCurrentButton,#publishSelectedProducts,[data-publish-product-id]").forEach(button => { button.disabled = true; button.title = "Publikacja w becie jest zablokowana"; });
+    const publishBlocked=!window.BetaRelease||!publishingAllowed||!ready||recording||pending||Boolean(batch)||Boolean(qrControl?.busy)||batchPublishing;
+    document.querySelectorAll("#publishCurrentButton,#publishOvokoCurrentButton,#publishBothCurrentButton,#publishSelectedProducts,[data-publish-product-id],[data-ovoko-target]").forEach(button => {button.disabled=publishBlocked||publishingProducts.has(button.dataset.publishProductId||button.dataset.ovokoProductId||activeProductId);button.title=publishBlocked?"Publikacja niedostepna podczas przetwarzania lub bez aktywnego dostepu":"";});
   }
   const originalEdit = editProduct;
   editProduct = function (id) { if (!writable()) return; if (activeProductId && activeProductId !== id) saveActiveProductDraft(); originalEdit(id); sync(); schedule(); };
@@ -100,9 +101,9 @@
   if (!window.BetaRelease) publishProduct = async function () { status("Publikacja z bety jest zablokowana. Stabilny Wystawiacz pozostaje bez zmian.", true); };
   else {
     const publish = publishProduct;
-    publishProduct = async function (id) {
-      if (!writable()) return;
-      try { await publish(id); }
+    publishProduct = async function (id,target) {
+      if (!writable()||!publishingAllowed) return;
+      try { await publish(id,target); }
       finally { schedule(); await save(); }
     };
   }
@@ -273,10 +274,10 @@
   function proposalFields(values) {
     const name = [values.partName, values.side].filter(Boolean).join(" ");
     return [
-      { id: "title", label: "Nazwa i strona", value: name, current: titleInput.value, empty: !titleInput.value.trim() || /^Czesc \d+$/.test(titleInput.value) },
+      { id: "title", label: "Tytul aukcji", value: values.title||name, current: titleInput.value, empty: !titleInput.value.trim() || /^Czesc \d+(?:\s|$)/i.test(titleInput.value) || current()?.betaAIApplied?.title===titleInput.value },
       { id: "number", label: "Numer czesci", value: values.partNumber, current: partNumber.value, empty: !partNumber.value.trim() },
       { id: "price", label: "Twoja cena PLN", value: values.pricePLN, current: priceInput.value, empty: !priceInput.value.trim() },
-      { id: "notes", label: "Opis czesci", value: values.description||values.conditionNotes, current: state.descriptionText, empty: !state.descriptionText.trim()||state.descriptionText.trim()==="{{TYTUL}}\n\nCzesc uzywana. Stan do sprawdzenia.\n\n{{AUTO}}" },
+      { id: "notes", label: "Opis czesci", value: values.description||values.conditionNotes, current: state.descriptionText, empty: !state.descriptionText.trim()||state.descriptionText.trim()==="{{TYTUL}}\n\nCzesc uzywana. Stan do sprawdzenia.\n\n{{AUTO}}"||current()?.betaAIApplied?.description===state.descriptionText },
       { id: "vehicle", label: "Samochod z Twojej listy", value: state.vehicles.find(v=>v.id===values.vehicleId)?.full, current: getSelectedVehicle()?.full, empty: !state.selectedVehicleId },
       { id: "category", label: "Kategoria Allegro", value: [...categoryInput.options].find(o=>o.value===values.categoryId)?.textContent, current:state.categoryId, empty:!state.categoryId },
       { id: "location", label: "Lokalizacja magazynowa (notatka)", value: values.location, current: current()?.betaLocation || "", empty: !current()?.betaLocation }
@@ -306,12 +307,13 @@
     if (!fields.length) { status("Zaznacz pola do uzupelnienia.", true); return; }
     if (!automatic&&fields.some(field => !field.empty) && !confirm("Zastapic zaznaczone, juz wypelnione pola propozycjami AI?")) return;
     const values = proposal.values, product = current();
-    if (chosen.has("title")) { titleInput.value = [[values.partName, values.side].filter(Boolean).join(" "), getSelectedVehicle()?.short].filter(Boolean).join(" "); state.appendedPartNumber = ""; titleInput.dispatchEvent(new Event("input", { bubbles: true })); }
+    if (chosen.has("title")) { titleInput.value = values.title||[[values.partName, values.side].filter(Boolean).join(" "), getSelectedVehicle()?.short].filter(Boolean).join(" "); state.appendedPartNumber = ""; titleInput.dispatchEvent(new Event("input", { bubbles: true })); }
     if (chosen.has("number")) { partNumber.value = values.partNumber; partNumber.dispatchEvent(new Event("input", { bubbles: true })); }
     else if (chosen.has("title")) appendPartNumberToTitle();
     if (chosen.has("price")) priceInput.value = values.pricePLN.replace(",", ".");
     if (chosen.has("notes")) { descriptionTextInput.value = `{{TYTUL}}\n\n${values.description||values.conditionNotes}\n\n{{AUTO}}`; state.descriptionFullLayout = true; descriptionTextInput.dispatchEvent(new Event("input", { bubbles: true })); }
     if(chosen.has("vehicle")&&state.vehicles.some(v=>v.id===values.vehicleId))useVehicle(values.vehicleId);
+    if(chosen.has("title")&&values.title){titleInput.value=values.title;state.appendedPartNumber="";const compact=value=>value.toUpperCase().replace(/[^A-Z0-9]/g,"");if(partNumber.value&&!compact(titleInput.value).includes(compact(partNumber.value)))appendPartNumberToTitle();else state.appendedPartNumber=partNumber.value;titleInput.dispatchEvent(new Event("input",{bubbles:true}));}
     const categoryChanged=chosen.has("category")&&state.categoryId!==values.categoryId;
     if(categoryChanged){categoryInput.value=values.categoryId;categoryInput.dispatchEvent(new Event("change",{bubbles:true}));}
     if(!categoryChanged)for(const p of values.parameters||[])if(chosen.has(`parameter:${p.id}`)&&state.requiredParameters.some(d=>d.id===p.id)){const definition=state.requiredParameters.find(d=>d.id===p.id);if(isCatalogNumberParameter(normalizeText(definition.name)))continue;const items=definition.type==="dictionary"?p.valueIds:p.values;if(items?.length)state.parameterValues[p.id]=definition.restrictions?.multipleChoices?items:items[0];}
@@ -319,6 +321,7 @@
     for(const definition of state.requiredParameters){const name=normalizeText(definition.name);if(!isCatalogNumberParameter(name))continue;const value=isOriginalCatalogNumberParameter(name)?partNumber.value.trim():window.CatalogNumberOptions.value(partNumber.value,titleInput.value);if(value!==null)state.parameterValues[definition.id]=value;}
     renderRequiredParameters();
     if (chosen.has("location")) product.betaLocation = values.location;
+    product.betaAIApplied={...product.betaAIApplied,...(chosen.has("title")?{title:titleInput.value}:{}),...(chosen.has("notes")?{description:state.descriptionText}:{})};
     saveActiveProductDraft(); updateSummary(); if(automatic)showProposal();else clearProposal(); schedule(); status("Uzupelniono zaznaczone pola. Sprawdz tytul, numer i opis. Niczego nie wystawiono.");
   }
   function schedule() { dirty = true; if (!ready) return; clearTimeout(timer); timer = setTimeout(() => void save(), 900); }
@@ -407,8 +410,8 @@
   });
   applyMode();
   const originalSnapshot = sessionSnapshot, originalRestore = restoreSessionPayload;
-  sessionSnapshot = function () { return { ...originalSnapshot(), betaSeparators: qrControl.snapshot() }; };
-  restoreSessionPayload = async function (payload) { await originalRestore(payload); qrControl.restore(payload.betaSeparators); };
+  sessionSnapshot = function () { return { ...originalSnapshot(), betaSeparators: qrControl.snapshot(), betaPhotoOrder:[...state.localPhotosByName.keys()] }; };
+  restoreSessionPayload = async function (payload) { await originalRestore(payload); qrControl.restore(payload.betaSeparators); reorderPhotos(Array.isArray(payload.betaPhotoOrder)?payload.betaPhotoOrder:state.products.filter(p=>p.mobileCaptureSessionId).flatMap(p=>p.photoNames||[]));renderPhotos(); };
   window.BetaSession.snapshot = sessionSnapshot; window.BetaSession.restore = restoreSessionPayload;
   window.BetaWorkflow = { save, canEdit: writable, editBlockReason, showPhone, startPhoneWorkspace:changeWorkspace, fillSelected, cancelAI, refresh:sync,
     async importCapture(sessionId,items){
@@ -418,12 +421,16 @@
       if(activeProductId)saveActiveProductDraft();
       const settings=getFormProduct("defaults"),common={};for(const key of ["shippingRateId","shippingRateName","returnPolicyId","returnPolicyName","impliedWarrantyId","impliedWarrantyName","warrantyId","warrantyName","selectedVehicleId","descriptionVehicleFull","marketedBeforeGPSRObligation"])common[key]=settings[key];
       for(const item of items){let product=state.products.find(value=>value.id===item.id);if(!product){product={...common,id:item.id,title:`Czesc ${state.products.length+1}`,enteredPartNumber:"",price:"",stock:1,stockUnit:"UNIT",categoryId:"",category:"",parameterValues:{},catalogProduct:null,catalogLinkRequested:false,photoNames:[],descriptionText:"{{TYTUL}}\n\nCzesc uzywana. Stan do sprawdzenia.\n\n{{AUTO}}",descriptionFullLayout:true,betaComment:item.comment,mobileImportedComment:item.comment,mobileCaptureSessionId:sessionId};state.products.push(product);}else{if(!product.betaComment||typeof product.mobileImportedComment==="string"&&product.betaComment===product.mobileImportedComment)product.betaComment=item.comment;product.mobileImportedComment=item.comment;}product.photoNames=[...new Set([...product.photoNames,...item.photoNames])];product.mobileExpectedPhotos=item.expectedPhotos;if(item.audioBlob&&!recordings.has(product.id))recordings.set(product.id,item.audioBlob);}
-      renderProducts();if(items[0])editProduct(items[0].id);lastId="";sync();schedule();while(saving)await new Promise(resolve=>setTimeout(resolve,25));await save();if(dirty)throw Error("Dane telefonu sa w pamieci, ale nie potwierdzono zapisu Bety. Nie zamykaj karty; sprawdz pamiec przegladarki i wyeksportuj sesje.");showPhone();
+      for(const item of items){const product=state.products.find(p=>p.id===item.id);product.photoNames=[...item.photoNames,...product.photoNames.filter(name=>!item.photoNames.includes(name))];}
+      const imported=new Set(items.map(item=>item.id)),ordered=items.map(item=>state.products.find(p=>p.id===item.id));let position=0;
+      state.products=state.products.map(product=>imported.has(product.id)?ordered[position++]:product);
+      reorderPhotos(items.flatMap(item=>item.photoNames));
+      renderPhotos();renderProducts();if(items[0])editProduct(items[0].id);lastId="";sync();schedule();while(saving)await new Promise(resolve=>setTimeout(resolve,25));await save();if(dirty)throw Error("Dane telefonu sa w pamieci, ale nie potwierdzono zapisu Bety. Nie zamykaj karty; sprawdz pamiec przegladarki i wyeksportuj sesje.");showPhone();
     }
   };
   void window.getWystawiaczToken().then(token => fetch("/api/beta/status", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" })).then(async response => {
     if (!response.ok) throw new Error("status");
-    const data = await response.json(); aiAvailable = data.aiEnabled === true;
+    const data = await response.json(); aiAvailable = data.aiEnabled === true;publishingAllowed=window.BetaRelease&&data.publishing===true;
     aiStatus.textContent = aiAvailable ? "AI skonfigurowane. Klucz i dostep zostana sprawdzone przy przetwarzaniu. Wysylanie wymaga Twojej zgody." : "AI jest wylaczone na serwerze. Mozesz dzielic zdjecia i nagrywac komentarze. Wlaczenie: BETA_AI_ENABLED=true oraz serwerowy OPENAI_API_KEY.";
     sync();
   }).catch(() => { aiStatus.textContent = "Nie odczytano konfiguracji AI. Odswiez karte lub sprawdz dostep do bety. Niczego nie wyslano do AI."; sync(); });

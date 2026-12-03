@@ -6,7 +6,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const root = new URL("../public/wystawiacz-beta/", import.meta.url);
 const requests = [];
-let aiCalls = 0, aiFailure = false, advancedAI = false, pendingAI = false;
+let aiCalls = 0, aiFailure = false, advancedAI = false, pendingAI = false, holdAI = false;
 const aiFailureComments = new Set();
 const aiPayloads=[];
 let captureFixture;
@@ -31,16 +31,17 @@ const server = createServer(async (req, res) => {
     if (path === "/api/beta/suggest") {
       let body="";for await(const chunk of req)body+=chunk;const payload=JSON.parse(body);aiPayloads.push(payload);
       aiCalls++; if (aiFailure || aiFailureComments.has(payload.comment)) { res.statusCode = 502; res.end(JSON.stringify({ message: "OpenAI odrzucilo klucz API. Sprawdz sekret OPENAI_API_KEY. [pola; HTTP 401; invalid_api_key] Dane aukcji pozostaly bez zmian." })); return; }
-      if(pendingAI&&!payload.job){res.end(JSON.stringify({pending:true,job:"fixture-job",retryAfter:3}));return;}
-      res.end(JSON.stringify({model:"fixture-model", proposal: { partName: "Pompa ABS", partNumber: advancedAI?"DV4T-15K866-BJ":"1234567", side: "lewy przod", conditionNotes: "Pekniety uchwyt, nie sprawdzono dzialania.", pricePLN: "200", location: "B3", warnings: ["Sprawdz numer"],...(advancedAI?{description:"Modul PDC. Uchwyt uszkodzony.",vehicleId:"car-fixture",parameters:[{id:"fixture-side",values:[],valueIds:["left"]},{id:"fixture-number",values:["AI-BAD"],valueIds:[]}],evidence:[{field:"description",source:"web",detail:"Pelny numer",url:"https://example.com/part"}],questions:["Czy sprawdzono dzialanie?"],memorySuggestions:[{scope:"today",text:"Dzisiaj wystawiamy uzywane.",quote:"Dzisiaj wystawiamy uzywane."}]}:{}) } })); return;
+      if(holdAI||pendingAI&&!payload.job){res.end(JSON.stringify({pending:true,job:"fixture-job",retryAfter:3}));return;}
+      res.end(JSON.stringify({model:"fixture-model", proposal: { title:advancedAI?`Modul PDC ${payload.context.memory.permanent.includes("TESTOWY")?"TESTOWY ":""}DV4T-15K866-BJ`:null, partName: "Pompa ABS", partNumber: advancedAI?"DV4T-15K866-BJ":"1234567", side: "lewy przod", conditionNotes: "Pekniety uchwyt, nie sprawdzono dzialania.", pricePLN: "200", location: "B3", warnings: ["Sprawdz numer"],...(advancedAI?{description:"Modul PDC. Uchwyt uszkodzony.",vehicleId:"car-fixture",parameters:[{id:"fixture-side",values:[],valueIds:["left"]},{id:"fixture-number",values:["AI-BAD"],valueIds:[]}],evidence:[{field:"description",source:"web",detail:"Pelny numer",url:"https://example.com/part"}],questions:["Czy sprawdzono dzialanie?"],memorySuggestions:[{scope:"today",text:"Dzisiaj wystawiamy uzywane.",quote:"Dzisiaj wystawiamy uzywane."}]}:{}) } })); return;
     }
     if (path === "/api/allegro/health") { res.end(JSON.stringify({ connected: false })); return; }
     res.statusCode = 409; res.end(JSON.stringify({ message: "Fixture: brak polaczenia" })); return;
   }
   try {
     const name = path === "/" ? "index.html" : path.slice(1);
-    if (!/^(?:vendor\/)?[a-z0-9.-]+$/i.test(name)) throw Error();
-    let body = await readFile(new URL(name, root));
+    const shared=/^wystawiacz\/(?:listing-ovoko|ovoko-editor|published-offer-editor)\.(?:js|css)$/.test(name);
+    if (!shared&&!/^(?:vendor\/)?[a-z0-9.-]+$/i.test(name)) throw Error();
+    let body = await readFile(shared?new URL('../public/'+name,import.meta.url):new URL(name, root));
     if (name === "index.html") body = body.toString().replace('<script src="web-auth.js"></script>', '<script>window.getWystawiaczToken=async()=>"fixture";</script>');
     res.setHeader("Content-Type", name.endsWith(".js") ? "text/javascript" : name.endsWith(".css") ? "text/css" : "text/html; charset=utf-8"); res.end(body);
   } catch { res.statusCode = 404; res.end(); }
@@ -68,7 +69,7 @@ try {
   assert.equal(await layoutPage.locator(".photos-card .beta-workflow,.photos-card .beta-qr-tools,.photos-card #betaMobileImport").count(), 0, "Photo workspace has no expanded AI or session panels");
   assert.ok(await layoutPage.locator(".beta-comment-panel #betaComment").isVisible(),"Comment stays above the photo even in Standard mode");
   assert.ok(await layoutPage.evaluate(()=>Boolean(document.querySelector(".beta-toolbar").compareDocumentPosition(document.querySelector(".workspace-grid"))&Node.DOCUMENT_POSITION_FOLLOWING)),"Mode and option toolbar is above the editor columns");
-  assert.equal(await layoutPage.locator(".beta-toolbar #betaModeStandard,.beta-toolbar #betaModeAI,.beta-toolbar #betaModeAssistant").count(),3);
+  assert.equal(await layoutPage.locator("#accountNavigation #betaModeStandard,#accountNavigation #betaModeAI,#accountNavigation #betaModeAssistant").count(),3);
   await layoutPage.locator("#betaOpenAI").click();
   assert.ok(await layoutPage.locator("#betaAIDialog").isVisible());
   assert.ok(await layoutPage.locator("#betaConsent").isVisible());
@@ -82,7 +83,7 @@ try {
   await layoutPage.keyboard.press("Escape");
   assert.equal(await layoutPage.locator("#betaModeAssistant").textContent(),"Z aplikacji");
   await layoutPage.locator("#betaModeAssistant").click();
-  assert.equal(await layoutPage.evaluate(()=>window.BetaMode),"ai","Viewing app sessions does not silently change the editing mode");
+  assert.equal(await layoutPage.evaluate(()=>window.BetaMode),"phone","Choosing Z aplikacji selects the app workflow, not another AI mode");
   await layoutPage.locator("#betaMobileStatus").filter({hasText:"Brak sesji na tym koncie"}).waitFor();
   assert.equal(await layoutPage.locator("#betaMobileFolder").isVisible(),false,"Photos are added only after opening the selected session");
   assert.equal(await layoutPage.locator("#betaSessionsDialog .beta-mode-switch").count(),0,"Import does not contain unrelated workflow switches");
@@ -125,7 +126,7 @@ try {
   await layoutPage.locator("#betaSuggest").click();
   assert.ok(await layoutPage.locator("#betaAIDialog").isVisible(),"First use opens options for consent, not an implicit paid call");
   assert.equal(await layoutPage.locator(".beta-qr-tools").isVisible(), false, "Phone workflow does not show separator actions");
-  pendingAI=true;
+  pendingAI=true;holdAI=true;
   await layoutPage.locator("#betaConsent").check();
   await layoutPage.locator("#betaAIDialog [data-beta-close]").click();
   await layoutPage.locator("#betaSuggest").click();
@@ -134,7 +135,7 @@ try {
   await layoutPage.locator("#betaAIDialog [data-beta-close]").click();
   await layoutPage.locator("#betaCancelAI").click();
   await layoutPage.waitForFunction(()=>document.getElementById("betaCancelAI").disabled);
-  pendingAI=false;
+  pendingAI=false;holdAI=false;
   const batchIds=await layoutPage.evaluate(()=>{
     window.beforeBatchId=activeProductId;
     const template=state.products[0],ids=[];
@@ -391,11 +392,12 @@ try {
   assert.equal(await page.locator('#betaProposal a').getAttribute("href"),"https://example.com/part");
   assert.match(await page.locator("#betaProposal").textContent(),/Czy sprawdzono/);
   pendingAI=false;const beforeCategory=aiPayloads.length;
-  await page.evaluate(()=>{state.categoryId="";categoryInput.innerHTML="";state.requiredParameters=[];state.parameterValues={};state.allegroConnected=true;});
+  await page.evaluate(()=>{titleInput.value="Czesc 1 DV4T-15K866-BJ";state.categoryId="";categoryInput.innerHTML="";state.requiredParameters=[];state.parameterValues={};state.allegroConnected=true;});
   await page.locator("#betaSuggest").click();
   await page.waitForFunction(()=>document.querySelector("#betaSuggest").disabled===false);
   assert.equal(aiPayloads.length,beforeCategory+2,"Empty category triggers recognition, GET category/definitions and one parameter analysis");
   assert.equal(aiPayloads.at(-1).context.parameters[0].id,"fixture-side");
+  assert.equal(await page.locator('#titleInput').inputValue(),"Modul PDC DV4T-15K866-BJ","Full AI title replaces a numbered placeholder without duplicating OEM");
   assert.equal(aiPayloads.at(-1).context.memory.styleExamples.length,3,"Reads three owned published offers as style examples");
   assert.match(aiPayloads.at(-1).context.memory.styleExamples[0].description,/Krotki opis wzorcowy/);
   assert.match(aiPayloads.at(-1).context.memory.styleExamples[0].description,/\*\*Starsza czesc\*\*/);
@@ -415,6 +417,10 @@ try {
   await page.waitForFunction(()=>!document.querySelector("#betaSuggest").disabled);
   assert.deepEqual(aiPayloads.at(-1).context.memory.styleExamples,[],"Style opt-out excludes cached samples from paid request");
   assert.equal(requests.filter(request=>request.path.endsWith("/style-examples")).length,styleReads);
+  await page.locator('#betaMemoryPermanent').fill('Dopisz TESTOWY do tytulu.');await page.locator('#betaSuggest').click();await page.waitForFunction(()=>!document.querySelector('#betaSuggest').disabled);
+  assert.match(await page.locator('#titleInput').inputValue(),/TESTOWY/,'New seller rules can update a previously AI-filled, unedited title');
+  assert.equal(aiPayloads.at(-1).context.memory.permanent,'Dopisz TESTOWY do tytulu.');
+  await page.locator('#betaMemoryPermanent').fill('Krotkie opisy, bez marketingu.');
   const blocked = await page.evaluate(async () => {
     const results = [];
     for (const url of ["/api/allegro/product-offers", "/api/allegro/auth/logout", "/api/workspace/session"]) results.push((await fetch(url, { method: "POST", body: "{}" })).status);

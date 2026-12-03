@@ -3,13 +3,21 @@
 ## Granice wersji
 
 - Wejscie: przycisk Wystawiacz Beta w panelu (tylko administrator); strona `/panel/beta`.
-- Zamrozona kopia edytora w `public/wystawiacz-beta`, na bazie stabilnego `f932c2c`. Nie laduje skryptow z `public/wystawiacz`. Stabilne pliki nie sa zmieniane.
+- Kopia edytora w `public/wystawiacz-beta`, na bazie stabilnego `f932c2c`. Wydane tryby klienta wspoldziela skrypty kanalu Ovoko i edycji opublikowanych ofert z `public/wystawiacz`; administrator Beta nadal nie publikuje. Stabilny formularz i jego dane pozostaja bez zmian.
 - Beta i stabilna wersja maja osobne pliki UI i dane, ale obecnie sa budowane i wdrazane razem w tym samym Workerze Cloudflare. Nie jest to osobny serwer staging. Nowy backend obsluguje tylko `/api/beta/*`; istniejace trasy nie sa przepisywane.
 - BETA_ENABLED=false wylacza dostep do strony przez panel i operacje backendu bety. Zmienne nie trzeba dodawac, aby administrator mogl przygotowywac lokalnie zdjecia i komentarze.
 - Beta nie publikuje ofert. Przyciski publikacji sa zablokowane; dodatkowa oslonka fetch blokuje wszystkie mutacje `/api/allegro/*`, w tym upload i rozlaczenie konta. Do polaczenia sluzy panel Allegro.
 - Osobny backend AI nie wywoluje Allegro i nie modyfikuje sesji. Model ma tylko publiczne wyszukiwanie internetowe, bez narzedzi zapisu/publikacji. Osoba z dostepem administratora nadal ma swoje zwykle uprawnienia Allegro w stabilnym programie; blokada bety nie oznacza zmiany zakresow istniejacego tokena OAuth.
 
 ## Zdjecia i aukcje
+
+Wersja wydana (`/panel/offers/separators`, `/panel/offers/from-app`) ma jeden wybor sposobu wystawiania w gornej nawigacji: Standard otwiera stabilny edytor, Separatory i Z aplikacji korzystaja z osobnych list narzedzi. Nie istnieje drugi "standard" w wydanym edytorze. Ponizszy opis wewnetrznego trybu standard dotyczy historycznej Bety administratora.
+
+Wydane tryby pokazuja te same pola ceny/kategorii Ovoko i przyciski Allegro, Ovoko, Na obu co stabilny kanal. Wywolania korzystaja z istniejacych, autoryzowanych tras i rejestrow; nie omijaja blokad ani nie zmieniaja limitow. Biblioteka aut jest wspolna, zapisy sesji pozostaja rozdzielone. Testy publikacji symuluja portale, nie wystawiaja ofert na zywo.
+
+Import telefonu porzadkuje aukcje i miniatury wedlug tablic parts/photos z zapisu serwera, nie losowych nazw UUID. Nie zmienia nazw ani bajtow oryginalow. Kolejnosc miniatur jest zapisywana jako betaPhotoOrder i odtwarzana po odczycie IndexedDB; modul QR respektuje ten porzadek. Klikniecie aukcji przewija liste miniatur do jej pierwszego zdjecia bez przewijania calej strony przez miniatury.
+
+AI zwraca osobny kompletny title (do 75 znakow), obok partName. Zatwierdzone stale/dzienne zasady sa przekazywane w instrukcjach dla tytulu i opisu; wzorce kategorii maja nizszy priorytet. Autouzupelnianie moze poprawiac wlasne nieedytowane tytuly/opisy AI po zmianie zasad (betaAIApplied), ale reczna zmiana usuwa taka kwalifikacje. Chronione dopiski katalogowe nadal ustala program. Zmiana zasad nie uruchamia platnej analizy sama: trzeba kliknac Uzupelnij z komentarza.
 
 1. Nad obiema kolumnami edytora jest pasek Standard / Separatory / Z aplikacji oraz przyciski Opcje AI i Sesje. Standard jest domyslny, Separatory wlacza narzedzia QR, Z aplikacji otwiera wybor sesji telefonu. AI nie jest osobnym sposobem dzielenia aukcji: Uzupelnij z komentarza dziala w kazdym trybie. Komentarz i dyktowanie sa zawsze nad podgladem zdjecia. Przelaczenie nie kasuje danych i jest blokowane podczas dyktowania/przetwarzania. Sesje z telefonu pozostaja osobna operacja w oknie Sesje; patrz `docs/mobile-capture.md`. Nadal jest to beta bez publikacji.
 2. Utworz QR otwiera kartke do druku lub pobrania PNG. Ten sam kod fotografuje sie przed kazda kolejna czescia. Obecny QR jest separatorem, nie kodem konkretnego auta.

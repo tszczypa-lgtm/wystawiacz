@@ -141,6 +141,11 @@ try {
   assert.equal(withMemory.proposal.memorySuggestions.length,1,"Only exact user quotes can propose memory updates");
   const sent=JSON.parse(JSON.parse(calls.at(-1).options.body).input);
   assert.equal(sent.context.memory.today,"Czesci uzywane");assert.equal(sent.context.fixedRules.catalogSuffix,"TEST");
+  assert.match(JSON.parse(calls.at(-1).options.body).instructions,/tytule ORAZ opisie/);
+  customProposal.title="Pompa ABS LEWA Z DEMONTAZU 1234567";customProposal.evidence.push({field:"title",source:"comment",detail:"Pompa i strona z komentarza, uklad wg zasad",url:null});user++;
+  const titled=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env)).json();assert.equal(titled.proposal.title,customProposal.title);
+  assert.ok(JSON.parse(calls.at(-1).options.body).text.format.schema.required.includes("title"));
+  customProposal.title="x".repeat(76);user++;assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env)).status,502);customProposal.title=null;
   assert.match(JSON.parse(calls.at(-1).options.body).instructions,/WYLACZNIE wzorce tonu/);
   remembered.context.memory.date="2000-01-01";user++;
   await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env);

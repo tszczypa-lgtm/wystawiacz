@@ -6,7 +6,7 @@
   toolbar.className = "beta-toolbar";
   toolbar.innerHTML = '<div class="beta-toolbar-actions"><button id="betaOpenAI" type="button" aria-haspopup="dialog">Opcje AI</button><button id="betaOpenSessions" type="button" aria-haspopup="dialog">Sesje</button><small id="betaWorkspaceLabel"></small></div>';
   document.querySelector(".creation-heading").after(toolbar);
-  toolbar.prepend(document.querySelector(".beta-mode-switch"));
+  document.getElementById("accountNavigation").prepend(document.querySelector(".beta-mode-switch"));
   const comment = document.createElement("section");
   comment.className = "beta-comment-panel";
   comment.setAttribute("aria-label", "Komentarz do aukcji");
@@ -61,12 +61,12 @@
   el("betaMobileFolder").textContent = "Dodaj zdjecia z folderu";
   el("betaMobileApply").textContent = "Odswiez komentarze i podzial";
   el("betaModeStandard").textContent = "Standard";
-  if (window.BetaRelease) el("betaModeStandard").onclick = () => window.open("/panel/offers", "_blank", "noopener,noreferrer");
+  el("betaModeStandard").onclick = () => window.open("/panel/offers", "_blank", "noopener,noreferrer");
   el("betaModeAI").textContent = "Separatory";
   el("betaModeAssistant").textContent = "Z aplikacji";
   el("betaModeApp").textContent = "Telefon";
   el("betaModeApp").hidden = true;
-  document.querySelector(".beta-mode-switch > span").textContent = "Wprowadzanie aukcji";
+  document.querySelector(".beta-mode-switch > span").textContent = "Sposob wystawiania";
   const phone = el("betaMobileImport");
   phonePane.append(phone);
   phone.querySelector("summary").hidden = true;
@@ -141,7 +141,7 @@
   document.addEventListener("wystawiacz-ai-options",()=>open(ai));
   el("betaOpenSessions").onclick = () => { open(sessions); selectTab(true); };
   el("betaModeApp").onclick = () => { open(sessions); selectTab(true); };
-  el("betaModeAssistant").onclick = () => { open(sessions); selectTab(true); };
+  el("betaModeAssistant").onclick = () => { window.BetaWorkflow.showPhone();open(sessions); selectTab(true); };
 
   phoneSteps();
   window.BetaWorkflow.refresh();

@@ -19,6 +19,9 @@ const server = createServer(async (req, res) => {
     if (path === '/api/allegro/health') return res.end(JSON.stringify({connected:false}));
     if (path === '/api/allegro/category-parameters/123') return res.end(JSON.stringify({parameters:[{id:'condition',name:'Stan',type:'dictionary',required:true,dictionary:[{id:'used',value:'Uzywany'}]}]}));
     if (path === '/api/allegro/upload-image') return res.end(JSON.stringify({location:'https://example.com/fixture.jpg'}));
+    if(path==='/api/ovoko/workspace-native'){let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);return res.end(JSON.stringify(body.operation==='prepare'?{ticket:'fixture-ticket'}:{partId:'888',partIds:['888']}));}
+    if(path==='/api/ovoko/bulk')return res.end(JSON.stringify({binding:'fixture-binding'}));
+    if(path==='/api/ovoko/workspace-listing'){let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);return res.end(JSON.stringify(body.operation==='prepare'?{prepared:{fixture:true},expectedSource:{fixture:true}}:{partId:'889',partIds:['889']}));}
     if (path === '/api/allegro/product-offers') {
       let raw=''; for await (const chunk of req) raw+=chunk;
       published.push(JSON.parse(raw));
@@ -28,8 +31,9 @@ const server = createServer(async (req, res) => {
   }
   try {
     const name=path==='/'?'index.html':path.slice(1);
-    if (!/^(?:vendor\/)?[a-z0-9.-]+$/i.test(name)) throw Error('path');
-    let body=await readFile(new URL(name,root));
+    const shared=/^wystawiacz\/(?:listing-ovoko|ovoko-editor|published-offer-editor)\.(?:js|css)$/.test(name);
+    if (!shared&&!/^(?:vendor\/)?[a-z0-9.-]+$/i.test(name)) throw Error('path');
+    let body=await readFile(shared?new URL('../public/'+name,import.meta.url):new URL(name,root));
     if(name==='index.html')body=body.toString().replace('<script src="web-auth.js"></script>','<script>window.getWystawiaczToken=async()=>"fixture";</script>');
     res.setHeader('Content-Type',name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html; charset=utf-8');res.end(body);
   }catch{res.statusCode=404;res.end();}
@@ -52,6 +56,10 @@ try {
   });
   assert.equal(await page.title(),'Wystawiacz - separatory i aplikacja');
   assert.equal(await page.evaluate(()=>BetaMode),'ai');
+  assert.equal(await page.locator('#accountNavigation .beta-mode-switch').count(),1);
+  assert.equal(await page.locator('.beta-toolbar .beta-mode-switch').count(),0,'Mode choice has one location');
+  assert.equal(await page.locator('#publishOvokoCurrentButton').count(),1);assert.equal(await page.locator('#listingOvokoPrice').count(),1);
+  await page.waitForFunction(()=>!document.getElementById('publishCurrentButton').disabled);
   await page.locator('#betaOpenAI').click();
   assert.ok(await page.locator('.beta-qr-tools').isVisible());
   await page.keyboard.press('Escape');
@@ -64,7 +72,8 @@ try {
     state.products.push({id:'product-fixture',title:'Sterownik testowy 1234567',price:'100',stock:1,stockUnit:'UNIT',categoryId:'123',parameterValues:{condition:'used'},photoNames:[file.name],shippingRateId:'shipping',returnPolicyId:'return',impliedWarrantyId:'warranty',descriptionText:'Sterownik uzywany',marketedBeforeGPSRObligation:true,betaComment:'Komentarz klienta'});
     renderProducts();
   });
-  await page.evaluate(()=>publishProduct('product-fixture'));
+  await page.locator('[data-publish-product-id="product-fixture"]').click();
+  await page.waitForFunction(()=>state.products[0].allegroOfferId);
   if(!published.length)console.error(JSON.stringify({requests,diagnostic:await page.evaluate(()=>({products:state.products,status:document.getElementById('betaStatus')?.textContent}))},null,2));
   assert.equal(published.length,1,'A deliberate publish uses the existing real Allegro flow');
   const offer=JSON.parse(Buffer.from(published[0].offerBase64,'base64').toString('utf8'));
@@ -85,6 +94,16 @@ try {
   assert.equal(await page.evaluate(()=>state.products[0].allegroOfferId),'123456789','The published offer identifier survives recovery');
   assert.equal(await page.evaluate(()=>state.products[0].betaComment),'Komentarz klienta');
   assert.equal(await page.evaluate(()=>state.localPhotosByName.size),1,'Photos survive recovery');
+  const nativeId=await page.evaluate(()=>{state.allegroConnected=true;const item={...structuredClone(state.products[0]),id:crypto.randomUUID(),allegroOfferId:undefined,publishStatus:undefined,ovokoListing:{enabled:false,target:'allegro',price:'120',stockMode:'shared',categoryId:'',vehicleId:'',vehicleName:''}};state.products.push(item);renderProducts();return item.id;});
+  await page.locator(`[data-ovoko-product-id="${nativeId}"][data-ovoko-target="ovoko"]`).click();
+  await page.waitForFunction(id=>state.products.find(p=>p.id===id)?.ovokoResult?.done,nativeId);
+  assert.equal(published.length,1,'Ovoko-only never creates an Allegro offer');
+  const nativeWrites=requests.filter(r=>r.path==='/api/ovoko/workspace-native').length;
+  await page.evaluate(id=>publishProduct(id,'ovoko'),nativeId);assert.equal(requests.filter(r=>r.path==='/api/ovoko/workspace-native').length,nativeWrites,'A completed native publication is not repeated');
+  const bothId=await page.evaluate(()=>{const item={...structuredClone(state.products[0]),id:crypto.randomUUID(),allegroOfferId:undefined,publishStatus:undefined,ovokoListing:{enabled:false,target:'allegro',price:'125',stockMode:'shared',categoryId:'',vehicleId:'',vehicleName:''}};state.products.push(item);renderProducts();return item.id;});
+  await page.locator(`[data-ovoko-product-id="${bothId}"][data-ovoko-target="both"]`).click();
+  await page.waitForFunction(id=>state.products.find(p=>p.id===id)?.ovokoResult?.done,bothId);
+  assert.equal(published.length,2,'Both uses one additional Allegro publication and the owned-offer Ovoko flow');
   const appPage=await context.newPage();
   appPage.on('pageerror',error=>errors.push(error.message));
   await appPage.goto(`${base}#owner=${owner}&release=1&mode=phone`);
@@ -92,9 +111,22 @@ try {
   assert.ok(await appPage.locator('#betaSessionsDialog').isVisible());
   await appPage.waitForFunction(()=>document.getElementById('betaMobileSession').options.length===1);
   assert.equal(await appPage.locator('#betaMobileSession').inputValue(),phone.id);
+  const navigation=appPage.waitForNavigation();await appPage.locator('#betaMobileNewWorkspace').click();await navigation;
+  await appPage.waitForFunction(()=>BetaWorkflow.canEdit()&&window.BetaPhoneWorkspace);
+  await appPage.keyboard.press('Escape');
+  const chronological=await appPage.evaluate(async sessionId=>{
+    const groups=[],names=[];for(let p=0;p<3;p++){const id=crypto.randomUUID(),photoNames=[];for(let n=0;n<20;n++){const name=`WYST_${id}_${crypto.randomUUID()}.png`;names.push(name);photoNames.push(name);}groups.push({id,comment:'Aukcja '+p,photoNames,expectedPhotos:[...photoNames]});}
+    for(const name of [...names].reverse()){const file=new File(['image'],name,{type:'image/png'});state.localPhotosByName.set(name,{name,file,url:URL.createObjectURL(file)});}
+    await BetaWorkflow.importCapture(sessionId,groups);return{names,ids:groups.map(g=>g.id)};
+  },phone.id);
+  assert.deepEqual(await appPage.evaluate(()=>[...state.localPhotosByName.keys()]),chronological.names,'Random UUID filenames are ordered by the capture manifest, not lexical order');
+  await appPage.evaluate(id=>editProduct(id),chronological.ids[2]);
+  assert.ok(await appPage.locator('#photoGrid').evaluate(node=>node.scrollTop)>0,'Selecting a later auction scrolls the thumbnail list to its photo');
+  await appPage.evaluate(()=>BetaWorkflow.save());await appPage.reload();await appPage.waitForFunction(()=>BetaWorkflow.canEdit()&&state.localPhotosByName.size===60);
+  assert.deepEqual(await appPage.evaluate(()=>[...state.localPhotosByName.keys()]),chronological.names,'Photo order survives IndexedDB key sorting on reload');
   assert.ok(requests.some(r=>r.path==='/api/listing-tools/status'),'Released clients use the customer endpoint');
   await mkdir(new URL('../outputs/listing-tools/',import.meta.url),{recursive:true});
   await appPage.screenshot({path:fileURLToPath(new URL('../outputs/listing-tools/app-sessions.png',import.meta.url))});
   assert.deepEqual(errors,[]);
-  console.log('Listing tools: customer modes, deliberate Allegro publish, repeat guard, photo/comment/offer ID recovery and stable/Beta isolation passed. External APIs mocked.');
+  console.log('Listing tools: one mode choice, UI-triggered Allegro/Ovoko/both, no repeat or accidental Allegro offer in Ovoko-only, chronological phone photos, thumbnail reveal, order recovery and stable/Beta isolation passed. External APIs mocked.');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
