@@ -2,7 +2,7 @@ import { accountContext, accountAccess, type AccountEnv } from "./account-api";
 import { betaSuggest } from "./beta-ai";
 import { labelImage, labelRequest, labelResult } from "./label-ocr";
 
-export type BetaEnv = AccountEnv & { BETA_ENABLED?: string; LISTING_TOOLS_ENABLED?: string; BETA_AI_ENABLED?: string; BETA_AI_MODEL?:string; OPENAI_API_KEY?: string };
+export type BetaEnv = AccountEnv & { BETA_ENABLED?: string; LISTING_TOOLS_ENABLED?: string; BETA_AI_ENABLED?: string; BETA_AI_MODEL?:string; BETA_OCR_MODEL?:string; OPENAI_API_KEY?: string };
 const limits = new Map<string, number[]>();
 async function providerFailure(response: Response, stage: string) {
   const knownCodes = new Set(["invalid_api_key", "insufficient_permissions", "model_not_found", "insufficient_quota", "billing_hard_limit_reached", "billing_not_active", "rate_limit_exceeded", "invalid_json_schema", "unsupported_parameter", "unsupported_value"]);
@@ -62,7 +62,7 @@ export async function handleBetaApi(request: Request, env: BetaEnv) {
     if (path === "/ocr") {
       if (!request.headers.get("Content-Type")?.startsWith("application/json")) return reply({ message: "Wyslij jedno zdjecie jako JSON." }, 400);
       const image = labelImage(JSON.parse(new TextDecoder().decode(await boundedBody(request, 4 * 1024 * 1024 + 128))));
-      const model = env.BETA_AI_MODEL || "gpt-4.1-mini";
+      const model = env.BETA_OCR_MODEL || "gpt-4.1-mini";
       const response = await fetch("https://api.openai.com/v1/responses", { method: "POST", redirect: "manual", headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" }, body: JSON.stringify(labelRequest(image, model)), signal: AbortSignal.timeout(60000) });
       if (!response.ok) return reply(await providerFailure(response, "odczyt etykiety"), response.status === 429 ? 429 : 502);
       const data = JSON.parse(new TextDecoder().decode(await boundedBody(response, 32768)));

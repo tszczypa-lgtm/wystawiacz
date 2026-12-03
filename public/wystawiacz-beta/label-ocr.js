@@ -20,6 +20,11 @@
     const message = document.createElement("p");
     message.textContent = data.numbers.length ? "Odczyt ze zdjecia - sprawdz oznaczenia przed zatwierdzeniem. To nie jest potwierdzenie zgodnosci z autem." : "Nie odczytano numeru. Wybierz ostre zdjecie etykiety i sprobuj ponownie.";
     container.append(message);
+    if(context.photo){
+      const source=document.createElement("p");source.textContent=`Analizowane zdjecie: ${context.photo.name}`;container.append(source);
+      if(context.photo.url?.startsWith("blob:")||context.photo.url?.startsWith("data:image/")){const thumbnail=document.createElement("img");thumbnail.src=context.photo.url;thumbnail.alt="Fotografia uzyta do tego odczytu";thumbnail.width=160;thumbnail.height=120;thumbnail.style.objectFit="contain";container.append(thumbnail);}
+    }
+    if(data.lines?.length){const details=document.createElement("details"),summary=document.createElement("summary"),lines=document.createElement("pre");summary.textContent="Odczytane wiersze etykiety";lines.textContent=data.lines.join("\n");lines.style.whiteSpace="pre-wrap";details.append(summary,lines);container.append(details);}
     if (context.currentNumber && !data.numbers.some(item => compact(item.number) === compact(context.currentNumber))) {
       const warning = document.createElement("p"); warning.className = "error"; warning.textContent = `Konflikt: wpisany numer ${context.currentNumber} nie zostal potwierdzony na zdjeciu. Niczego nie zmieniono.`; container.append(warning);
     }
@@ -27,12 +32,12 @@
     for (const item of data.numbers) {
       const row = document.createElement("div"); row.className = "beta-actions";
       const number = document.createElement("strong"); number.textContent = item.number;
-      const label = document.createElement("small"); label.textContent = `${{ oem: "OEM", supplier: "Numer producenta podzespolu", unknown: "Rodzaj niepotwierdzony" }[item.kind]} - ${item.legibility === "clear" ? "czytelny odczyt" : "niepewny odczyt, sprawdz znaki"}`;
+      const label = document.createElement("small"); label.textContent = `${{ oem: "Propozycja OEM", supplier: "Numer producenta podzespolu", unknown: "Rodzaj niepotwierdzony" }[item.kind]} - ${item.legibility === "clear" ? "odczyt AI, porownaj z etykieta" : "niepewny odczyt, sprawdz znaki"}`;
       const use = document.createElement("button"); use.type = "button"; use.textContent = "Uzyj numeru";
       const search = document.createElement("button"); search.type = "button"; search.textContent = "Uzyj i uzupelnij AI";
       const apply = async enrich => {
         if (!context.valid()) return;
-        if (item.legibility !== "clear" && !confirm(`Odczyt ${item.number} jest niepewny. Porownales wszystkie znaki z etykieta i chcesz uzyc tego numeru?`)) return;
+        if ((item.legibility !== "clear" || item.kind === "unknown") && !confirm(`Odczyt ${item.number} lub rodzaj numeru jest niepotwierdzony. Porownales wszystkie znaki z etykieta i chcesz uzyc tego numeru?`)) return;
         if (context.currentNumber && item.number !== context.currentNumber && !confirm(`Zastapic wpisany numer ${context.currentNumber} numerem ${item.number}?`)) return;
         await context.apply(item.number, enrich);
         container.hidden = true;

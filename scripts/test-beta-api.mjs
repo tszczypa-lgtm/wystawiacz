@@ -14,6 +14,16 @@ function load(file) {
   return module.exports;
 }
 const { handleBetaApi } = load(path.join(root, "lib/beta-api.ts"));
+const { labelResult } = load(path.join(root, "lib/label-ocr.ts"));
+const parsedLabel=value=>labelResult({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify(value)}]}]});
+const grounded=parsedLabel({lines:["0 261 201 110","S118731201 A 1663000880","DV4T-15K866-BJ"],numbers:[
+ {number:"0 261 201 110",lineIndex:0,kind:"supplier",legibility:"clear"},
+ {number:"0261201110",lineIndex:0,kind:"supplier",legibility:"clear"},
+ {number:"A1669000518",lineIndex:0,kind:"oem",legibility:"clear"},
+ {number:"S118731201 A 1663000880",lineIndex:1,kind:"unknown",legibility:"clear"},
+ {number:"DV4T15K866BJ",lineIndex:2,kind:"oem",legibility:"clear"}
+],warnings:[]});
+assert.deepEqual(grounded.numbers.map(item=>item.number),["0 261 201 110"],"Reject ungrounded/joined numbers and merge whitespace variants without changing visible formatting");
 const originalFetch = globalThis.fetch;
 let admin = true, suspended = false, entitled = false, user = 1, calls = [], invalid = false, providerError = null, queued = false, customProposal = null;
 const proposal = () => ({partName:"Pompa ABS",partNumber:"1234567",side:null,conditionNotes:null,pricePLN:invalid?"-10":"200",location:"B3",description:null,vehicleId:null,categoryId:null,parameters:[],evidence:["partName","partNumber","pricePLN","location"].map(field=>({field,source:"comment",detail:"Komentarz sprzedawcy",url:null})),warnings:["Sprawdz numer czesci"],questions:[]});
@@ -37,7 +47,7 @@ globalThis.fetch = async (input, options = {}) => {
     if (inputBody.text?.format?.name === "part_label") {
       assert.equal(inputBody.store, false); assert.equal(inputBody.input[0].content[1].detail, "high");
       assert.equal(inputBody.tools, undefined, "OCR only reads the label, never web instructions");
-      return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify({numbers:[{number:"DV4T-15K866-BJ",kind:"oem",legibility:"clear"},{number:"A1669000518",kind:"unknown",legibility:"uncertain"}],warnings:["Sprawdz koncowke."]})}]}]});
+      return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify({lines:["DV4T-15K866-BJ","A1669000518"],numbers:[{number:"DV4T-15K866-BJ",lineIndex:0,kind:"oem",legibility:"clear"},{number:"A1669000518",lineIndex:1,kind:"unknown",legibility:"uncertain"}],warnings:["Sprawdz koncowke."]})}]}]});
     }
     assert.equal(inputBody.model,"gpt-6.2-astra");assert.equal(inputBody.reasoning.effort,"high");
     assert.equal(inputBody.background,true);assert.equal(inputBody.store,true);assert.equal(inputBody.text.format.strict,true);

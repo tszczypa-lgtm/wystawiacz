@@ -119,6 +119,8 @@ let categoryParents = [];
 let activeProductId = "";
 let previewPhotoName = "";
 let categoryLocked = false;
+let categorySelection = { mode: "auto", query: "" };
+let categoryLookupVersion = 0, categoryDetailsVersion = 0;
 let allegroManufacturerOptions = [];
 const selectedProductIds = new Set();
 const afterProductInputs = [...document.querySelectorAll('input[name="afterProduct"]')];
@@ -479,14 +481,14 @@ function updatePartNumberHint() {
 
 categorySearchButton.addEventListener("click", () => {
   categoryLocked = false;
-  loadAllegroCategory(categorySearchInput.value.trim() || titleInput.value.trim());
+  loadAllegroCategory(categorySearchInput.value.trim() || titleInput.value.trim(), { manual: true });
 });
 
 categorySearchInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") {
     event.preventDefault();
     categoryLocked = false;
-    loadAllegroCategory(categorySearchInput.value.trim());
+    loadAllegroCategory(categorySearchInput.value.trim() || titleInput.value.trim(), { manual: true });
   }
 });
 
@@ -504,6 +506,7 @@ categoryBackButton.addEventListener("click", () => {
 });
 
 categoryInput.addEventListener("change", () => {
+  clearTimeout(categoryLookupTimer); categoryLookupVersion++;
   const selected = categoryInput.options[categoryInput.selectedIndex];
   state.categoryId = categoryInput.value;
   categoryStatus.textContent = state.categoryId
@@ -512,6 +515,7 @@ categoryInput.addEventListener("change", () => {
   if (selected?.dataset.source === "local") state.categoryId = "";
   if (state.categoryId) {
     categoryLocked = true;
+    categorySelection = { mode: "manual", query: "" };
     loadCategoryDetails(state.categoryId);
   }
 });
@@ -870,6 +874,7 @@ function resetForm() {
   state.descriptionManuallyEdited = false;
   descriptionTextInput.value = "";
   categoryLocked = false;
+  categorySelection = { mode: "auto", query: "" }; categoryLookupVersion++; categoryDetailsVersion++;
   delete categoryInput.dataset.edited;
   priceInput.value = "";
   stockInput.value = "1";
@@ -908,17 +913,22 @@ function detectProductDetails() {
 
 function scheduleAllegroCategoryLookup() {
   clearTimeout(categoryLookupTimer);
-  if (categoryLocked || !state.allegroConnected || titleInput.value.trim().length < 3) return;
-  categoryLookupTimer = setTimeout(() => loadAllegroCategory(titleInput.value.trim()), 450);
+  categoryLookupVersion++;
+  if (categoryLocked || window.BetaAIFilling || !state.allegroConnected || titleInput.value.trim().length < 3) return;
+  categoryLookupTimer = setTimeout(() => loadAllegroCategory(titleInput.value.trim()), 800);
 }
 
-async function loadAllegroCategory(phrase) {
+async function loadAllegroCategory(phrase, options = {}) {
   const title = phrase || titleInput.value.trim();
-  if (!state.allegroConnected || title.length < 3) return;
+  if (!state.allegroConnected || title.length < 3 || categoryLocked && state.categoryId && !options.manual) return;
+  clearTimeout(categoryLookupTimer);
+  const version = ++categoryLookupVersion, productId = activeProductId;
+  const current = () => version === categoryLookupVersion && productId === activeProductId;
 
   categoryStatus.textContent = "Pobieramy kategorię z Allegro...";
   try {
     const result = await apiRequest(`/api/matching-categories?name=${encodeURIComponent(title)}`);
+    if (!current()) return;
     const matchingCategories = result.matchingCategories || [];
     if (!matchingCategories.length) {
       state.categoryId = "";
@@ -930,11 +940,13 @@ async function loadAllegroCategory(phrase) {
       .join("");
     state.categoryId = matchingCategories[0].id;
     categoryInput.value = state.categoryId;
-    categoryLocked = true;
+    categoryLocked = options.manual === true;
+    categorySelection = { mode: categoryLocked ? "manual" : "auto", query: title };
     categoryStatus.textContent = `${matchingCategories.length} kategorii z Allegro · wybierz właściwą z listy`;
     enrichCategoryOptionsWithPaths(matchingCategories);
     await loadCategoryDetails(state.categoryId);
   } catch (error) {
+    if (!current()) return;
     state.categoryId = "";
     categoryStatus.textContent = `Nie udało się pobrać kategorii z Allegro: ${error.message}`;
   }
@@ -989,24 +1001,30 @@ async function loadCategoryLevel(parentId = "") {
 }
 
 function selectCategory(id, name) {
+  clearTimeout(categoryLookupTimer); categoryLookupVersion++;
   categoryInput.innerHTML = `<option value="${escapeHtml(id)}">${escapeHtml(name)}</option>`;
   categoryInput.value = id;
   state.categoryId = id;
   categoryLocked = true;
+  categorySelection = { mode: "manual", query: "" };
   categoryStatus.textContent = `Wybrana kategoria Allegro · ID: ${id}`;
   loadCategoryDetails(id);
 }
 
 async function loadCategoryDetails(id) {
   if (!id || !state.allegroConnected) return;
+  const version = ++categoryDetailsVersion, productId = activeProductId;
+  const current = () => version === categoryDetailsVersion && productId === activeProductId && state.categoryId === id;
   let path = "";
   try {
     const pathResult = await apiRequest(`/api/category-path?id=${encodeURIComponent(id)}`);
+    if (!current()) return;
     path = (pathResult.categories || []).map((category) => fixEncoding(category.name)).join(" > ");
     const option = categoryInput.options[categoryInput.selectedIndex];
     if (option && path) option.textContent = path;
     categoryStatus.textContent = `${path || "Wybrana kategoria"} · ID: ${id}`;
   } catch (error) {
+    if (!current()) return;
     categoryStatus.textContent = `Wybrana kategoria · ID: ${id}. Nie udało się pobrać ścieżki: ${error.message}`;
   }
 
@@ -1015,6 +1033,7 @@ async function loadCategoryDetails(id) {
   parametersGrid.innerHTML = "";
   try {
     const parameterResult = await apiRequest(`/api/category-parameters/${encodeURIComponent(id)}`);
+    if (!current()) return;
     state.requiredParameters = (parameterResult.parameters || []).filter((parameter) => {
       const name = normalizeText(parameter.name);
       return parameter.required
@@ -1048,6 +1067,7 @@ async function loadCategoryDetails(id) {
       parametersStatus.textContent = "Allegro nie zwróciło obowiązkowych parametrów dla tej kategorii.";
     }
   } catch (error) {
+    if (!current()) return;
     state.requiredParameters = [];
     parametersPanel.classList.remove("hidden");
     parametersStatus.textContent = `Nie udało się pobrać parametrów: ${error.message}`;
@@ -2458,6 +2478,7 @@ function editProduct(id) {
     return;
   }
   ownOffers.clear();
+  clearTimeout(categoryLookupTimer); categoryLookupVersion++; categoryDetailsVersion++;
   activeProductId = id;
   partNumber.value = product.enteredPartNumber || "";
   titleInput.value = product.title || "";
@@ -2465,7 +2486,8 @@ function editProduct(id) {
   categoryInput.value = product.categoryId || "";
   state.categoryId = product.categoryId || "";
   catalogLink.restore(product.catalogProduct, product.catalogLinkRequested ?? Boolean(product.catalogProduct));
-  categoryLocked = Boolean(state.categoryId);
+  categorySelection = product.categorySelection?.mode === "auto" ? { mode: "auto", query: product.categorySelection.query || "" } : { mode: state.categoryId ? "manual" : "auto", query: "" };
+  categoryLocked = Boolean(state.categoryId) && categorySelection.mode === "manual";
   state.parameterValues = { ...(product.parameterValues || {}) };
   categoryStatus.textContent = product.categoryId ? `Wybrana kategoria Allegro · ID: ${product.categoryId}` : "Wybierz kategorię Allegro";
   priceInput.value = product.price || "";
@@ -2536,6 +2558,7 @@ function getFormProduct(id) {
   product.brand = getPreferredManufacturer();
   product.category = categoryInput.options[categoryInput.selectedIndex]?.textContent || "";
   product.categoryId = state.categoryId;
+  product.categorySelection = { ...categorySelection };
   product.categoryPath = product.category;
   product.parameterValues = { ...state.parameterValues };
   product.price = priceInput.value.trim();
