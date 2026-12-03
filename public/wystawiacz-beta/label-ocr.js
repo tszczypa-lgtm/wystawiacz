@@ -1,0 +1,46 @@
+(function () {
+  async function imageData(file) {
+    const prepared = window.PhotoUpload ? await window.PhotoUpload.prepare(file) : file;
+    const url = URL.createObjectURL(prepared), image = new Image();
+    try {
+      await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = () => reject(Error("Nie odczytano fotografii. Wybierz JPEG, PNG lub WebP.")); image.src = url; });
+      if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth * image.naturalHeight > 80000000) throw Error("Nieprawidlowy lub zbyt duzy obraz.");
+      const scale = Math.min(1, 2400 / Math.max(image.naturalWidth, image.naturalHeight));
+      const canvas = document.createElement("canvas"); canvas.width = Math.round(image.naturalWidth * scale); canvas.height = Math.round(image.naturalHeight * scale);
+      const ctx = canvas.getContext("2d"); if (!ctx) throw Error("Przegladarka nie przygotowala zdjecia.");
+      ctx.fillStyle = "white"; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const data = canvas.toDataURL("image/jpeg", 0.94);
+      if (!data.startsWith("data:image/jpeg;base64,") || data.length > 4 * 1024 * 1024) throw Error("Zdjecie etykiety jest zbyt duze. Wybierz blizsze ujecie samej etykiety.");
+      return data;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  const compact = value => String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  function show(container, data, context) {
+    container.replaceChildren(); container.hidden = false;
+    const message = document.createElement("p");
+    message.textContent = data.numbers.length ? "Odczyt ze zdjecia - sprawdz oznaczenia przed zatwierdzeniem. To nie jest potwierdzenie zgodnosci z autem." : "Nie odczytano numeru. Wybierz ostre zdjecie etykiety i sprobuj ponownie.";
+    container.append(message);
+    if (context.currentNumber && !data.numbers.some(item => compact(item.number) === compact(context.currentNumber))) {
+      const warning = document.createElement("p"); warning.className = "error"; warning.textContent = `Konflikt: wpisany numer ${context.currentNumber} nie zostal potwierdzony na zdjeciu. Niczego nie zmieniono.`; container.append(warning);
+    }
+    for (const warning of data.warnings) { const node = document.createElement("p"); node.textContent = warning; container.append(node); }
+    for (const item of data.numbers) {
+      const row = document.createElement("div"); row.className = "beta-actions";
+      const number = document.createElement("strong"); number.textContent = item.number;
+      const label = document.createElement("small"); label.textContent = `${{ oem: "OEM", supplier: "Numer producenta podzespolu", unknown: "Rodzaj niepotwierdzony" }[item.kind]} - ${item.legibility === "clear" ? "czytelny odczyt" : "niepewny odczyt, sprawdz znaki"}`;
+      const use = document.createElement("button"); use.type = "button"; use.textContent = "Uzyj numeru";
+      const search = document.createElement("button"); search.type = "button"; search.textContent = "Uzyj i uzupelnij AI";
+      const apply = async enrich => {
+        if (!context.valid()) return;
+        if (item.legibility !== "clear" && !confirm(`Odczyt ${item.number} jest niepewny. Porownales wszystkie znaki z etykieta i chcesz uzyc tego numeru?`)) return;
+        if (context.currentNumber && item.number !== context.currentNumber && !confirm(`Zastapic wpisany numer ${context.currentNumber} numerem ${item.number}?`)) return;
+        await context.apply(item.number, enrich);
+        container.hidden = true;
+      };
+      use.onclick = () => void apply(false); search.onclick = () => void apply(true);
+      row.append(number, label, use, search); container.append(row);
+    }
+    const close = document.createElement("button"); close.type = "button"; close.textContent = "Zamknij odczyt"; close.onclick = () => { container.hidden = true; }; container.append(close);
+  }
+  window.LabelOCR = { imageData, show };
+})();

@@ -10,6 +10,7 @@ let aiCalls = 0, aiFailure = false, advancedAI = false, pendingAI = false, holdA
 const aiFailureComments = new Set();
 const aiPayloads=[];
 let captureFixture;
+let ocrFixture = [];
 const phoneVoice=Buffer.from("phone voice"),phoneVoiceHash=Buffer.from(await crypto.subtle.digest("SHA-256",phoneVoice)).toString("hex");
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://fixture").pathname;
@@ -28,11 +29,16 @@ const server = createServer(async (req, res) => {
     if(path.endsWith("/category-path")){res.end(JSON.stringify({categories:[{id:"123",name:"Moduly PDC"}]}));return;}
     if(path.endsWith("/category-parameters/123")){res.end(JSON.stringify({parameters:[{id:"fixture-side",name:"Strona",type:"dictionary",required:true,dictionary:[{id:"left",value:"lewa"}]}]}));return;}
     if (path === "/api/beta/transcribe") { aiCalls++; res.end(JSON.stringify({ text: "Pompa ABS 1234567 cena 200 zl, regal B3." })); return; }
+    if (path === "/api/beta/ocr") {
+      let raw="";for await(const chunk of req)raw+=chunk;
+      assert.match(JSON.parse(raw).image,/^data:image\/jpeg;base64,/);
+      res.end(JSON.stringify({model:"fixture-vision",numbers:ocrFixture,warnings:[]}));return;
+    }
     if (path === "/api/beta/suggest") {
       let body="";for await(const chunk of req)body+=chunk;const payload=JSON.parse(body);aiPayloads.push(payload);
       aiCalls++; if (aiFailure || aiFailureComments.has(payload.comment)) { res.statusCode = 502; res.end(JSON.stringify({ message: "OpenAI odrzucilo klucz API. Sprawdz sekret OPENAI_API_KEY. [pola; HTTP 401; invalid_api_key] Dane aukcji pozostaly bez zmian." })); return; }
       if(holdAI||pendingAI&&!payload.job){res.end(JSON.stringify({pending:true,job:"fixture-job",retryAfter:3}));return;}
-      res.end(JSON.stringify({model:"fixture-model", proposal: { title:advancedAI?`Modul PDC ${payload.context.memory.permanent.includes("TESTOWY")?"TESTOWY ":""}DV4T-15K866-BJ`:null, partName: "Pompa ABS", partNumber: advancedAI?"DV4T-15K866-BJ":"1234567", side: "lewy przod", conditionNotes: "Pekniety uchwyt, nie sprawdzono dzialania.", pricePLN: "200", location: "B3", warnings: ["Sprawdz numer"],...(advancedAI?{description:"Modul PDC. Uchwyt uszkodzony.",vehicleId:"car-fixture",parameters:[{id:"fixture-side",values:[],valueIds:["left"]},{id:"fixture-number",values:["AI-BAD"],valueIds:[]}],evidence:[{field:"description",source:"web",detail:"Pelny numer",url:"https://example.com/part"}],questions:["Czy sprawdzono dzialanie?"],memorySuggestions:[{scope:"today",text:"Dzisiaj wystawiamy uzywane.",quote:"Dzisiaj wystawiamy uzywane."}]}:{}) } })); return;
+      res.end(JSON.stringify({model:"fixture-model", proposal: { title:advancedAI?`Modul PDC ${payload.context.memory.permanent.includes("TESTOWY")?"TESTOWY ":""}DV4T-15K866-BJ`:null, partName: "Pompa ABS", partNumber: ocrFixture.length?payload.context.current.partNumber:advancedAI?"DV4T-15K866-BJ":"1234567", side: "lewy przod", conditionNotes: "Pekniety uchwyt, nie sprawdzono dzialania.", pricePLN: "200", location: "B3", warnings: ["Sprawdz numer"],...(advancedAI?{description:"Modul PDC. Uchwyt uszkodzony.",vehicleId:"car-fixture",parameters:[{id:"fixture-side",values:[],valueIds:["left"]},{id:"fixture-number",values:["AI-BAD"],valueIds:[]}],evidence:[{field:"description",source:"web",detail:"Pelny numer",url:"https://example.com/part"}],questions:["Czy sprawdzono dzialanie?"],memorySuggestions:[{scope:"today",text:"Dzisiaj wystawiamy uzywane.",quote:"Dzisiaj wystawiamy uzywane."}]}:{}) } })); return;
     }
     if (path === "/api/allegro/health") { res.end(JSON.stringify({ connected: false })); return; }
     res.statusCode = 409; res.end(JSON.stringify({ message: "Fixture: brak polaczenia" })); return;
@@ -204,7 +210,57 @@ try {
   assert.ok(await layoutPage.locator("#betaSessionsDialog").evaluate(node=>node.scrollWidth<=node.clientWidth));
   await layoutPage.screenshot({path:fileURLToPath(new URL("../outputs/beta-preview/current-session-mobile.png",import.meta.url))});
   assert.deepEqual(layoutErrors,[],"Modal layout has no runtime errors");
+  ocrFixture=[{number:"DV4T-15K866-BJ",kind:"oem",legibility:"clear"},{number:"DV4T-15K866-B8",kind:"unknown",legibility:"uncertain"}];
+  await layoutPage.evaluate(()=>{
+    for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+    const photo=[...state.localPhotosByName.values()].find(photo=>photo.file);
+    const product=state.products.find(product=>product.photoNames?.includes(photo.name));
+    editProduct(product.id);partNumber.value="KEEP-123";photo.file=new File([photo.file],photo.name,{type:photo.file.type});
+    document.getElementById("betaConsent").checked=true;
+    window.BetaStorage.setItem("label-ocr-consent","true");window.BetaWorkflow.refresh();
+  });
+  const originalImage = await layoutPage.evaluate(()=>state.localPhotosByName.get(previewPhotoName).file.size);
+  assert.equal(await layoutPage.locator("#betaReadLabel").count(),0,"OCR has no second visible action");
+  assert.equal(await layoutPage.locator("#betaSuggest").textContent(),"Wype\u0142nij AI");
+  await layoutPage.locator("#betaSuggest").click();
+  await layoutPage.locator("#betaLabelResult").waitFor({state:"visible"});
+  await layoutPage.waitForFunction(()=>!document.getElementById("betaSuggest").disabled);
+  assert.equal(await layoutPage.locator("#partNumber").inputValue(),"KEEP-123","OCR never silently changes existing number");
+  assert.match(await layoutPage.locator("#betaLabelResult").textContent(),/Konflikt/);
+  layoutPage.once("dialog",dialog=>dialog.dismiss());
+  await layoutPage.locator("#betaLabelResult").getByRole("button",{name:"Uzyj numeru",exact:true}).first().click();
+  assert.equal(await layoutPage.locator("#partNumber").inputValue(),"KEEP-123","Rejecting replacement retains manual number");
+  layoutPage.once("dialog",dialog=>dialog.accept());
+  await layoutPage.locator("#betaLabelResult").getByRole("button",{name:"Uzyj numeru",exact:true}).first().click();
+  assert.equal(await layoutPage.locator("#partNumber").inputValue(),"DV4T-15K866-BJ");
+  assert.equal(await layoutPage.evaluate(()=>state.localPhotosByName.get(previewPhotoName).file.size),originalImage,"OCR leaves original image intact");
+  assert.ok(await layoutPage.evaluate(()=>state.products.find(p=>p.id===activeProductId).betaLabelOCR.photoName));
+  await layoutPage.locator("#betaComment").fill("");
+  await layoutPage.evaluate(()=>{partNumber.value="";BetaWorkflow.refresh();});
+  const cachedOCR=requests.filter(item=>item.path==="/api/beta/ocr").length;
+  await layoutPage.locator("#betaSuggest").click();
+  await layoutPage.locator("#betaLabelResult").waitFor({state:"visible"});
+  await layoutPage.waitForFunction(()=>!document.getElementById("betaSuggest").disabled);
+  assert.equal(requests.filter(item=>item.path==="/api/beta/ocr").length,cachedOCR,"The same photo reuses its OCR result");
+  layoutPage.once("dialog",dialog=>dialog.dismiss());
+  await layoutPage.locator("#betaLabelResult").getByRole("button",{name:"Uzyj numeru",exact:true}).nth(1).click();
+  assert.equal(await layoutPage.locator("#partNumber").inputValue(),"","Uncertain OCR requires explicit acknowledgement");
+  const beforeOCRSearch=aiPayloads.length;
+  await layoutPage.locator("#betaLabelResult").getByRole("button",{name:"Uzyj i uzupelnij AI",exact:true}).first().click();
+  await layoutPage.waitForFunction(()=>!document.getElementById("betaSuggest").disabled);
+  assert.ok(aiPayloads.length>beforeOCRSearch,"Approved OCR number can start existing AI/search flow without a comment");
+  assert.equal(aiPayloads.at(-1).context.current.partNumber,"DV4T-15K866-BJ");
+  assert.equal(await layoutPage.locator("#partNumber").inputValue(),"DV4T-15K866-BJ","Search cannot overwrite the approved number");
+  ocrFixture=[{number:"DV4T-15K866-BJ",kind:"oem",legibility:"clear"}];
+  await layoutPage.evaluate(()=>{partNumber.value="";const photo=state.localPhotosByName.get(previewPhotoName);photo.file=new File([photo.file],photo.name,{type:photo.file.type});BetaWorkflow.refresh();});
+  const beforeOneClick=aiPayloads.length;
+  await layoutPage.locator("#betaSuggest").click();await layoutPage.waitForFunction(()=>!document.getElementById("betaSuggest").disabled);
+  assert.ok(aiPayloads.length>beforeOneClick,"One click performs OCR then the existing assistant");
+  assert.equal(await layoutPage.locator("#partNumber").inputValue(),"DV4T-15K866-BJ","Clear unambiguous OCR fills the empty number with full suffix");
+  await layoutPage.locator(".beta-comment-panel").screenshot({path:fileURLToPath(new URL("../outputs/beta-preview/label-ocr.png",import.meta.url))});
+  assert.deepEqual(layoutErrors,[]);
   await layoutContext.close();
+  ocrFixture=[];
   captureFixture=undefined;
   aiCalls=0;aiPayloads.length=0;requests.length=0;
   // Exercise the underlying workflow separately from the modal presentation tested above.

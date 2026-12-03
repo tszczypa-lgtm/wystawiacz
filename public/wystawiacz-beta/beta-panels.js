@@ -11,10 +11,11 @@
   comment.className = "beta-comment-panel";
   comment.setAttribute("aria-label", "Komentarz do aukcji");
   comment.append(el("betaCurrent"), document.querySelector(".beta-comment-row"), el("betaStatus"));
-  el("betaSuggest").textContent = "Uzupelnij z komentarza";
+  el("betaSuggest").textContent = "Wype\u0142nij AI";
+  el("betaSuggest").title = "Sprawdza zdjecie etykiety, komentarz, samochody i dostepne zrodla. Otworz zdjecie etykiety przed analiza.";
   el("betaCancelAI").textContent = "Przerwij";
   comment.querySelector(".beta-comment-row").append(el("betaSuggest"), el("betaCancelAI"));
-  const batchButton=document.createElement("button");batchButton.id="betaSuggestSelected";batchButton.type="button";batchButton.textContent="Uzupelnij zaznaczone z komentarzy";
+  const batchButton=document.createElement("button");batchButton.id="betaSuggestSelected";batchButton.type="button";batchButton.textContent="Wype\u0142nij AI zaznaczone";
   const batchCancel=document.createElement("button");batchCancel.id="betaCancelBatch";batchCancel.type="button";batchCancel.textContent="Przerwij AI";batchCancel.hidden=true;
   const batchStatus=document.createElement("small");batchStatus.id="betaBatchStatus";batchStatus.setAttribute("role","status");
   renderBatchToolbar();

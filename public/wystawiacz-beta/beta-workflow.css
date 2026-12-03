@@ -11,6 +11,10 @@
 .beta-comment-panel .beta-comment-row { flex-wrap: wrap; }
 .beta-comment-panel .beta-comment-row textarea { flex: 1 1 200px; }
 #betaSuggest { padding: 8px 10px; background: #6d28d9; color: white; border-color: #6d28d9; font-size: 12px; }
+#betaLabelResult { min-width: 0; overflow-wrap: anywhere; }
+#betaLabelResult .beta-actions { flex-wrap: wrap; padding: 8px 0; border-top: 1px solid #e2e8f0; }
+#betaLabelResult small { flex-basis: 100%; }
+#betaLabelResult button { padding: 6px 10px; font-size: 12px; }
 #betaCancelAI:disabled { display: none; }
 #betaBatchStatus { flex-basis: 100%; font-size: 12px; line-height: 1.5; }
 .beta-ai-result { display: block; color: #6d28d9; margin: 4px 0; font-size: 11px; overflow-wrap: anywhere; }

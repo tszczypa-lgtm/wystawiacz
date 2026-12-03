@@ -34,6 +34,11 @@ globalThis.fetch = async (input, options = {}) => {
   if (url.pathname.endsWith("/transcriptions")) return Response.json({ text: "Pompa ABS, numer 1234567, cena 200 zl." });
   if(options.method==="POST"){
     const inputBody = JSON.parse(options.body);
+    if (inputBody.text?.format?.name === "part_label") {
+      assert.equal(inputBody.store, false); assert.equal(inputBody.input[0].content[1].detail, "high");
+      assert.equal(inputBody.tools, undefined, "OCR only reads the label, never web instructions");
+      return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify({numbers:[{number:"DV4T-15K866-BJ",kind:"oem",legibility:"clear"},{number:"A1669000518",kind:"unknown",legibility:"uncertain"}],warnings:["Sprawdz koncowke."]})}]}]});
+    }
     assert.equal(inputBody.model,"gpt-6.2-astra");assert.equal(inputBody.reasoning.effort,"high");
     assert.equal(inputBody.background,true);assert.equal(inputBody.store,true);assert.equal(inputBody.text.format.strict,true);
     const context=JSON.parse(inputBody.input);
@@ -156,6 +161,23 @@ try {
   remembered.context.categoryId="456";user++;await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env);
   assert.deepEqual(JSON.parse(JSON.parse(calls.at(-1).options.body).input).context.memory.styleExamples,[],"Server rejects samples of a different category");
   customProposal=null;
+  user++;
+  const image = "data:image/png;base64," + Buffer.from("\x89PNG\r\n\x1a\nfixture", "binary").toString("base64");
+  const label = await handleBetaApi(request("/ocr", "POST", JSON.stringify({image})), env);
+  assert.equal(label.status, 200);
+  const labelData = await label.json();
+  assert.equal(labelData.numbers[0].number, "DV4T-15K866-BJ", "OCR preserves hyphens and suffix");
+  assert.equal(labelData.numbers[1].legibility, "uncertain");
+  const beforeInvalid = calls.length;
+  for (const bad of ["https://private.test/image", "data:image/png;base64,"+Buffer.from("not an image").toString("base64")]) {
+    user++; assert.equal((await handleBetaApi(request("/ocr", "POST", JSON.stringify({image:bad})),env)).status,400);
+  }
+  assert.equal(calls.length, beforeInvalid, "Malformed images and arbitrary URLs never reach provider");
+  user++; assert.equal((await handleBetaApi(request("/ocr", "POST", JSON.stringify({image}), false),env)).status,403);
+  user++; admin=false; assert.equal((await handleBetaApi(request("/ocr", "POST", JSON.stringify({image})),env)).status,403);
+  entitled=false; assert.equal((await handleBetaApi(releasedRequest("/ocr", "POST", JSON.stringify({image})),releasedEnv)).status,403);
+  entitled=true; assert.equal((await handleBetaApi(releasedRequest("/ocr", "POST", JSON.stringify({image})),releasedEnv)).status,200);
+  admin=true;
   assert.ok(calls.every(call => call.url.hostname === "api.openai.com"), "AI has no Allegro or workspace mutation capability");
   console.log("Beta API: admin-only access, kill switches, CSRF, size/rate limits, schema validation, audio and no listing mutations passed. Provider calls mocked.");
 } finally { globalThis.fetch = originalFetch; }

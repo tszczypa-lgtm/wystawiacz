@@ -1,5 +1,6 @@
 import { accountContext, accountAccess, type AccountEnv } from "./account-api";
 import { betaSuggest } from "./beta-ai";
+import { labelImage, labelRequest, labelResult } from "./label-ocr";
 
 export type BetaEnv = AccountEnv & { BETA_ENABLED?: string; LISTING_TOOLS_ENABLED?: string; BETA_AI_ENABLED?: string; BETA_AI_MODEL?:string; OPENAI_API_KEY?: string };
 const limits = new Map<string, number[]>();
@@ -47,7 +48,7 @@ export async function handleBetaApi(request: Request, env: BetaEnv) {
     const access = accountAccess(context.account, env.BILLING_ENFORCED === "true", context.isAdmin);
     const enabled = env.BETA_AI_ENABLED === "true" && Boolean(env.OPENAI_API_KEY);
     if (path === "/status" && request.method === "GET") return reply({ allowed: true, owner: context.user.id, aiEnabled: enabled && (!released || access.allowed), publishing: released && access.allowed });
-    if (!["/suggest", "/transcribe"].includes(path)) return reply({ message: "Nieznana operacja bety." }, 404);
+    if (!["/suggest", "/transcribe", "/ocr"].includes(path)) return reply({ message: "Nieznana operacja bety." }, 404);
     if (request.method !== "POST") return reply({ message: "Nieprawidlowa metoda." }, 405);
     if (request.headers.get("Origin") !== url.origin || (env.APP_ORIGIN && env.APP_ORIGIN !== url.origin)) return reply({ message: "Nieprawidlowe zrodlo." }, 403);
     if (released && !access.allowed) return reply({ message: access.reason }, 403);
@@ -58,6 +59,15 @@ export async function handleBetaApi(request: Request, env: BetaEnv) {
     if (recent.length >= (polling?30:6)) return reply({ message: polling?"Poczekaj przed kolejnym odczytem AI.":"Limit 6 zadan AI na minute. Poczekaj chwile." }, 429);
     if (limits.size > 100) limits.delete(limits.keys().next().value!);
     limits.set(limitKey, [...recent, now]);
+    if (path === "/ocr") {
+      if (!request.headers.get("Content-Type")?.startsWith("application/json")) return reply({ message: "Wyslij jedno zdjecie jako JSON." }, 400);
+      const image = labelImage(JSON.parse(new TextDecoder().decode(await boundedBody(request, 4 * 1024 * 1024 + 128))));
+      const model = env.BETA_AI_MODEL || "gpt-4.1-mini";
+      const response = await fetch("https://api.openai.com/v1/responses", { method: "POST", redirect: "manual", headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" }, body: JSON.stringify(labelRequest(image, model)), signal: AbortSignal.timeout(60000) });
+      if (!response.ok) return reply(await providerFailure(response, "odczyt etykiety"), response.status === 429 ? 429 : 502);
+      const data = JSON.parse(new TextDecoder().decode(await boundedBody(response, 32768)));
+      return reply({ ...labelResult(data), model });
+    }
     if(path==="/suggest"){
       const result=await betaSuggest(env,context.user.id,suggestInput,(response,stage)=>providerFailure(response,stage));
       return reply(result.data,result.status);
@@ -82,6 +92,7 @@ export async function handleBetaApi(request: Request, env: BetaEnv) {
     }
     return reply({message:"Nie uzyskano wyniku."},502);
   } catch (error) {
+    if(error instanceof Error&&error.message==="image")return reply({message:"Nieprawidlowe zdjecie. Uzyj jednej fotografii JPEG, PNG lub WebP do 3 MB."},400);
     if(error instanceof Error&&error.message==="input")return reply({message:"Nieprawidlowy komentarz lub kontekst. Komentarz: 1-6000 znakow; maksymalnie 100 aut."},400);
     if(error instanceof Error&&error.message==="job")return reply({message:"Zadanie AI wygaslo albo dane zmienily sie od rozpoczecia analizy. Nie uruchomiono nowego platnego zadania.",errorCode:"invalid_job"},409);
     if(error instanceof Error&&["schema","vehicle","category","incomplete","refusal","response"].includes(error.message))return reply({message:"AI nie zwrocilo potwierdzonych, kompletnych danych. Pola pozostaly bez zmian.",errorCode:"invalid_ai_result"},502);
