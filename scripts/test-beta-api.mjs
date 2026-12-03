@@ -161,6 +161,12 @@ try {
   remembered.context.categoryId="456";user++;await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env);
   assert.deepEqual(JSON.parse(JSON.parse(calls.at(-1).options.body).input).context.memory.styleExamples,[],"Server rejects samples of a different category");
   customProposal=null;
+  remembered.context.memory.permanent="To sa uzywane czesci. Nie pisz uzywany w tytule i opisie. Gdy auto nie pasuje do listy, nie wstawiaj jego danych.";
+  user++; await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env);
+  const editorialRequest=JSON.parse(calls.at(-1).options.body);
+  assert.ok(editorialRequest.instructions.includes(remembered.context.memory.permanent),"Approved editorial rules reach the instruction layer, not just untrusted part data");
+  assert.match(editorialRequest.instructions,/stan nadal moze trafic do parametru Stan/);
+  assert.match(editorialRequest.instructions,/vehicleId=null/);
   user++;
   const image = "data:image/png;base64," + Buffer.from("\x89PNG\r\n\x1a\nfixture", "binary").toString("base64");
   const label = await handleBetaApi(request("/ocr", "POST", JSON.stringify({image})), env);

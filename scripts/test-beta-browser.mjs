@@ -11,6 +11,7 @@ const aiFailureComments = new Set();
 const aiPayloads=[];
 let captureFixture;
 let ocrFixture = [];
+let mismatchedVehicle = false;
 const phoneVoice=Buffer.from("phone voice"),phoneVoiceHash=Buffer.from(await crypto.subtle.digest("SHA-256",phoneVoice)).toString("hex");
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://fixture").pathname;
@@ -38,7 +39,7 @@ const server = createServer(async (req, res) => {
       let body="";for await(const chunk of req)body+=chunk;const payload=JSON.parse(body);aiPayloads.push(payload);
       aiCalls++; if (aiFailure || aiFailureComments.has(payload.comment)) { res.statusCode = 502; res.end(JSON.stringify({ message: "OpenAI odrzucilo klucz API. Sprawdz sekret OPENAI_API_KEY. [pola; HTTP 401; invalid_api_key] Dane aukcji pozostaly bez zmian." })); return; }
       if(holdAI||pendingAI&&!payload.job){res.end(JSON.stringify({pending:true,job:"fixture-job",retryAfter:3}));return;}
-      res.end(JSON.stringify({model:"fixture-model", proposal: { title:advancedAI?`Modul PDC ${payload.context.memory.permanent.includes("TESTOWY")?"TESTOWY ":""}DV4T-15K866-BJ`:null, partName: "Pompa ABS", partNumber: ocrFixture.length?payload.context.current.partNumber:advancedAI?"DV4T-15K866-BJ":"1234567", side: "lewy przod", conditionNotes: "Pekniety uchwyt, nie sprawdzono dzialania.", pricePLN: "200", location: "B3", warnings: ["Sprawdz numer"],...(advancedAI?{description:"Modul PDC. Uchwyt uszkodzony.",vehicleId:"car-fixture",parameters:[{id:"fixture-side",values:[],valueIds:["left"]},{id:"fixture-number",values:["AI-BAD"],valueIds:[]}],evidence:[{field:"description",source:"web",detail:"Pelny numer",url:"https://example.com/part"}],questions:["Czy sprawdzono dzialanie?"],memorySuggestions:[{scope:"today",text:"Dzisiaj wystawiamy uzywane.",quote:"Dzisiaj wystawiamy uzywane."}]}:{}) } })); return;
+      res.end(JSON.stringify({model:"fixture-model", proposal: { title:advancedAI?`Modul PDC ${payload.context.memory.permanent.includes("TESTOWY")?"TESTOWY ":""}DV4T-15K866-BJ`:null, partName: "Pompa ABS", partNumber: ocrFixture.length?payload.context.current.partNumber:advancedAI?"DV4T-15K866-BJ":"1234567", side: "lewy przod", conditionNotes: "Pekniety uchwyt, nie sprawdzono dzialania.", pricePLN: "200", location: "B3", warnings: ["Sprawdz numer"],...(advancedAI?{description:"Modul PDC. Uchwyt uszkodzony.",vehicleId:mismatchedVehicle?null:"car-fixture",parameters:[{id:"fixture-side",values:[],valueIds:["left"]},{id:"fixture-number",values:["AI-BAD"],valueIds:[]}],evidence:[{field:"description",source:"web",detail:"Pelny numer",url:"https://example.com/part"}],questions:["Czy sprawdzono dzialanie?"],memorySuggestions:[{scope:"today",text:"Dzisiaj wystawiamy uzywane.",quote:"Dzisiaj wystawiamy uzywane."}]}:{}) } })); return;
     }
     if (path === "/api/allegro/health") { res.end(JSON.stringify({ connected: false })); return; }
     res.statusCode = 409; res.end(JSON.stringify({ message: "Fixture: brak polaczenia" })); return;
@@ -583,5 +584,25 @@ try {
   await page.reload();await page.waitForFunction(()=>BetaWorkflow.canEdit()&&state.products.length===2);assert.equal(await page.evaluate(()=>window.BetaPhoneWorkspace),folderSession.id,"Phone workspace resumes independently after reload");
   const manualNavigation=page.waitForNavigation();await page.locator("#betaManualWorkspace").click();await manualNavigation;await page.waitForFunction(()=>BetaWorkflow.canEdit());assert.deepEqual(await page.evaluate(()=>state.products.map(product=>({id:product.id,comment:product.betaComment,photos:product.photoNames}))),manualProducts,"Return to manual workspace restores exactly the old list, without phone additions");assert.equal(await page.evaluate(()=>window.BetaPhoneWorkspace),"");
   assert.deepEqual(errors,[]);
-  console.log("Beta browser: real copied editor, photo grouping, per-part comments/audio, recording switch guard, AI review, IndexedDB recovery and stable storage/network isolation passed. Audio/AI mocked.");
+  advancedAI=true;mismatchedVehicle=true;
+  await page.locator("#betaModeAssistant").click();
+  await page.evaluate(()=>{
+    document.getElementById("betaAIDetails").open=true;
+    const product=state.products[0];editProduct(product.id);
+    titleInput.value="UZYWANY STEROWNIK";partNumber.value="DV4T-15K866-BJ";state.descriptionText=descriptionTextInput.value="{{TYTUL}}\n\nStary opis AI. Czesc uzywana.\n\n{{AUTO}}";
+    product.betaAIProposal={title:"Uzywany sterownik",description:"Stary opis AI. Czesc uzywana."};delete product.betaAIApplied;
+    state.vehicles=[{id:"car-fixture",short:"Niepasujace auto",full:"Niepasujace auto dawcy"}];state.selectedVehicleId="car-fixture";
+    state.categoryId="123";categoryInput.innerHTML='<option value="123">Moduly</option>';state.allegroConnected=false;
+    document.getElementById("betaConsent").checked=true;document.getElementById("betaFillEmpty").checked=true;
+    document.getElementById("betaMemoryPermanent").value="Nie pisz uzywany w tytule i opisie. Jesli auto nie pasuje, pomin dane auta z listy.";
+    document.getElementById("betaMemoryPermanent").dispatchEvent(new Event("input",{bubbles:true}));
+    saveActiveProductDraft();BetaWorkflow.refresh();
+  });
+  await page.locator("#betaSuggest").click();await page.waitForFunction(()=>!document.getElementById("betaSuggest").disabled);
+  assert.equal(await page.locator("#titleInput").inputValue(),"Modul PDC DV4T-15K866-BJ","Older AI-generated title can be refreshed after a rule change without unlocking manual edits");
+  assert.equal(await page.evaluate(()=>state.descriptionText),"{{TYTUL}}\n\nModul PDC. Uchwyt uszkodzony.","No forced empty or incompatible vehicle block after AI generation");
+  assert.match(aiPayloads.at(-1).context.memory.permanent,/Nie pisz uzywany/);
+  assert.equal(await page.evaluate(()=>state.selectedVehicleId),"car-fixture","Removing a vehicle from AI description does not silently change the inventory donor");
+  assert.deepEqual(errors,[]);
+  console.log("Beta browser: editor, OCR, comments, rules refresh, no incompatible donor placeholders, manual protection and workspace isolation passed. External AI mocked.");
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }

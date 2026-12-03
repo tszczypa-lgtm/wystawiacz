@@ -231,6 +231,7 @@
   }
   async function process(transcribe, batchToken, skipLabel = false) {
     const product = current(); if (!product || (batch ? batchToken !== batch || !ready || recording || pending || qrControl?.busy : !writable())) return false;
+    const previousProposal = product.betaAIProposal;
     if(!el("betaConsent").checked){status("Najpierw zaznacz zgode na wyslanie wybranego komentarza do AI w Opcjach AI.",true);document.dispatchEvent(new Event("wystawiacz-ai-options"));return false;}
     pending = true; controller = new AbortController(); sync(); clearProposal();
     status(transcribe ? "Przepisuje wybrane nagranie..." : "AI przygotowuje propozycje. Pola nie zostana nadpisane bez zatwierdzenia.");
@@ -276,6 +277,13 @@
           if(state.categoryId){styleExamples=await memory.loadStyle(false,controller.signal);data=await analyze(withLabel());}
         }
         if(label.warning)data.proposal.warnings=[...(data.proposal.warnings||[]),label.warning];
+        // Recover provenance of older AI-generated fields, never of manually changed text.
+        const previous=previousProposal;
+        if(previous){
+          if(previous.title&&previous.title.toUpperCase()===titleInput.value.toUpperCase())product.betaAIApplied={...product.betaAIApplied,title:titleInput.value};
+          const oldBody=previous.description||previous.conditionNotes;
+          if(oldBody&&[`{{TYTUL}}\n\n${oldBody}`,`{{TYTUL}}\n\n${oldBody}\n\n{{AUTO}}`].includes(state.descriptionText))product.betaAIApplied={...product.betaAIApplied,description:state.descriptionText};
+        }
         proposal = { id: product.id, values: data.proposal };product.betaAIProposal=data.proposal;product.betaAIProposalComment=product.betaComment;product.betaAIEvidence=data.proposal.evidence||[];product.betaAIModel=data.model||"";showProposal();
         if(el("betaFillEmpty").checked)applyProposal(true);
         product.betaAIResult=el("betaFillEmpty").checked?"AI: uzupelniono puste pola - sprawdz wynik.":"AI: propozycje gotowe w Opcjach AI.";
@@ -356,11 +364,15 @@
     if (!fields.length) { status("Zaznacz pola do uzupelnienia.", true); return; }
     if (!automatic&&fields.some(field => !field.empty) && !confirm("Zastapic zaznaczone, juz wypelnione pola propozycjami AI?")) return;
     const values = proposal.values, product = current();
-    if (chosen.has("title")) { titleInput.value = values.title||[[values.partName, values.side].filter(Boolean).join(" "), getSelectedVehicle()?.short].filter(Boolean).join(" "); state.appendedPartNumber = ""; titleInput.dispatchEvent(new Event("input", { bubbles: true })); }
+    if (chosen.has("title")) { titleInput.value = values.title||[[values.partName, values.side].filter(Boolean).join(" "), state.vehicles.find(v=>v.id===values.vehicleId)?.short].filter(Boolean).join(" "); state.appendedPartNumber = ""; titleInput.dispatchEvent(new Event("input", { bubbles: true })); }
     if (chosen.has("number")) { partNumber.value = values.partNumber; partNumber.dispatchEvent(new Event("input", { bubbles: true })); }
     else if (chosen.has("title")) appendPartNumberToTitle();
     if (chosen.has("price")) priceInput.value = values.pricePLN.replace(",", ".");
-    if (chosen.has("notes")) { descriptionTextInput.value = `{{TYTUL}}\n\n${values.description||values.conditionNotes}\n\n{{AUTO}}`; state.descriptionFullLayout = true; descriptionTextInput.dispatchEvent(new Event("input", { bubbles: true })); }
+    if (chosen.has("notes")) {
+      const confirmedVehicle=values.vehicleId&&(chosen.has("vehicle")||getSelectedVehicle()?.id===values.vehicleId)&&state.vehicles.some(v=>v.id===values.vehicleId);
+      descriptionTextInput.value = `{{TYTUL}}\n\n${values.description||values.conditionNotes}${confirmedVehicle?"\n\n{{AUTO}}":""}`;
+      state.descriptionFullLayout = true; descriptionTextInput.dispatchEvent(new Event("input", { bubbles: true }));
+    }
     if(chosen.has("vehicle")&&state.vehicles.some(v=>v.id===values.vehicleId))useVehicle(values.vehicleId);
     if(chosen.has("title")&&values.title){titleInput.value=values.title;state.appendedPartNumber="";const compact=value=>value.toUpperCase().replace(/[^A-Z0-9]/g,"");if(partNumber.value&&!compact(titleInput.value).includes(compact(partNumber.value)))appendPartNumberToTitle();else state.appendedPartNumber=partNumber.value;titleInput.dispatchEvent(new Event("input",{bubbles:true}));}
     const categoryChanged=chosen.has("category")&&state.categoryId!==values.categoryId;
