@@ -1,4 +1,9 @@
 (function () {
+  const fingerprints=new WeakMap();
+  function fingerprint(file) {
+    if(!fingerprints.has(file))fingerprints.set(file,file.arrayBuffer().then(buffer=>crypto.subtle.digest("SHA-256",buffer)).then(buffer=>Array.from(new Uint8Array(buffer),byte=>byte.toString(16).padStart(2,"0")).join("")));
+    return fingerprints.get(file);
+  }
   async function imageData(file) {
     const prepared = window.PhotoUpload ? await window.PhotoUpload.prepare(file) : file;
     const url = URL.createObjectURL(prepared), image = new Image();
@@ -28,7 +33,7 @@
         previous.kind=kind;
       }
     }
-    return {numbers:[...numbers.values()],warnings:[...new Set(warnings)],photos:reads.map(read=>({photoName:read.name,lines:read.data.lines||[],numbers:read.data.numbers,codes:read.data.codes||[],model:read.data.model}))};
+    return {numbers:[...numbers.values()],warnings:[...new Set(warnings)],photos:reads.map(read=>({photoName:read.name,fingerprint:read.fingerprint,lines:read.data.lines||[],numbers:read.data.numbers,codes:read.data.codes||[],warnings:read.data.warnings||[],model:read.data.model}))};
   }
   function show(container, data, context) {
     container.replaceChildren(); container.hidden = false;
@@ -65,5 +70,5 @@
     }
     const close = document.createElement("button"); close.type = "button"; close.textContent = "Zamknij odczyt"; close.onclick = () => { container.hidden = true; }; container.append(close);
   }
-  window.LabelOCR = { imageData, show, combine };
+  window.LabelOCR = { imageData, show, combine, fingerprint };
 })();

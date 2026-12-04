@@ -119,6 +119,12 @@ try{
   assert.equal(await page.locator('#betaLabelResult img').getAttribute('src'),await page.evaluate(()=>state.localPhotosByName.get('label-a.png').url),'OCR result shows its actual source image');
   await page.evaluate(()=>{previewPhotoName='label-b.png';renderPhotos();});assert.equal(await page.locator('#betaLabelResult').isVisible(),true,'Multi-image results retain explicit sources when the preview changes');
   await page.locator('#betaSuggest').click();await page.waitForFunction(()=>!document.getElementById('betaSuggest').disabled);assert.equal(ocrCount,2,'Repeat analysis reuses both photo reads');
+  await page.evaluate(()=>{for(const photo of state.localPhotosByName.values()){if(!photo.file)continue;photo.file=new File([photo.file],photo.name,{type:photo.file.type,lastModified:photo.file.lastModified});}});
+  await page.locator('#betaSuggest').click();await page.waitForFunction(()=>!document.getElementById('betaSuggest').disabled);
+  assert.equal(ocrCount,2,'Reopened files with the same bytes reuse the persisted OCR result, not only the in-memory file cache');
+  await page.evaluate(()=>{const photo=state.localPhotosByName.get('label-a.png');photo.file=new File([photo.file,'changed bytes'],photo.name,{type:photo.file.type,lastModified:photo.file.lastModified});});
+  await page.locator('#betaSuggest').click();await page.waitForFunction(()=>!document.getElementById('betaSuggest').disabled);
+  assert.equal(ocrCount,3,'Changed image bytes invalidate the saved OCR even with the same filename and timestamp');
   await page.setViewportSize({width:1500,height:1000});await page.locator('[data-list-layout="left"]').click();
   await page.addScriptTag({url:'/wystawiacz/listing-ovoko.js'});
   await page.evaluate(()=>window.ListingOvoko.mount({selected:getSelectedVehicle,toast:showToast,upload:product=>uploadProductImages(product),publishCurrent:publishCurrentTarget,useHistory(){}}));

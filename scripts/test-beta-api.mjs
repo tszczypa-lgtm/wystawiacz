@@ -31,6 +31,8 @@ let admin = true, suspended = false, entitled = false, user = 1, calls = [], inv
 const proposal = () => ({partName:"Pompa ABS",partNumber:"1234567",side:null,conditionNotes:null,pricePLN:invalid?"-10":"200",location:"B3",description:null,vehicleId:null,categoryId:null,parameters:[],evidence:["partName","partNumber","pricePLN","location"].map(field=>({field,source:"comment",detail:"Komentarz sprzedawcy",url:null})),warnings:["Sprawdz numer czesci"],questions:[]});
 const owner = () => `00000000-0000-0000-0000-${String(user).padStart(12, "0")}`;
 const env = { SUPABASE_SERVICE_ROLE_KEY: "db-key", BETA_AI_ENABLED: "true", OPENAI_API_KEY: "fixture-secret" };
+const sentContext=body=>JSON.parse(body.input.find(item=>item.role==="user").content);
+const sentInstructions=body=>body.input.filter(item=>item.role==="developer").map(item=>item.content).join("\n");
 const request = (path, method = "GET", body, origin = true) => new Request(`https://beta.test/api/beta${path}`, { method, headers: { Authorization: "Bearer fixture", ...(origin ? { Origin: "https://beta.test" } : {}), ...(typeof body === "string" ? { "Content-Type": "application/json" } : {}) }, body });
 globalThis.fetch = async (input, options = {}) => {
   const url = new URL(input);
@@ -51,9 +53,11 @@ globalThis.fetch = async (input, options = {}) => {
       assert.equal(inputBody.tools, undefined, "OCR only reads the label, never web instructions");
       return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify({lines:["DV4T-15K866-BJ","A1669000518"],numbers:[{number:"DV4T-15K866-BJ",lineIndex:0,kind:"oem",legibility:"clear"},{number:"A1669000518",lineIndex:1,kind:"unknown",legibility:"uncertain"}],warnings:["Sprawdz koncowke."]})}]}]});
     }
-    assert.equal(inputBody.model,"gpt-6.2-astra");assert.equal(inputBody.reasoning.effort,"high");
+    assert.equal(inputBody.model,env.BETA_AI_MODEL||"gpt-6.2-sol");assert.equal(inputBody.reasoning.effort,"high");
     assert.equal(inputBody.background,true);assert.equal(inputBody.store,true);assert.equal(inputBody.text.format.strict,true);
-    const context=JSON.parse(inputBody.input);
+    assert.equal(inputBody.input[0].role,"developer","Stable instructions precede changing auction data");
+    assert.equal(inputBody.instructions,undefined);
+    const context=sentContext(inputBody);
     assert.deepEqual(inputBody.tools,context.useWeb?[{type:"web_search",search_context_size:"medium"}]:undefined);
     if(queued)return Response.json({id:"resp_fixture",status:"in_progress"});
   }else{assert.equal(options.method,"GET");assert.equal(url.pathname,"/v1/responses/resp_fixture");assert.equal(options.body,undefined);}
@@ -90,6 +94,8 @@ try {
   suspended = true; assert.equal((await handleBetaApi(request("/status"), env)).status, 403); suspended = false;
   assert.equal((await handleBetaApi(request("/status"), { ...env, BETA_ENABLED: "false" })).status, 403);
   const status = await (await handleBetaApi(request("/status"), env)).json();
+  assert.equal(status.model,"gpt-6.2-sol");assert.equal(status.ocrModel,"gpt-4.1");
+  assert.equal((await(await handleBetaApi(request('/status'),{...env,BETA_AI_MODEL:'gpt-6.2-astra'})).json()).model,'gpt-6.2-astra','Status shows the actual server override, not a misleading cheaper default');
   assert.equal(status.owner, owner()); assert.equal(status.publishing, false); assert.equal(status.aiEnabled, true); assert.ok(!JSON.stringify(status).includes("fixture-secret"));
   assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "test" }), false), env)).status, 403);
   assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "test" })), { ...env, BETA_AI_ENABLED: "false" })).status, 503);
@@ -137,10 +143,11 @@ try {
   const payload={comment:"Pompa ABS 1234567",context:{vehicles:[{id:"car1",full:"Volkswagen Golf VII WVWZZZ1KZAW000001",privateSecret:"do-not-send"}],categories:[{id:"123",name:"Pompy"}],parameters:[{id:"p1",name:"Strona",type:"dictionary",dictionary:[{id:"left",value:"lewa"}]}]}};
   const task=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(payload)),env)).json();
   assert.equal(task.pending,true);assert.ok(task.job);const count=calls.length;
-  assert.ok(!JSON.parse(calls.at(-1).options.body).input.includes("do-not-send"));
-  assert.ok(!JSON.parse(calls.at(-1).options.body).input.includes("WVWZZZ1KZAW000001"));
-  const polled=await handleBetaApi(request("/suggest","POST",JSON.stringify({...payload,job:task.job})),env);
+  assert.ok(!JSON.stringify(JSON.parse(calls.at(-1).options.body).input).includes("do-not-send"));
+  assert.ok(!JSON.stringify(JSON.parse(calls.at(-1).options.body).input).includes("WVWZZZ1KZAW000001"));
+  const polled=await handleBetaApi(request("/suggest","POST",JSON.stringify({...payload,job:task.job})),{...env,BETA_AI_MODEL:"gpt-6.2-astra"});
   assert.equal(polled.status,200);assert.equal(calls.length,count+1);assert.equal(calls.at(-1).options.method,"GET");
+  assert.equal((await polled.json()).model,"gpt-6.2-sol","Model configuration changes never start another paid job or invalidate existing polling");
   for(const changed of [{...payload,job:task.job+"x"},{...payload,comment:"zmiana",job:task.job}])assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify(changed)),env)).status,409);
   user++;assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify({...payload,job:task.job})),env)).status,409);
   queued=false;customProposal={...proposal(),vehicleId:"car1",categoryId:"123",parameters:[{id:"p1",values:[],valueIds:["left"]},{id:"p1",values:[],valueIds:["fake"]},{id:"unknown",values:["x"],valueIds:[]}],description:"Verified web description",evidence:[...proposal().evidence,{field:"vehicleId",source:"vehicle",detail:"Selected car",url:null},{field:"categoryId",source:"comment",detail:"Pump",url:null},{field:"parameter:p1",source:"comment",detail:"Left",url:null},{field:"description",source:"web",detail:"Injected URL",url:"https://not-returned.example/part"}]};
@@ -156,29 +163,29 @@ try {
   user++;const withMemory=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env)).json();
   assert.equal(withMemory.proposal.conditionNotes,"Uzywana");assert.deepEqual(withMemory.proposal.parameters,[],"Model cannot change protected catalog parameters");
   assert.equal(withMemory.proposal.memorySuggestions.length,1,"Only exact user quotes can propose memory updates");
-  const sent=JSON.parse(JSON.parse(calls.at(-1).options.body).input);
+  const sent=sentContext(JSON.parse(calls.at(-1).options.body));
   assert.equal(sent.context.memory.today,"Czesci uzywane");assert.equal(sent.context.fixedRules.catalogSuffix,"TEST");
-  assert.match(JSON.parse(calls.at(-1).options.body).instructions,/tytule ORAZ opisie/);
+  assert.match(sentInstructions(JSON.parse(calls.at(-1).options.body)),/tytule ORAZ opisie/);
   customProposal.title="Pompa ABS LEWA Z DEMONTAZU 1234567";customProposal.evidence.push({field:"title",source:"comment",detail:"Pompa i strona z komentarza, uklad wg zasad",url:null});user++;
   const titled=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env)).json();assert.equal(titled.proposal.title,customProposal.title);
   assert.ok(JSON.parse(calls.at(-1).options.body).text.format.schema.required.includes("title"));
   customProposal.title="x".repeat(76);user++;assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env)).status,502);customProposal.title=null;
-  assert.match(JSON.parse(calls.at(-1).options.body).instructions,/WYLACZNIE wzorce tonu/);
+  assert.match(sentInstructions(JSON.parse(calls.at(-1).options.body)),/WYLACZNIE wzorce tonu/);
   remembered.context.memory.date="2000-01-01";user++;
   await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env);
-  assert.equal(JSON.parse(JSON.parse(calls.at(-1).options.body).input).context.memory.today,"","Expired daily instructions never reach model");
+  assert.equal(sentContext(JSON.parse(calls.at(-1).options.body)).context.memory.today,"","Expired daily instructions never reach model");
   customProposal.description="Old part facts copied from style";customProposal.evidence.push({field:"description",source:"style",detail:"Old listing",url:null});user++;
   const copied=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env)).json();
   assert.equal(copied.proposal.description,null,"Style examples alone cannot establish facts in a new description");
   remembered.context.categoryId="456";user++;await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env);
-  assert.deepEqual(JSON.parse(JSON.parse(calls.at(-1).options.body).input).context.memory.styleExamples,[],"Server rejects samples of a different category");
+  assert.deepEqual(sentContext(JSON.parse(calls.at(-1).options.body)).context.memory.styleExamples,[],"Server rejects samples of a different category");
   customProposal=null;
   remembered.context.memory.permanent="To sa uzywane czesci. Nie pisz uzywany w tytule i opisie. Gdy auto nie pasuje do listy, nie wstawiaj jego danych.";
   user++; await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env);
   const editorialRequest=JSON.parse(calls.at(-1).options.body);
-  assert.ok(editorialRequest.instructions.includes(remembered.context.memory.permanent),"Approved editorial rules reach the instruction layer, not just untrusted part data");
-  assert.match(editorialRequest.instructions,/stan nadal moze trafic do parametru Stan/);
-  assert.match(editorialRequest.instructions,/vehicleId=null/);
+  assert.ok(sentInstructions(editorialRequest).includes(remembered.context.memory.permanent),"Approved editorial rules reach the instruction layer, not just untrusted part data");
+  assert.match(sentInstructions(editorialRequest),/stan nadal moze trafic do parametru Stan/);
+  assert.match(sentInstructions(editorialRequest),/vehicleId=null/);
   const photoInput={comment:"Sterownik silnika",context:{labelNumbers:[{number:"0 261 201 110",kind:"supplier"}]}};
   customProposal={...proposal(),partNumber:"0 261 201 110",evidence:[{field:"partNumber",source:"web",detail:"Pelny numer 0 261 201 110",url:"https://example.com/part"}]};
   user++;const researched=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(photoInput)),env)).json();

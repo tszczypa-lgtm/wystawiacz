@@ -254,6 +254,11 @@ try {
   assert.equal(await layoutPage.locator("#partNumber").inputValue(),"DV4T-15K866-BJ","Search cannot overwrite the approved number");
   ocrFixture=[{number:"DV4T-15K866-BJ",kind:"oem",legibility:"clear"}];
   await layoutPage.evaluate(()=>{partNumber.value="";const photo=state.localPhotosByName.get(previewPhotoName);photo.file=new File([photo.file],photo.name,{type:photo.file.type});BetaWorkflow.refresh();});
+  await layoutPage.locator('#betaOpenAI').click();
+  layoutPage.once('dialog',dialog=>dialog.accept());
+  await layoutPage.getByRole('button',{name:'Ponowny odczyt zdjec',exact:true}).click();
+  assert.equal(requests.filter(item=>item.path==='/api/beta/ocr').length,cachedOCR,'Clearing saved OCR never starts a paid call on its own');
+  await layoutPage.locator('#betaAIDialog [data-beta-close]').click();
   const beforeOneClick=aiPayloads.length;
   await layoutPage.locator("#betaSuggest").click();await layoutPage.waitForFunction(()=>!document.getElementById("betaSuggest").disabled);
   assert.ok(aiPayloads.length>beforeOneClick,"One click performs OCR then the existing assistant");

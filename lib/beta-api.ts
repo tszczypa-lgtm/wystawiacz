@@ -47,7 +47,7 @@ export async function handleBetaApi(request: Request, env: BetaEnv) {
     const path = url.pathname.slice((released ? "/api/listing-tools" : "/api/beta").length);
     const access = accountAccess(context.account, env.BILLING_ENFORCED === "true", context.isAdmin);
     const enabled = env.BETA_AI_ENABLED === "true" && Boolean(env.OPENAI_API_KEY);
-    if (path === "/status" && request.method === "GET") return reply({ allowed: true, owner: context.user.id, aiEnabled: enabled && (!released || access.allowed), publishing: released && access.allowed });
+    if (path === "/status" && request.method === "GET") return reply({ allowed: true, owner: context.user.id, aiEnabled: enabled && (!released || access.allowed), publishing: released && access.allowed, model: env.BETA_AI_MODEL||"gpt-6.2-sol", ocrModel: env.BETA_OCR_MODEL||"gpt-4.1" });
     if (!["/suggest", "/transcribe", "/ocr"].includes(path)) return reply({ message: "Nieznana operacja bety." }, 404);
     if (request.method !== "POST") return reply({ message: "Nieprawidlowa metoda." }, 405);
     if (request.headers.get("Origin") !== url.origin || (env.APP_ORIGIN && env.APP_ORIGIN !== url.origin)) return reply({ message: "Nieprawidlowe zrodlo." }, 403);

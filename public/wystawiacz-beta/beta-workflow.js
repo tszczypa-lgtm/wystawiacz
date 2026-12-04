@@ -181,6 +181,14 @@
     const data = await response.json(); if (!response.ok) throw new Error(data.message || "Blad AI."); return data;
   }
   const labelCache = new WeakMap();
+  const resetPhotoRead=document.createElement("button");resetPhotoRead.type="button";resetPhotoRead.textContent="Ponowny odczyt zdjec";resetPhotoRead.title="Usuwa zapis OCR biezacej aukcji. Nastepne Wypelnij AI ponownie platnie odczyta jej zdjecia.";
+  intelligence.append(resetPhotoRead);
+  resetPhotoRead.onclick=()=>{
+    if(!writable())return;const product=current();if(!product)return;
+    if(!confirm("Usunac zapis odczytu zdjec tej aukcji? Nastepne Wypelnij AI ponownie wysle jej zdjecia do platnego OCR. Pola i oryginaly zdjec pozostana bez zmian."))return;
+    for(const name of product.photoNames||[]){const file=state.localPhotosByName.get(name)?.file;if(file)labelCache.delete(file);}
+    delete product.betaLabelOCR;schedule();status("Usunieto zapis OCR tej aukcji. Ponowny odczyt uruchomi sie dopiero po Wypelnij AI.");
+  };
   const imageStarts = [];
   async function reserveAIStart(image = false) {
     const starts=image?imageStarts:analysisStarts,limit=image?60:6;
@@ -202,7 +210,16 @@
     for(const [index,{name,photo}] of available.entries()){
       if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
       status(`Sprawdzam zdjecie ${index+1}/${available.length} tej aukcji. Szukam oznaczen...`);
+      const fingerprint=await window.LabelOCR.fingerprint(photo.file);
       let data=labelCache.get(photo.file);
+      if(!data&&product.betaLabelOCR?.version===2&&Array.isArray(product.betaLabelOCR.photos)){
+        const saved=product.betaLabelOCR.photos.find(read=>read?.photoName===name&&read.fingerprint===fingerprint);
+        const validNumbers=Array.isArray(saved?.numbers)&&saved.numbers.length<=12&&saved.numbers.every(item=>item&&typeof item.number==="string"&&/^[A-Za-z0-9][A-Za-z0-9 ./_-]{2,79}$/.test(item.number)&&["oem","supplier","unknown"].includes(item.kind)&&["clear","uncertain"].includes(item.legibility));
+        const validLines=Array.isArray(saved?.lines)&&saved.lines.length<=12&&saved.lines.every(line=>typeof line==="string"&&line.length<=160);
+        const validCodes=Array.isArray(saved?.codes)&&saved.codes.length<=3&&saved.codes.every(code=>["barcode","qr","data_matrix"].includes(code));
+        const validWarnings=Array.isArray(saved?.warnings)&&saved.warnings.length<=8&&saved.warnings.every(warning=>typeof warning==="string"&&warning.length<=500);
+        if(validNumbers&&validLines&&validCodes&&validWarnings){data=saved;labelCache.set(photo.file,data);}
+      }
       if(!data){
         const image=await window.LabelOCR.imageData(photo.file);
         if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
@@ -215,11 +232,11 @@
       if(data.codes?.length)product.betaPhotoCodes[name]={types:data.codes,size:photo.file.size,lastModified:photo.file.lastModified,excluded:previous?previous.excluded:el("betaSkipCodePhotos").checked};
       else delete product.betaPhotoCodes[name];
       schedule();renderPhotos();
-      reads.push({name,data});
+      reads.push({name,data,fingerprint});
     }
     const data=window.LabelOCR.combine(reads);
     if(available.length!==names.length)data.warnings.push("Nie wszystkie przypisane zdjecia sa dostepne lokalnie. Dodaj brakujace pliki.");
-    product.betaLabelOCR={photoName:available[0].name,numbers:data.numbers,photos:data.photos,warnings:data.warnings,readAt:new Date().toISOString()};schedule();
+    product.betaLabelOCR={version:2,photoName:available[0].name,numbers:data.numbers,photos:data.photos,warnings:data.warnings,readAt:new Date().toISOString()};schedule();
     const compact=value=>String(value||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
     const clear=data.numbers.filter(item=>item.legibility==="clear");
     const preferred=clear.some(item=>item.kind==="oem")?clear.filter(item=>item.kind==="oem"):clear;
@@ -521,7 +538,7 @@
   void window.getWystawiaczToken().then(token => fetch("/api/beta/status", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" })).then(async response => {
     if (!response.ok) throw new Error("status");
     const data = await response.json(); aiAvailable = data.aiEnabled === true;publishingAllowed=window.BetaRelease&&data.publishing===true;
-    aiStatus.textContent = aiAvailable ? "AI skonfigurowane. Klucz i dostep zostana sprawdzone przy przetwarzaniu. Wysylanie wymaga Twojej zgody." : "AI jest wylaczone na serwerze. Mozesz dzielic zdjecia i nagrywac komentarze. Wlaczenie: BETA_AI_ENABLED=true oraz serwerowy OPENAI_API_KEY.";
+    aiStatus.textContent = aiAvailable ? `AI skonfigurowane. Pola: ${data.model||"model serwera"}; zdjecia: ${data.ocrModel||"model serwera"}. Klucz i dostep sprawdzamy przy przetwarzaniu.` : "AI jest wylaczone na serwerze. Mozesz dzielic zdjecia i nagrywac komentarze. Wlaczenie: BETA_AI_ENABLED=true oraz serwerowy OPENAI_API_KEY.";
     sync();
   }).catch(() => { aiStatus.textContent = "Nie odczytano konfiguracji AI. Odswiez karte lub sprawdz dostep do bety. Niczego nie wyslano do AI."; sync(); });
   void openDb().then(async database => {
