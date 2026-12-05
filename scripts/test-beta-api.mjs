@@ -53,7 +53,7 @@ globalThis.fetch = async (input, options = {}) => {
       assert.equal(inputBody.tools, undefined, "OCR only reads the label, never web instructions");
       return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify({lines:["DV4T-15K866-BJ","A1669000518"],numbers:[{number:"DV4T-15K866-BJ",lineIndex:0,kind:"oem",legibility:"clear"},{number:"A1669000518",lineIndex:1,kind:"unknown",legibility:"uncertain"}],warnings:["Sprawdz koncowke."]})}]}]});
     }
-    assert.equal(inputBody.model,env.BETA_AI_MODEL||"gpt-6.2-sol");assert.equal(inputBody.reasoning.effort,"high");
+    assert.equal(inputBody.model,sentContext(inputBody).review?env.BETA_AI_REVIEW_MODEL||"gpt-6.2-astra":env.BETA_AI_MODEL||"gpt-6.2-sol");assert.equal(inputBody.reasoning.effort,"high");
     assert.equal(inputBody.background,true);assert.equal(inputBody.store,true);assert.equal(inputBody.text.format.strict,true);
     assert.equal(inputBody.input[0].role,"developer","Stable instructions precede changing auction data");
     assert.equal(inputBody.instructions,undefined);
@@ -94,7 +94,7 @@ try {
   suspended = true; assert.equal((await handleBetaApi(request("/status"), env)).status, 403); suspended = false;
   assert.equal((await handleBetaApi(request("/status"), { ...env, BETA_ENABLED: "false" })).status, 403);
   const status = await (await handleBetaApi(request("/status"), env)).json();
-  assert.equal(status.model,"gpt-6.2-sol");assert.equal(status.ocrModel,"gpt-4.1");
+  assert.equal(status.model,"gpt-6.2-sol");assert.equal(status.ocrModel,"gpt-4.1-mini");assert.equal(status.reviewModel,"gpt-6.2-astra");assert.equal(status.ocrReviewModel,"gpt-4.1");
   assert.equal((await(await handleBetaApi(request('/status'),{...env,BETA_AI_MODEL:'gpt-6.2-astra'})).json()).model,'gpt-6.2-astra','Status shows the actual server override, not a misleading cheaper default');
   assert.equal(status.owner, owner()); assert.equal(status.publishing, false); assert.equal(status.aiEnabled, true); assert.ok(!JSON.stringify(status).includes("fixture-secret"));
   assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "test" }), false), env)).status, 403);
@@ -148,6 +148,11 @@ try {
   const polled=await handleBetaApi(request("/suggest","POST",JSON.stringify({...payload,job:task.job})),{...env,BETA_AI_MODEL:"gpt-6.2-astra"});
   assert.equal(polled.status,200);assert.equal(calls.length,count+1);assert.equal(calls.at(-1).options.method,"GET");
   assert.equal((await polled.json()).model,"gpt-6.2-sol","Model configuration changes never start another paid job or invalidate existing polling");
+  const reviewTask=await(await handleBetaApi(request('/suggest','POST',JSON.stringify({...payload,review:true})),env)).json();
+  assert.equal(reviewTask.model,'gpt-6.2-astra');
+  const reviewPoll=await handleBetaApi(request('/suggest','POST',JSON.stringify({...payload,review:true,job:reviewTask.job})),env);
+  assert.equal(reviewPoll.status,200);assert.equal(calls.at(-1).options.method,'GET','Review polling reuses its paid response');
+  assert.equal((await handleBetaApi(request('/suggest','POST',JSON.stringify({...payload,job:reviewTask.job})),env)).status,409,'Review tickets cannot be replayed as a different analysis stage');
   for(const changed of [{...payload,job:task.job+"x"},{...payload,comment:"zmiana",job:task.job}])assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify(changed)),env)).status,409);
   user++;assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify({...payload,job:task.job})),env)).status,409);
   queued=false;customProposal={...proposal(),vehicleId:"car1",categoryId:"123",parameters:[{id:"p1",values:[],valueIds:["left"]},{id:"p1",values:[],valueIds:["fake"]},{id:"unknown",values:["x"],valueIds:[]}],description:"Verified web description",evidence:[...proposal().evidence,{field:"vehicleId",source:"vehicle",detail:"Selected car",url:null},{field:"categoryId",source:"comment",detail:"Pump",url:null},{field:"parameter:p1",source:"comment",detail:"Left",url:null},{field:"description",source:"web",detail:"Injected URL",url:"https://not-returned.example/part"}]};
@@ -203,6 +208,11 @@ try {
   const labelData = await label.json();
   assert.equal(labelData.numbers[0].number, "DV4T-15K866-BJ", "OCR preserves hyphens and suffix");
   assert.equal(labelData.numbers[1].legibility, "uncertain");
+  assert.equal(labelData.model,"gpt-4.1-mini");
+  user++;const reviewedLabel=await(await handleBetaApi(request('/ocr','POST',JSON.stringify({image,review:true})),env)).json();
+  assert.equal(reviewedLabel.model,'gpt-4.1');assert.equal(reviewedLabel.tier,'review');
+  user++;const reviewedFields=await(await handleBetaApi(request('/suggest','POST',JSON.stringify({comment:'Pompa ABS 1234567',review:true})),env)).json();
+  assert.equal(reviewedFields.model,'gpt-6.2-astra');
   const beforeInvalid = calls.length;
   for (const bad of ["https://private.test/image", "data:image/png;base64,"+Buffer.from("not an image").toString("base64")]) {
     user++; assert.equal((await handleBetaApi(request("/ocr", "POST", JSON.stringify({image:bad})),env)).status,400);

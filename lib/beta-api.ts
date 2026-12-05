@@ -2,7 +2,7 @@ import { accountContext, accountAccess, type AccountEnv } from "./account-api";
 import { betaSuggest } from "./beta-ai";
 import { labelImage, labelRequest, labelResult } from "./label-ocr";
 
-export type BetaEnv = AccountEnv & { BETA_ENABLED?: string; LISTING_TOOLS_ENABLED?: string; BETA_AI_ENABLED?: string; BETA_AI_MODEL?:string; BETA_OCR_MODEL?:string; OPENAI_API_KEY?: string };
+export type BetaEnv = AccountEnv & { BETA_ENABLED?: string; LISTING_TOOLS_ENABLED?: string; BETA_AI_ENABLED?: string; BETA_AI_MODEL?:string; BETA_AI_REVIEW_MODEL?:string; BETA_OCR_MODEL?:string; BETA_OCR_REVIEW_MODEL?:string; OPENAI_API_KEY?: string };
 const limits = new Map<string, number[]>();
 async function providerFailure(response: Response, stage: string) {
   const knownCodes = new Set(["invalid_api_key", "insufficient_permissions", "model_not_found", "insufficient_quota", "billing_hard_limit_reached", "billing_not_active", "rate_limit_exceeded", "invalid_json_schema", "unsupported_parameter", "unsupported_value"]);
@@ -47,7 +47,7 @@ export async function handleBetaApi(request: Request, env: BetaEnv) {
     const path = url.pathname.slice((released ? "/api/listing-tools" : "/api/beta").length);
     const access = accountAccess(context.account, env.BILLING_ENFORCED === "true", context.isAdmin);
     const enabled = env.BETA_AI_ENABLED === "true" && Boolean(env.OPENAI_API_KEY);
-    if (path === "/status" && request.method === "GET") return reply({ allowed: true, owner: context.user.id, aiEnabled: enabled && (!released || access.allowed), publishing: released && access.allowed, model: env.BETA_AI_MODEL||"gpt-6.2-sol", ocrModel: env.BETA_OCR_MODEL||"gpt-4.1" });
+    if (path === "/status" && request.method === "GET") return reply({ allowed: true, owner: context.user.id, aiEnabled: enabled && (!released || access.allowed), publishing: released && access.allowed, model: env.BETA_AI_MODEL||"gpt-6.2-sol", reviewModel:env.BETA_AI_REVIEW_MODEL||"gpt-6.2-astra", ocrModel: env.BETA_OCR_MODEL||"gpt-4.1-mini", ocrReviewModel:env.BETA_OCR_REVIEW_MODEL||"gpt-4.1" });
     if (!["/suggest", "/transcribe", "/ocr"].includes(path)) return reply({ message: "Nieznana operacja bety." }, 404);
     if (request.method !== "POST") return reply({ message: "Nieprawidlowa metoda." }, 405);
     if (request.headers.get("Origin") !== url.origin || (env.APP_ORIGIN && env.APP_ORIGIN !== url.origin)) return reply({ message: "Nieprawidlowe zrodlo." }, 403);
@@ -61,12 +61,13 @@ export async function handleBetaApi(request: Request, env: BetaEnv) {
     limits.set(limitKey, [...recent, now]);
     if (path === "/ocr") {
       if (!request.headers.get("Content-Type")?.startsWith("application/json")) return reply({ message: "Wyslij jedno zdjecie jako JSON." }, 400);
-      const image = labelImage(JSON.parse(new TextDecoder().decode(await boundedBody(request, 4 * 1024 * 1024 + 128))));
-      const model = env.BETA_OCR_MODEL || "gpt-4.1";
+      const raw=JSON.parse(new TextDecoder().decode(await boundedBody(request, 4 * 1024 * 1024 + 128)));
+      const image = labelImage(raw),review=raw.review===true;
+      const model = review ? env.BETA_OCR_REVIEW_MODEL||"gpt-4.1" : env.BETA_OCR_MODEL||"gpt-4.1-mini";
       const response = await fetch("https://api.openai.com/v1/responses", { method: "POST", redirect: "manual", headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" }, body: JSON.stringify(labelRequest(image, model)), signal: AbortSignal.timeout(60000) });
       if (!response.ok) return reply(await providerFailure(response, "odczyt etykiety"), response.status === 429 ? 429 : 502);
       const data = JSON.parse(new TextDecoder().decode(await boundedBody(response, 32768)));
-      return reply({ ...labelResult(data), model });
+      return reply({ ...labelResult(data), model, tier:review?"review":"first" });
     }
     if(path==="/suggest"){
       const result=await betaSuggest(env,context.user.id,suggestInput,(response,stage)=>providerFailure(response,stage));

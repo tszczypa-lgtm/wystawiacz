@@ -48,6 +48,7 @@
   const aiStatus = document.createElement("small"); aiStatus.id = "betaAIStatus"; aiStatus.textContent = "Sprawdzam konfiguracje AI..."; el("betaConsent").closest("label").before(aiStatus);
   const recordings = new Map(), persistedPhotos = new Map(), persistedAudio = new Map();
   const analysisStarts = [];
+  let fieldReviewModel="gpt-6.2-astra";
   let db, existing, ready = false, saving = false, dirty = false, timer, recording = false, pending = false, batch = null, recorder, speech, stream, audioUrl = "", lastId = "", controller, proposal = null, aiAvailable = false, publishingAllowed = false, qrControl;
   const categoryLoads = new Set();
   function trackCategoryLoad(original) { return function (...args) {
@@ -181,13 +182,13 @@
     const data = await response.json(); if (!response.ok) throw new Error(data.message || "Blad AI."); return data;
   }
   const labelCache = new WeakMap();
-  const resetPhotoRead=document.createElement("button");resetPhotoRead.type="button";resetPhotoRead.textContent="Ponowny odczyt zdjec";resetPhotoRead.title="Usuwa zapis OCR biezacej aukcji. Nastepne Wypelnij AI ponownie platnie odczyta jej zdjecia.";
+  const resetPhotoRead=document.createElement("button");resetPhotoRead.type="button";resetPhotoRead.textContent="Ponowny odczyt zdjec";resetPhotoRead.title="Usuwa zapis OCR i odnawia limit mocniejszej weryfikacji biezacej aukcji. Nastepne Wypelnij AI moze ponownie naliczyc koszt odczytu zdjec i analizy danych.";
   intelligence.append(resetPhotoRead);
   resetPhotoRead.onclick=()=>{
     if(!writable())return;const product=current();if(!product)return;
-    if(!confirm("Usunac zapis odczytu zdjec tej aukcji? Nastepne Wypelnij AI ponownie wysle jej zdjecia do platnego OCR. Pola i oryginaly zdjec pozostana bez zmian."))return;
+    if(!confirm("Usunac zapis OCR i odnowic limit mocniejszej weryfikacji tej aukcji (2 zdjecia + 1 analiza danych)? Nastepne Wypelnij AI moze ponownie naliczyc koszt odczytu i mocniejszej analizy. Pola i oryginaly zdjec pozostana bez zmian."))return;
     for(const name of product.photoNames||[]){const file=state.localPhotosByName.get(name)?.file;if(file)labelCache.delete(file);}
-    delete product.betaLabelOCR;schedule();status("Usunieto zapis OCR tej aukcji. Ponowny odczyt uruchomi sie dopiero po Wypelnij AI.");
+    delete product.betaLabelOCR;delete product.betaOCRReviewCount;delete product.betaAIReviewUsed;schedule();status("Usunieto zapis OCR i limit weryfikacji tej aukcji. Ponowny odczyt uruchomi sie dopiero po Wypelnij AI.");
   };
   const imageStarts = [];
   async function reserveAIStart(image = false) {
@@ -205,7 +206,7 @@
       window.BetaStorage.setItem("label-ocr-all-consent","true");
     }
     const numberBefore=partNumber.value,reads=[];
-    const unchanged=()=>current()?.id===product.id&&partNumber.value===numberBefore&&JSON.stringify(state.selectedPhotoNames)===JSON.stringify(names)&&available.every(item=>state.localPhotosByName.get(item.name)?.file===item.photo.file);
+    const unchanged=(allowApplied=false)=>current()?.id===product.id&&(partNumber.value===numberBefore||allowApplied&&product.betaAIApplied?.number===partNumber.value)&&JSON.stringify(state.selectedPhotoNames)===JSON.stringify(names)&&available.every(item=>state.localPhotosByName.get(item.name)?.file===item.photo.file);
     ocrResult.hidden=true;
     for(const [index,{name,photo}] of available.entries()){
       if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
@@ -234,18 +235,47 @@
       schedule();renderPhotos();
       reads.push({name,data,fingerprint});
     }
-    const data=window.LabelOCR.combine(reads);
+    const persistReads=()=>{
+      const combined=window.LabelOCR.combine(reads);
+      product.betaLabelOCR={version:2,photoName:available[0].name,numbers:combined.numbers,photos:combined.photos,warnings:combined.warnings,readAt:new Date().toISOString()};schedule();return combined;
+    };
+    persistReads();
+    if(!Number.isInteger(product.betaOCRReviewCount)||product.betaOCRReviewCount<0)product.betaOCRReviewCount=0;
+    const hasClearNumber=reads.some(read=>read.data.numbers.some(item=>item.legibility==="clear"));
+    const candidates=reads.map(read=>({...read,priority:window.LabelOCR.reviewPriority(read.data)}))
+      .filter(read=>read.priority>0||!hasClearNumber&&read.data.tier!=="review"&&read.data.model!=="gpt-4.1")
+      .sort((a,b)=>b.priority-a.priority);
+    for(const candidate of candidates){
+      if((product.betaOCRReviewCount||0)>=2)break;
+      if(candidate.priority===0&&reads.some(read=>read.data.numbers.some(item=>item.legibility==="clear")))break;
+      const photo=state.localPhotosByName.get(candidate.name);
+      const image=await window.LabelOCR.imageData(photo.file);
+      if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
+      await reserveAIStart(true);if(!unchanged())throw Error("Zmieniono dane podczas odczytu.");
+      product.betaOCRReviewCount=(product.betaOCRReviewCount||0)+1;schedule();
+      status(`Weryfikuje trudne zdjecie ${product.betaOCRReviewCount}/2 mocniejszym OCR...`);
+      try{
+        const verified=await ai("ocr",JSON.stringify({image,review:true}),"application/json");
+        const read=reads.find(item=>item.name===candidate.name);
+        read.data=verified.numbers.length?{...verified,tier:"review"}:{...candidate.data,tier:"review",warnings:[...new Set([...candidate.data.warnings,...verified.warnings,"Mocniejszy odczyt nie potwierdzil numeru."])].slice(0,8),numbers:candidate.data.numbers.map(item=>({...item,legibility:"uncertain"}))};
+        labelCache.set(photo.file,read.data);
+        persistReads();
+      }catch(error){if(error.name==="AbortError")throw error;candidate.data.warnings=[...candidate.data.warnings,"Weryfikacja OCR niedostepna; zachowano pierwszy odczyt."].slice(0,8);break;}
+      if(!unchanged())throw Error("Zmieniono dane podczas weryfikacji.");
+    }
+    const data=persistReads();
+    for(const read of reads){const photo=state.localPhotosByName.get(read.name),old=getPhotoCodeInfo(read.name,product);if(read.data.codes?.length)product.betaPhotoCodes[read.name]={types:read.data.codes,size:photo.file.size,lastModified:photo.file.lastModified,excluded:old?old.excluded:el("betaSkipCodePhotos").checked};else delete product.betaPhotoCodes[read.name];}
+    renderPhotos();
     if(available.length!==names.length)data.warnings.push("Nie wszystkie przypisane zdjecia sa dostepne lokalnie. Dodaj brakujace pliki.");
-    product.betaLabelOCR={version:2,photoName:available[0].name,numbers:data.numbers,photos:data.photos,warnings:data.warnings,readAt:new Date().toISOString()};schedule();
     const compact=value=>String(value||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
     const clear=data.numbers.filter(item=>item.legibility==="clear");
-    const preferred=clear.some(item=>item.kind==="oem")?clear.filter(item=>item.kind==="oem"):clear;
+    product.betaOEMNumbers=clear.filter(item=>item.kind==="oem").map(item=>item.number);
     const review=()=>{
       window.LabelOCR.show(ocrResult,data,{
         photos:data.photos,
         photoFor:item=>{const photo=state.localPhotosByName.get(item.photoName);return photo?{name:item.photoName,url:photo.url}:null;},
-        currentNumber:numberBefore,
-        valid:()=>{if(!writable()||!unchanged()){status("Aukcja, numer lub zdjecia zmienily sie. Uruchom odczyt ponownie.",true);return false;}return true;},
+        get currentNumber(){return partNumber.value;},
+        valid:()=>{if(!writable()||!unchanged(true)){status("Aukcja, numer lub zdjecia zmienily sie. Uruchom odczyt ponownie.",true);return false;}return true;},
         apply:async(number,enrich,item)=>{
           if(item?.photoName){previewPhotoName=item.photoName;renderPhotos();}
           partNumber.value=number;partNumber.dispatchEvent(new Event("input",{bubbles:true}));
@@ -255,12 +285,24 @@
       });
     };
     if(numberBefore&&clear.some(item=>compact(item.number)===compact(numberBefore)))return {number:numberBefore,numbers:[],warning:data.warnings.join(" ")};
-    if(!numberBefore&&preferred.length===1&&preferred[0].kind==="oem"&&!data.warnings.length&&data.numbers.every(item=>item.legibility==="clear"))return {number:preferred[0].number,numbers:[],warning:""};
+    const primary=window.LabelOCR.chooseOEM(data);
+    if(!numberBefore&&primary){
+      if(product.betaOEMNumbers.length>1)review();
+      return {number:primary.number,numbers:clear.map(item=>({number:item.number,kind:item.kind})),warning:[...data.warnings,...(product.betaOEMNumbers.length>1?[`Odczytano kilka OEM: ${product.betaOEMNumbers.join(", ")}. Glowny numer: ${primary.number}.`]:[])].join(" ")};
+    }
     if(!data.numbers.length)return {number:numberBefore,numbers:[],warning:`Sprawdzono ${available.length} zdjec; nie odczytano numeru. AI korzystalo z komentarza i wpisanych danych. `+data.warnings.join(" ")};
     if(!numberBefore&&clear.length===data.numbers.length)return {number:"",numbers:clear.map(item=>({number:item.number,kind:item.kind})),warning:data.warnings.join(" "),review};
-    review();product.betaAIResult="AI: numery ze zdjec wymagaja potwierdzenia.";
-    status("Odczyty sa niepewne lub sprzeczne z wpisanym numerem. Pokazano numery wraz ze zdjeciami zrodlowymi.",true);
-    return null;
+    review();product.betaAIResult="AI: niepewne numery pozostawiono do sprawdzenia; uzupelniam pozostale dane.";
+    return {number:numberBefore,numbers:numberBefore?[]:clear.map(item=>({number:item.number,kind:item.kind})),warning:"Niepewnych numerow nie wpisano automatycznie. Pozostale dane uzupelniono z komentarza i potwierdzonych zrodel.",review};
+  }
+  function mergeAnalysis(first,next) {
+    const values={...next.proposal},retained=new Set();
+    for(const key of ["title","partName","partNumber","side","conditionNotes","pricePLN","location","description","vehicleId"]){
+      if(values[key]==null&&first.proposal[key]!=null){values[key]=first.proposal[key];retained.add(key);}
+    }
+    values.evidence=[...(next.proposal.evidence||[]),...(first.proposal.evidence||[]).filter(item=>retained.has(item.field))];
+    values.warnings=[...new Set([...(first.proposal.warnings||[]),...(next.proposal.warnings||[])])];
+    return {...next,proposal:values,sources:[...new Set([...(first.sources||[]),...(next.sources||[])])]};
   }
   function waitAI(milliseconds) {
     const signal=controller.signal;
@@ -302,7 +344,7 @@
         let data=await ai("suggest",JSON.stringify({...payload,...(job?{job}:{})}),"application/json");
         const started=Date.now();
         while(data.pending){
-          job=data.job;product.betaAIJob={job,inputKey,expires:Date.now()+1800000};schedule();status(data.message||"AI analizuje dane i internet...");
+          job=data.job;product.betaAIJob={job,inputKey,review:payload.review===true,expires:Date.now()+1800000};schedule();status(data.message||"AI analizuje dane i internet...");
           if(Date.now()-started>600000)throw new Error("Analiza nadal trwa. Kliknij AI ponownie, aby sprawdzic to samo zadanie; nie wysylamy go drugi raz.");
           await waitAI(Math.max(3,Math.min(15,data.retryAfter||5))*1000);
           data=await ai("suggest",JSON.stringify({...payload,job}),"application/json");
@@ -311,17 +353,30 @@
         return data;
         }
         const withLabel=()=>{const payload=buildPayload();payload.context.current.partNumber=label.number;payload.context.labelNumbers=(label.numbers||[]).slice(0,64);return payload;};
-        let data=await analyze(withLabel());
+        const firstPayload=withLabel(),reviewPayload={...firstPayload,review:true};
+        const resumeReview=product.betaAIJob?.review===true&&product.betaAIJob.expires>Date.now()&&product.betaAIJob.inputKey===JSON.stringify(reviewPayload);
+        let data=await analyze(resumeReview?reviewPayload:firstPayload);
+        const unresolved=(!data.proposal.title&&!data.proposal.partName)||(firstPayload.useWeb&&label.numbers?.length&&!data.proposal.partNumber&&!label.number&&!partNumber.value.trim());
+        const usefulClues=label.number||label.numbers?.length||el("betaComment").value.trim();
+        if(unresolved&&usefulClues&&data.model!==fieldReviewModel&&!resumeReview&&!product.betaAIReviewUsed){
+          product.betaAIReviewUsed=true;schedule();status("Pierwsza analiza nie rozstrzygnela danych. Jednorazowo sprawdzam mocniejszym modelem...");
+          try{data=mergeAnalysis(data,await analyze(reviewPayload));}
+          catch(error){if(error.name==="AbortError"||product.betaAIJob?.review)throw error;data.proposal.warnings=[...(data.proposal.warnings||[]),"Mocniejsza analiza niedostepna; zachowano wynik pierwszej."];}
+        }
         const categoryPhrase = data.proposal.title || data.proposal.partName;
         if((!state.categoryId||!categoryLocked)&&categoryPhrase&&state.allegroConnected&&(!state.categoryId||categorySelection.query!==categoryPhrase)){
           status("Rozpoznano czesc. Pobieram kategorie i analizuje jej parametry...");
           const previousCategoryId=state.categoryId;
           clearTimeout(categoryLookupTimer);await loadAllegroCategory(categoryPhrase);
           if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
-          if(state.categoryId&&state.categoryId!==previousCategoryId){styleExamples=await memory.loadStyle(false,controller.signal);data=await analyze(withLabel());}
+          if(state.categoryId&&state.categoryId!==previousCategoryId){styleExamples=await memory.loadStyle(false,controller.signal);data=mergeAnalysis(data,await analyze(withLabel()));}
           if(!state.categoryId){data.proposal.categoryId=null;data.proposal.warnings=[...(data.proposal.warnings||[]),"Nie potwierdzono kategorii dla pelnego tytulu. Wybierz ja recznie; nie przywracamy wczesniejszej sugestii."];}
         }
         if(label.warning)data.proposal.warnings=[...(data.proposal.warnings||[]),label.warning];
+        if(!data.proposal.partNumber&&label.number&&!partNumber.value.trim()){
+          data.proposal.partNumber=label.number;
+          data.proposal.evidence=[...(data.proposal.evidence||[]),{field:"partNumber",source:"current",detail:"Czytelny OEM odczytany ze zdjec tej aukcji",url:null}];
+        }
         if(label.numbers?.length&&!data.proposal.partNumber&&!partNumber.value.trim())label.review?.();
         // Recover provenance of older AI-generated fields, never of manually changed text.
         const previous=previousProposal;
@@ -428,7 +483,7 @@
     for(const definition of state.requiredParameters){const name=normalizeText(definition.name);if(!isCatalogNumberParameter(name))continue;const value=isOriginalCatalogNumberParameter(name)?partNumber.value.trim():window.CatalogNumberOptions.value(partNumber.value,titleInput.value);if(value!==null)state.parameterValues[definition.id]=value;}
     renderRequiredParameters();
     if (chosen.has("location")) product.betaLocation = values.location;
-    product.betaAIApplied={...product.betaAIApplied,...(chosen.has("title")?{title:titleInput.value}:{}),...(chosen.has("notes")?{description:state.descriptionText}:{})};
+    product.betaAIApplied={...product.betaAIApplied,...(chosen.has("number")?{number:partNumber.value}:{}),...(chosen.has("title")?{title:titleInput.value}:{}),...(chosen.has("notes")?{description:state.descriptionText}:{})};
     saveActiveProductDraft(); updateSummary(); if(automatic)showProposal();else clearProposal(); schedule(); status("Uzupelniono zaznaczone pola. Sprawdz tytul, numer i opis. Niczego nie wystawiono.");
   }
   function schedule() { dirty = true; if (!ready) return; clearTimeout(timer); timer = setTimeout(() => void save(), 900); }
@@ -538,7 +593,8 @@
   void window.getWystawiaczToken().then(token => fetch("/api/beta/status", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" })).then(async response => {
     if (!response.ok) throw new Error("status");
     const data = await response.json(); aiAvailable = data.aiEnabled === true;publishingAllowed=window.BetaRelease&&data.publishing===true;
-    aiStatus.textContent = aiAvailable ? `AI skonfigurowane. Pola: ${data.model||"model serwera"}; zdjecia: ${data.ocrModel||"model serwera"}. Klucz i dostep sprawdzamy przy przetwarzaniu.` : "AI jest wylaczone na serwerze. Mozesz dzielic zdjecia i nagrywac komentarze. Wlaczenie: BETA_AI_ENABLED=true oraz serwerowy OPENAI_API_KEY.";
+    fieldReviewModel=data.reviewModel||"gpt-6.2-astra";
+    aiStatus.textContent = aiAvailable ? `Pola: ${data.model||"model serwera"}; OCR: ${data.ocrModel||"model serwera"}. Trudne przypadki: ${data.reviewModel||"model serwera"} / ${data.ocrReviewModel||"model serwera"}. Limit automatyczny na aukcje: 2 zdjecia + 1 analiza danych.` : "AI jest wylaczone na serwerze. Mozesz dzielic zdjecia i nagrywac komentarze. Wlaczenie: BETA_AI_ENABLED=true oraz serwerowy OPENAI_API_KEY.";
     sync();
   }).catch(() => { aiStatus.textContent = "Nie odczytano konfiguracji AI. Odswiez karte lub sprawdz dostep do bety. Niczego nie wyslano do AI."; sync(); });
   void openDb().then(async database => {

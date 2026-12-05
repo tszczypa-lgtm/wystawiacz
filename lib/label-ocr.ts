@@ -12,7 +12,7 @@ export const labelSchema = {
 };
 
 export function labelImage(raw: unknown) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some(k => k !== "image")) throw Error("image");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some(k => !["image","review"].includes(k)) || ("review" in raw && typeof raw.review!=="boolean")) throw Error("image");
   const image = (raw as { image?: unknown }).image;
   if (typeof image !== "string" || image.length > 4 * 1024 * 1024) throw Error("image");
   const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(image);

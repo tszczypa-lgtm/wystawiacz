@@ -20,6 +20,17 @@
     } finally { URL.revokeObjectURL(url); }
   }
   const compact = value => String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  function reviewPriority(data) {
+    if(data.tier==="review"||data.model==="gpt-4.1")return 0;
+    if(data.numbers.some(item=>item.legibility!=="clear"))return 3;
+    if(!data.numbers.length&&(data.lines?.length||data.codes?.length))return 2;
+    if(data.numbers.some(item=>item.kind==="unknown"))return 1;
+    return 0;
+  }
+  function chooseOEM(data) {
+    return data.numbers.filter(item=>item.kind==="oem"&&item.legibility==="clear")
+      .sort((a,b)=>(b.photoNames?.length||1)-(a.photoNames?.length||1))[0]||null;
+  }
   function combine(reads) {
     const numbers=new Map(),warnings=[];
     for(const read of reads){
@@ -33,7 +44,7 @@
         previous.kind=kind;
       }
     }
-    return {numbers:[...numbers.values()],warnings:[...new Set(warnings)],photos:reads.map(read=>({photoName:read.name,fingerprint:read.fingerprint,lines:read.data.lines||[],numbers:read.data.numbers,codes:read.data.codes||[],warnings:read.data.warnings||[],model:read.data.model}))};
+    return {numbers:[...numbers.values()],warnings:[...new Set(warnings)],photos:reads.map(read=>({photoName:read.name,fingerprint:read.fingerprint,lines:read.data.lines||[],numbers:read.data.numbers,codes:read.data.codes||[],warnings:read.data.warnings||[],model:read.data.model,tier:read.data.tier}))};
   }
   function show(container, data, context) {
     container.replaceChildren(); container.hidden = false;
@@ -70,5 +81,5 @@
     }
     const close = document.createElement("button"); close.type = "button"; close.textContent = "Zamknij odczyt"; close.onclick = () => { container.hidden = true; }; container.append(close);
   }
-  window.LabelOCR = { imageData, show, combine, fingerprint };
+  window.LabelOCR = { imageData, show, combine, fingerprint, reviewPriority, chooseOEM };
 })();

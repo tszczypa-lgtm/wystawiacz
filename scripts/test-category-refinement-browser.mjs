@@ -4,14 +4,22 @@ import {createServer} from 'node:http';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const root=new URL('../public/wystawiacz-beta/',import.meta.url),queries=[],suggestions=[],held=new Map();
-let holdName='',holdParameter='',ocrCount=0;
+let holdName='',holdParameter='',ocrCount=0,reviewCount=0;const photoReads=[];
+let tieredMode='',firstPhoto=0;const tieredCalls=[];
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://fixture'),path=url.pathname;
   const send=data=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));};
   if(path.startsWith('/api/')){
     if(path.endsWith('/status'))return send({allowed:true,aiEnabled:true});
     if(path.endsWith('/health'))return send({connected:false});
-    if(path.endsWith('/ocr')){ocrCount++;return send({model:'fixture-vision',codes:ocrCount===1?['qr','barcode']:[],lines:['S118731201'],numbers:[{number:'S118731201',lineIndex:0,kind:'unknown',legibility:'clear'}],warnings:[]});}
+    if(path.endsWith('/ocr')){let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);
+      if(tieredMode){tieredCalls.push({kind:'ocr',review:body.review===true});let numbers=[];
+        if(tieredMode==='multiple')numbers=(!firstPhoto++?['A1669000518','A2129004202']:['A2129004202']).map(number=>({number,kind:'oem',legibility:'clear'}));
+        if(tieredMode==='difficult')numbers=[{number:'A1669000518',kind:'oem',legibility:body.review?'clear':'uncertain'}];
+        if(tieredMode==='research')numbers=[{number:'S118731201',kind:'unknown',legibility:'clear'}];
+        return send({model:body.review?'gpt-4.1':'gpt-4.1-mini',tier:body.review?'review':'first',codes:[],lines:['Label'],numbers,warnings:[]});
+      }
+      ocrCount++;if(body.review)return send({...photoReads[reviewCount++],tier:'review'});const data={model:'fixture-vision',codes:photoReads.length===0?['qr','barcode']:[],lines:['S118731201'],numbers:[{number:'S118731201',lineIndex:0,kind:'unknown',legibility:'clear'}],warnings:[]};photoReads.push(data);return send(data);}
     if(path.endsWith('/matching-categories')){
       const name=url.searchParams.get('name');queries.push(name);
       if(name===holdName)await new Promise(resolve=>held.set('name',resolve));
@@ -25,6 +33,7 @@ const server=createServer(async(req,res)=>{
     }
     if(path.endsWith('/suggest')){
       let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);suggestions.push(body);
+      if(tieredMode){tieredCalls.push({kind:'suggest',review:body.review===true});const missing=tieredMode==='research'&&!body.review;return send({model:body.review?'gpt-6.2-astra':'gpt-6.2-sol',proposal:{title:missing?null:'Sterownik drzwi',partName:missing?null:'Sterownik drzwi',partNumber:body.review?'S118731201':null,description:'Sterownik drzwi z komentarza.',parameters:[],evidence:[],warnings:[],questions:[]}});}
       return send({proposal:{title:'Sterownik LPG BRC DE815402',partName:'Sterownik LPG BRC',partNumber:null,description:'Sterownik LPG.',vehicleId:null,categoryId:null,parameters:[],evidence:[],warnings:[],questions:[]}});
     }
     res.statusCode=409;return send({message:'Fixture: nie polaczono'});
@@ -98,7 +107,7 @@ try{
   assert.ok(suggestions.length>beforeUnknown,'Clear unknown markings are researched without being treated as an approved number');
   assert.equal(suggestions.at(-1).context.current.partNumber,'');
   assert.equal(suggestions.at(-1).context.labelNumbers[0].number,'S118731201');
-  assert.equal(ocrCount,2,'All assigned photos are checked, not just the preview');
+  assert.equal(ocrCount,4,'All assigned photos are checked, with at most two difficult-photo reviews');
   assert.deepEqual(await page.evaluate(()=>publicationPhotoNames(state.products.find(p=>p.id===activeProductId))),['label-b.png'],'Photo with a code is excluded from publication, not from OCR');
   assert.deepEqual(await page.evaluate(()=>state.selectedPhotoNames),['label-a.png','label-b.png'],'Code photo stays assigned to the auction');
   assert.equal(await page.locator('#photoGrid [data-code-photo="label-a.png"]').getAttribute('aria-pressed'),'true');
@@ -118,13 +127,13 @@ try{
   assert.match(await page.locator('#betaLabelResult').textContent(),/label-a.png/);
   assert.equal(await page.locator('#betaLabelResult img').getAttribute('src'),await page.evaluate(()=>state.localPhotosByName.get('label-a.png').url),'OCR result shows its actual source image');
   await page.evaluate(()=>{previewPhotoName='label-b.png';renderPhotos();});assert.equal(await page.locator('#betaLabelResult').isVisible(),true,'Multi-image results retain explicit sources when the preview changes');
-  await page.locator('#betaSuggest').click();await page.waitForFunction(()=>!document.getElementById('betaSuggest').disabled);assert.equal(ocrCount,2,'Repeat analysis reuses both photo reads');
+  await page.locator('#betaSuggest').click();await page.waitForFunction(()=>!document.getElementById('betaSuggest').disabled);assert.equal(ocrCount,4,'Repeat analysis reuses both photo reads');
   await page.evaluate(()=>{for(const photo of state.localPhotosByName.values()){if(!photo.file)continue;photo.file=new File([photo.file],photo.name,{type:photo.file.type,lastModified:photo.file.lastModified});}});
   await page.locator('#betaSuggest').click();await page.waitForFunction(()=>!document.getElementById('betaSuggest').disabled);
-  assert.equal(ocrCount,2,'Reopened files with the same bytes reuse the persisted OCR result, not only the in-memory file cache');
+  assert.equal(ocrCount,4,'Reopened files with the same bytes reuse the persisted OCR result, not only the in-memory file cache');
   await page.evaluate(()=>{const photo=state.localPhotosByName.get('label-a.png');photo.file=new File([photo.file,'changed bytes'],photo.name,{type:photo.file.type,lastModified:photo.file.lastModified});});
   await page.locator('#betaSuggest').click();await page.waitForFunction(()=>!document.getElementById('betaSuggest').disabled);
-  assert.equal(ocrCount,3,'Changed image bytes invalidate the saved OCR even with the same filename and timestamp');
+  assert.equal(ocrCount,5,'Changed image bytes invalidate saved OCR without renewing the spent review budget');
   await page.setViewportSize({width:1500,height:1000});await page.locator('[data-list-layout="left"]').click();
   await page.addScriptTag({url:'/wystawiacz/listing-ovoko.js'});
   await page.evaluate(()=>window.ListingOvoko.mount({selected:getSelectedVehicle,toast:showToast,upload:product=>uploadProductImages(product),publishCurrent:publishCurrentTarget,useHistory(){}}));
@@ -146,6 +155,30 @@ try{
   await page.locator('.list-section').screenshot({path:fileURLToPath(new URL('../outputs/beta-preview/compact-prices.png',import.meta.url))});
   await page.setViewportSize({width:390,height:844});
   assert.ok(await layoutCard.evaluate(card=>{const box=card.getBoundingClientRect();return [...card.querySelectorAll('button,input')].every(control=>{const b=control.getBoundingClientRect();return b.left>=box.left&&b.right<=box.right+1&&b.top>=box.top&&b.bottom<=box.bottom+1;});}),'Compact actions and both prices also fit on a narrow screen');
+  async function tieredCase(mode,count){
+    tieredMode=mode;firstPhoto=0;tieredCalls.length=0;
+    await page.evaluate(async({mode,count})=>{state.allegroConnected=false;document.getElementById('betaUseWeb').checked=mode==='research';const canvas=document.createElement('canvas');canvas.width=80;canvas.height=80;const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));const names=[];for(let n=0;n<count;n++){const name=`${mode}-${n}.png`,file=new File([blob],name,{type:'image/png'});state.localPhotosByName.set(name,{name,file,url:URL.createObjectURL(file)});names.push(name);}const product={id:mode,title:'Czesc 1',photoNames:names,stock:1,betaComment:'Sterownik drzwi, uzywany'};state.products.push(product);editProduct(product.id);BetaWorkflow.refresh();},{mode,count});
+    await page.locator('#betaSuggest').click();await page.waitForFunction(()=>!document.getElementById('betaSuggest').disabled);
+  }
+  await tieredCase('multiple',2);
+  assert.equal(await page.locator('#partNumber').inputValue(),'A2129004202','Two readable OEMs fill the repeated main OEM instead of blocking the auction');
+  assert.deepEqual(await page.evaluate(()=>state.products.find(p=>p.id==='multiple').betaOEMNumbers),['A1669000518','A2129004202'],'Other readable OEMs remain saved separately');
+  assert.equal(tieredCalls.filter(call=>call.review).length,0,'Readable OEMs do not trigger expensive verification');
+  page.once('dialog',dialog=>dialog.accept());await page.locator('#betaLabelResult').getByRole('button',{name:'Uzyj numeru',exact:true}).first().click();
+  assert.equal(await page.locator('#partNumber').inputValue(),'A1669000518','The alternative OEM can still be selected after automatic filling');
+  await tieredCase('difficult',1);
+  assert.equal(await page.locator('#partNumber').inputValue(),'A1669000518','A difficult label is upgraded and filled automatically after a clear review');
+  assert.deepEqual(tieredCalls.filter(call=>call.kind==='ocr').map(call=>call.review),[false,true]);
+  await tieredCase('bounded',4);
+  assert.equal(tieredCalls.filter(call=>call.kind==='ocr'&&call.review).length,2,'Only two difficult photos receive the expensive OCR');
+  assert.match(await page.locator('#titleInput').inputValue(),/Sterownik/,'Missing numbers do not block other useful fields');
+  await page.locator('#betaSuggest').click();await page.waitForFunction(()=>!document.getElementById('betaSuggest').disabled);
+  assert.equal(tieredCalls.filter(call=>call.kind==='ocr'&&call.review).length,2,'Repeated clicks cannot renew the spent automatic photo-review budget');
+  await tieredCase('research',1);
+  assert.equal(await page.locator('#partNumber').inputValue(),'S118731201','Unresolved first-pass data can be filled by the single stronger field analysis');
+  assert.equal(tieredCalls.filter(call=>call.kind==='suggest'&&call.review).length,1);
+  await page.locator('#betaSuggest').click();await page.waitForFunction(()=>!document.getElementById('betaSuggest').disabled);
+  assert.equal(tieredCalls.filter(call=>call.kind==='suggest'&&call.review).length,1,'The stronger field analysis is not repeated automatically');
   assert.deepEqual(errors,[]);
   console.log('Category/OCR: category refresh, source photos, code badges, exclusion controls, session metadata, shared upload filtering and compact card layout passed. Allegro/AI mocked.');
 }finally{for(const resolve of held.values())resolve();await browser?.close();await new Promise(resolve=>server.close(resolve));}
