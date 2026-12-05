@@ -13,6 +13,16 @@ function input(value:Data,keys:string[]){
  }
 }
 const escape=(text:string)=>text.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+function formattedDescription(text:string){
+ let list=false,html="";
+ for(const raw of text.split(/\r?\n/)){
+  const line=raw.trim();if(!line){if(list)html+="</ul>";list=false;continue;}
+  const bold=(value:string)=>escape(value).replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>");
+  if(line.startsWith("- ")){if(!list)html+="<ul>";list=true;html+=`<li>${bold(line.slice(2))}</li>`;}
+  else{if(list)html+="</ul>";list=false;html+=`<p>${bold(line)}</p>`;}
+ }
+ return html+(list?"</ul>":"");
+}
 async function preview(id:string,values:Data,raw:unknown){return{id,values,revision:await ovokoWriteDigest(JSON.stringify(raw))};}
 async function verify(read:()=>Promise<Data>,matches:(value:Data)=>boolean){
  let after=await read();
@@ -20,7 +30,8 @@ async function verify(read:()=>Promise<Data>,matches:(value:Data)=>boolean){
  return{after,confirmed:matches(after)};
 }
 export async function editAllegroOffer(remote:Remote,value:Data,owner:string){
- input(value,["title","description","price"]);
+ input(value,["title","description","price","descriptionFormat"]);
+ if(value.operation==="save"&&value.changes.descriptionFormat!==undefined&&(value.changes.descriptionFormat!=="markdown"||value.changes.description===undefined))throw new OvokoError(400,"Nieprawidlowy format opisu.");
  const read=async()=>{
   const owned=await remote(`/sale/offers?offer.id=${value.id}&limit=1`,{signal:AbortSignal.timeout(10000)});
   if(!Array.isArray(owned.offers)||owned.offers.length!==1||String(owned.offers[0].id)!==value.id)throw new OvokoError(404,"Oferta nie nalezy do polaczonego konta Allegro.");
@@ -37,11 +48,11 @@ export async function editAllegroOffer(remote:Remote,value:Data,owner:string){
  if(value.changes.price!==undefined){if(!["PLN","EUR","CZK","HUF"].includes(current.values.currency))throw new OvokoError(409,"Nie potwierdzono waluty Allegro.");patch.sellingMode={price:{amount:value.changes.price,currency:current.values.currency}};}
  if(value.changes.description!==undefined){
   const images=(current.row.description?.sections||[]).map((section:Data)=>({items:(section.items||[]).filter((item:Data)=>item.type==="IMAGE")})).filter((section:Data)=>section.items.length);
-  patch.description={sections:[{items:[{type:"TEXT",content:`<p>${escape(value.changes.description).replace(/\r?\n/g,"<br>")}</p>`}]},...images]};
+  patch.description={sections:[{items:[{type:"TEXT",content:value.changes.descriptionFormat==="markdown"?formattedDescription(value.changes.description):`<p>${escape(value.changes.description).replace(/\r?\n/g,"<br>")}</p>`}]},...images]};
  }
  try{
   await remote(`/sale/product-offers/${value.id}`,{method:"PATCH",signal:AbortSignal.timeout(20000),headers:{"Content-Type":"application/vnd.allegro.public.v1+json"},body:JSON.stringify(patch)});
-  const {after,confirmed}=await verify(read,after=>Object.entries(value.changes).every(([key,text])=>key==="description"?JSON.stringify(after.row.description)===JSON.stringify(patch.description):key==="price"?Number(after.values[key])===Number(text):String(after.values[key]).trim()===String(text).trim()));
+  const {after,confirmed}=await verify(read,after=>Object.entries(value.changes).every(([key,text])=>key==="descriptionFormat"|| (key==="description"?JSON.stringify(after.row.description)===JSON.stringify(patch.description):key==="price"?Number(after.values[key])===Number(text):String(after.values[key]).trim()===String(text).trim())));
   return{state:confirmed?"done":"uncertain",...after,row:undefined,message:confirmed?"Zapisano zmiany Allegro.":"Wyslano edycje Allegro, ale nie potwierdzono wszystkich zmian. Sprawdz oferte; nie ponawiamy automatycznie."};
  }catch{return{state:"uncertain",message:"Nie potwierdzono wyniku edycji Allegro. Sprawdz oferte; nie ponawiamy automatycznie."};}
 }

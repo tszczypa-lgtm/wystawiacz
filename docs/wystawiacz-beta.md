@@ -102,3 +102,9 @@ Starszy `scripts/test-allegro-port.mjs` nie przechodzi obecnie asercji `oauth_de
 `scripts/test-beta-qr.mjs`: prawdziwy generator/dekoder QR, obrocone zdjecia JPEG, obce QR, kolejnosc nazw, reczne separatory, powtarzanie bez duplikatow, blad obrazu i anulowanie. Biblioteki sa przypiete i serwowane z vendor; bez CDN i zmian zaleznosci projektu.
 
 Przed szerszym udostepnieniem: reczny test mikrofonu, test rzeczywistego OpenAI na koncie z budzetem, zgody/informacje o przetwarzaniu danych, niezalezny przeglad i osobne srodowisko staging. Nie wlaczac publikacji w tej becie.
+
+## Publikacja i edycja w udostepnionych trybach
+
+- Wysylka z istniejacej oferty Allegro do Ovoko czeka na potwierdzone ACTIVE. ACTIVATING i INACTIVE bez bledow walidacji oznaczaja tylko oczekiwanie na odczyt, nie zgode na wysylke. Po 12 odczytach lub 60 sekundach oczekiwania aplikacja zatrzymuje krok Ovoko i zachowuje ID Allegro. Ponowienie dotyczy Ovoko, nigdy ponownego tworzenia Allegro. Bledy walidacji Allegro sa pokazywane bez oczekiwania; ENDED i nieznane statusy nie omijaja dotychczasowych blokad.
+- Klikniecie wystawionej pozycji w trybach Z aplikacji / Separatory otwiera normalny formularz. Odczytujemy aktualne wartosci i rewizje portali; Zapisz zmiany na portalach aktualizuje tytul Allegro, ceny, opis i numer Ovoko. Zdjecia, zapas, kategoria, auto i wysylka pozostaja bez zmian. Pogrubienia i listy opisu Allegro sa zachowane, Ovoko otrzymuje tekst. Niezmienione opisy nie sa wysylane przy samej zmianie ceny. Kazdy portal ma osobny wynik, bez automatycznego ponawiania niepewnego zapisu. Niepewny wynik wymaga ponownego odczytu przez klikniecie pozycji.
+- Testy: test-workspace-listing-activation.mjs, test-listing-ovoko-browser.mjs, test-listing-tools-browser.mjs i test-published-offer-edit.mjs. Testy korzystaja z atrap portali; nie publikuja ofert na zywo.

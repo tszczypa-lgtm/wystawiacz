@@ -5,6 +5,7 @@ import {pathToFileURL,fileURLToPath} from "node:url";
 const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const root=new URL("../public/wystawiacz/",import.meta.url),library=new Map();
 let carCreates=0,allegroWrites=0,partWrites=0,nativeWrites=0,failPart=true,connected=false,requests=[],editWrites=0;
+let activationWaits=2,activationForever=false,activationReads=0;
 const oldCar={id:"old-session-car",manufacturer:"BMW",short:"BMW F40",full:"BMW F40 2020",buttonLabel:"Stare BMW"};
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,"http://fixture.test"),path=url.pathname;
@@ -36,7 +37,7 @@ const server=createServer(async(req,res)=>{
   if(path==="/api/ovoko/bulk")data={ok:true,binding:{sellerId:"55",fingerprint:"fixture"}};
   if(path==="/api/ovoko/workspace-listing"){
    assert.ok(library.has(body.vehicleId));assert.equal(body.price,"120.00");
-   if(body.operation==="prepare")data={ok:true,prepared:{donorId:"101"},expectedSource:{price:"100.00",stock:1}};
+   if(body.operation==="prepare"){activationReads++;data=activationForever||activationWaits-->0?{activationPending:true,allegroStatus:'ACTIVATING',retryAfter:1}:{ok:true,allegroStatus:'ACTIVE',prepared:{donorId:"101"},expectedSource:{price:"100.00",stock:1}};}
    else{partWrites++;if(failPart){res.statusCode=502;data={message:"Testowy blad Ovoko"};}else data={ok:true,partId:"222"};}
   }
   if(path==="/api/ovoko/workspace-native"){
@@ -104,6 +105,7 @@ try{
  assert.equal(await page.locator('[data-ovoko-product-id="part1"][data-ovoko-target="both"]').textContent(),'Na obu');
  await page.evaluate(()=>publishProduct("part1","both"));
  assert.equal(await page.evaluate(()=>window.allegroWrites),1);assert.equal(partWrites,1);
+ assert.equal(activationReads,3,'Ovoko waits for activation using reads only');
  assert.equal(await page.evaluate(()=>state.products[0].publishStatus),"WYSTAWIONO");
  assert.match(await page.locator("#productList").textContent(),/Testowy blad Ovoko/);
  assert.equal(await page.locator("[data-ovoko-target=ovoko]").textContent().then(s=>s.trim()),"Wystaw Ovoko");
@@ -210,5 +212,15 @@ try{
  await page.waitForFunction(()=>typeof state!=="undefined");
  assert.notEqual(await page.locator("#addButton").textContent(),"Zapisz w Wystawiaczu");
  assert.deepEqual(errors,[]);
- console.log("Listing Ovoko browser: compact navy fields, automatic category, full paged history, direct selection without session-list edits, standalone Ovoko/no Allegro offer, multi-unit progress and dual-channel retry passed. No live publications.");
+ activationForever=true;const writesBeforePending=partWrites,allegroBeforePending=requests.filter(row=>row.path.endsWith('/product-offers')).length;
+ await page.evaluate(id=>{state.products.push({id:'waiting',title:'Sterownik',allegroOfferId:'556',stock:1,ovokoListing:{enabled:true,target:'both',price:'120.00',stockMode:'shared',categoryId:'',vehicleId:id,vehicleName:''}});},id);
+ await page.evaluate(()=>publishProduct('waiting','ovoko'));
+ assert.equal(partWrites,writesBeforePending,'No Ovoko mutation while Allegro remains pending');
+ assert.equal(requests.filter(row=>row.path.endsWith('/product-offers')).length,allegroBeforePending,'Pending retry must not create another Allegro offer after navigation');
+ assert.match(await page.evaluate(()=>state.products.find(p=>p.id==='waiting').ovokoError),/kliknij tylko Ovoko/);
+ activationForever=false;activationWaits=0;
+ await page.evaluate(()=>publishProduct('waiting','ovoko'));
+ assert.equal(partWrites,writesBeforePending+1,'Once active, a retry continues only the existing Ovoko step');
+ assert.equal(requests.filter(row=>row.path.endsWith('/product-offers')).length,allegroBeforePending);
+ console.log("Listing Ovoko browser: compact fields, dual-channel activation wait, bounded pending reads, no duplicate Allegro creation, native stock progress and portal retry passed. No live publications.");
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

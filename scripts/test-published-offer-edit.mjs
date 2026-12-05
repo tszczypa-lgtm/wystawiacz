@@ -27,6 +27,12 @@ for(const changes of [{stock:'1'},{publication:'ACTIVE'},{price:'0'},{price:'-1'
 owns=false;await assert.rejects(editAllegroOffer(remote,{operation:'read',id:'1'},'owner'),/nie nalezy/);
 reset();view=await editAllegroOffer(remote,{operation:'read',id:'1'},'owner');mode='lost';result=await editAllegroOffer(remote,{operation:'save',id:'1',expected:view.revision,changes:{price:'90'}},'owner');assert.equal(result.state,'uncertain');assert.equal(writes.length,1);
 reset();view=await editAllegroOffer(remote,{operation:'read',id:'1'},'owner');mode='delayed';result=await editAllegroOffer(remote,{operation:'save',id:'1',expected:view.revision,changes:{price:'95'}},'owner');assert.equal(result.state,'done');assert.equal(writes.length,1,'Eventual readback never repeats PATCH');
+reset();view=await editAllegroOffer(remote,{operation:'read',id:'1'},'owner');
+result=await editAllegroOffer(remote,{operation:'save',id:'1',expected:view.revision,changes:{description:'**Pogrubione**\n- Punkt\n<script>alert(1)</script>',descriptionFormat:'markdown'}},'owner');
+assert.equal(result.state,'done');assert.equal(writes.length,1);const formatted=row.description.sections[0].items[0].content;
+assert.match(formatted,/<b>Pogrubione<\/b>/);assert.match(formatted,/<ul><li>Punkt<\/li><\/ul>/);assert.ok(!formatted.includes('<script>'));assert.ok(row.description.sections.flatMap(section=>section.items).some(item=>item.type==='IMAGE'));
+view=await editAllegroOffer(remote,{operation:'read',id:'1'},'owner');
+await assert.rejects(editAllegroOffer(remote,{operation:'save',id:'1',expected:view.revision,changes:{description:'x',descriptionFormat:'html'}},'owner'),/format opisu/);
 const original=globalThis.fetch,credentials={username:'fixture',password:'private-password',user_token:'private-token'};
 let part={id:'20',notes:'Old notes',price:'10.00',original_currency:'PLN',manufacturer_code:'ABC-123',status:'1',external_id:'tymo:555:1'},sent=[];
 try{

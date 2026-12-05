@@ -524,6 +524,8 @@ addButton.addEventListener("click", () => addCurrentProductToList());
 marketedBeforeGpsrInput.addEventListener("change", () => { gpsrDetails.open = !marketedBeforeGpsrInput.checked; });
 publishCurrentButton.addEventListener("click", () => publishCurrentTarget("allegro"));
 async function publishCurrentTarget(target) {
+  const published=state.products.find(item=>item.id===activeProductId);
+  if(window.PublishedForm?.isPublished(published)){await window.PublishedForm.save(published);return;}
   if (publishCurrentButton.disabled) return;
   publishCurrentButton.disabled = true;
   addButton.disabled = true;
@@ -539,6 +541,8 @@ async function publishCurrentTarget(target) {
 }
 
 function addCurrentProductToList() {
+  const published=state.products.find(item=>item.id===activeProductId);
+  if(window.PublishedForm?.isPublished(published)){void window.PublishedForm.save(published);return;}
   if(activeProductId&&state.products.find(item=>item.id===activeProductId)?.ovokoNativeStarted){showToast("Rozpoczety szkic Ovoko ma zapisane dane. Sprawdz wynik lub ponow Ovoko.");return;}
   if (activeProductId && publishingProducts.has(activeProductId)) {
     showToast("Ta aukcja jest w trakcie wystawiania. Poczekaj na wynik.");
@@ -659,6 +663,7 @@ function photoCodeBadge(name) {
 function bindPhotoCodeBadges(container) {
   container.querySelectorAll("[data-code-photo]").forEach(button=>button.onclick=event=>{
     event.stopPropagation();
+    if(window.PublishedForm?.isPublished(state.products.find(item=>item.id===activeProductId))){showToast("Zdjecia opublikowanej oferty pozostaja bez zmian.");return;}
     if(window.BetaWorkflow&&!window.BetaWorkflow.canEdit()||window.BetaAIBatchRunning||batchPublishing||publishingProducts.size)return;
     const info=getPhotoCodeInfo(button.dataset.codePhoto);
     if(!info)return;
@@ -686,17 +691,18 @@ function renderPhotos() {
   folderDetails.textContent = `${selectedCount} plików dodanych do produktu`;
   if (!previewPhotoName && folderPhotos.length) previewPhotoName = folderPhotos[0].name;
   const preview = state.localPhotosByName.get(previewPhotoName) || folderPhotos[0];
+  const publishedPhoto=window.PublishedForm?.isPublished(state.products.find(item=>item.id===activeProductId));
   photoPreview.src = preview?.url || "";
   photoPreviewName.textContent = preview?.name || "";
   let codeStatus=document.getElementById("photoCodeStatus");
   if(!codeStatus){codeStatus=document.createElement("span");codeStatus.id="photoCodeStatus";photoPreviewName.after(codeStatus);}
   codeStatus.innerHTML=preview?photoCodeBadge(preview.name):"";bindPhotoCodeBadges(codeStatus);
   codeStatus.hidden=!codeStatus.childElementCount;
-  rotatePhotoLeftButton.disabled = !preview || Boolean(preview.rotating);
-  rotatePhotoRightButton.disabled = !preview || Boolean(preview.rotating);
+  rotatePhotoLeftButton.disabled = publishedPhoto || !preview || Boolean(preview.rotating);
+  rotatePhotoRightButton.disabled = publishedPhoto || !preview || Boolean(preview.rotating);
   mainPhotoStatus.textContent = preview?.name && state.selectedPhotoNames[0] === preview.name ? "ZDJĘCIE GŁÓWNE" : "";
-  togglePhotoButton.disabled = !preview;
-  mainPhotoButton.disabled = !preview || !state.selectedPhotoNames.includes(preview?.name) || state.selectedPhotoNames[0] === preview?.name;
+  togglePhotoButton.disabled = publishedPhoto || !preview;
+  mainPhotoButton.disabled = publishedPhoto || !preview || !state.selectedPhotoNames.includes(preview?.name) || state.selectedPhotoNames[0] === preview?.name;
   togglePhotoButton.textContent = state.selectedPhotoNames.includes(preview?.name)
     ? "Odznacz zdjęcie"
     : "Zaznacz zdjęcie";
@@ -711,7 +717,7 @@ function renderPhotos() {
     .join("");
   bindPhotoCodeBadges(photoGrid);
   photoGrid.querySelectorAll(".photo-choice").forEach((button) => {
-    button.addEventListener("click", () => togglePhoto(button.dataset.photoName));
+    button.addEventListener("click", () => {if(window.PublishedForm?.isPublished(state.products.find(item=>item.id===activeProductId))){previewPhotoName=button.dataset.photoName;renderPhotos();return;}togglePhoto(button.dataset.photoName);});
   });
   renderDescriptionPreview();
   if(!window.BetaAIBatchRunning)revealPreviewPhoto();
@@ -766,7 +772,7 @@ function renderProducts() {
           ${product.allegroOfferId?`<button type="button" data-edit-allegro-id="${escapeHtml(product.id)}">Edytuj Allegro</button>`:!product.ovokoNativeStarted?`<button class="publish-button" type="button" aria-label="Wystaw Allegro" title="Wystaw Allegro" data-publish-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Allegro</button>`:""}
           ${!product.allegroOfferId&&!product.ovokoNativeStarted&&!product.ovokoResult?.done?`<button class="publish-both-button" type="button" data-ovoko-target="both" data-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Na obu</button>`:""}
           ${product.ovokoResult?.done&&product.ovokoResult?.partId?`<button class="ovoko-button" type="button" data-edit-ovoko-id="${escapeHtml(product.id)}">Edytuj Ovoko</button>`:!product.ovokoResult?.done?`<button class="ovoko-button" type="button" aria-label="${product.ovokoNativeStarted?"Ponow Ovoko":"Wystaw Ovoko"}" title="${product.ovokoNativeStarted?"Ponow Ovoko":"Wystaw Ovoko"}" data-ovoko-target="ovoko" data-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>${product.ovokoNativeStarted?"Ponow Ovoko":"Ovoko"}</button>`:""}
-          ${!product.ovokoResult?.done&&product.ovokoError&&!product.ovokoNativeStarted?`<button class="ovoko-button" type="button" data-edit-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Uzupelnij Ovoko</button>`:""}
+          ${!product.ovokoResult?.done&&product.ovokoError&&!product.ovokoPendingActivation&&!product.ovokoNativeStarted?`<button class="ovoko-button" type="button" data-edit-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Uzupelnij Ovoko</button>`:""}
         </div>
       </article>
     `)
@@ -895,6 +901,7 @@ function restoreShippingPreference(current = "") {
 }
 
 function resetForm() {
+  window.PublishedForm?.reset();
   ownOffers.clear();
   catalogLink.restore(null);
   state.selectedPhotos = [];
@@ -2177,7 +2184,7 @@ async function publishProduct(id, target) {
     product.publishStatus = "WYSTAWIONO";
     product.allegroResponse = result;
     if (product.ovokoListing?.enabled) await window.ListingOvoko.publish(product, renderProducts);
-    showToast(`Wystawiono aukcję${product.allegroOfferId ? ` ID: ${product.allegroOfferId}` : ""}.`);
+    showToast(product.ovokoListing?.enabled&&!product.ovokoResult?.done?`Allegro: ID ${product.allegroOfferId}. ${product.ovokoStatus||"Ovoko wymaga sprawdzenia."}`:`Wystawiono aukcje${product.allegroOfferId ? ` ID: ${product.allegroOfferId}` : ""}${product.ovokoResult?.done?" takze w Ovoko":""}.`);
   } catch (error) {
     product.publishStatus = "BŁĄD";
     product.publishError = `${stage}: ${error.message}${stage === "Tworzenie oferty" ? " Przed ponowna proba sprawdz Moje oferty w Allegro: przy przerwanym polaczeniu oferta mogla powstac." : ""}`;
@@ -2525,11 +2532,8 @@ function editProduct(id) {
   if (!product) return;
   if (publishingProducts.has(id)) return;
   if(product.ovokoNativeStarted&&!product.ovokoResult?.done){showToast("Rozpoczety szkic Ovoko: sprawdz wynik lub ponow tylko Ovoko.");return;}
-  if (product.allegroOfferId||product.ovokoResult?.done) {
-    if(window.PublishedOfferEditor)window.PublishedOfferEditor.open({offerId:product.allegroOfferId,partIds:product.ovokoResult?.partIds||[product.ovokoResult?.partId],notify:showToast,onSaved(results){for(const row of results.filter(row=>row.result.state==='done')){if(row.portal==='Allegro'){if(row.changes.title!==undefined)product.title=row.changes.title;if(row.changes.price!==undefined)product.price=row.changes.price;if(row.changes.description!==undefined)product.descriptionText=row.changes.description;}else if(row.changes.price!==undefined&&product.ovokoListing)product.ovokoListing.price=row.changes.price;}renderProducts();document.dispatchEvent(new Event('wystawiacz-session-change'));}});
-    else if(product.allegroOfferId)openPublishedOffer(product);
-    return;
-  }
+  if(window.PublishedForm&&!window.PublishedForm.canLeave())return;
+  window.PublishedForm?.reset();
   ownOffers.clear();
   clearTimeout(categoryLookupTimer); categoryLookupVersion++; categoryDetailsVersion++;
   activeProductId = id;
@@ -2573,6 +2577,7 @@ function editProduct(id) {
   renderPhotos();
   renderProducts();
   const activeCard = [...productList.querySelectorAll(".product-card")].find(card => card.dataset.productId === id);
+  if(window.PublishedForm?.isPublished(product))void window.PublishedForm.open(product);
   if (activeCard) {
     const listBounds = productList.getBoundingClientRect(), cardBounds = activeCard.getBoundingClientRect();
     const top = listBounds.top + productList.clientTop, bottom = top + productList.clientHeight;
@@ -2596,6 +2601,7 @@ function navigateProduct(direction) {
 function saveActiveProductDraft() {
   const product = state.products.find((item) => item.id === activeProductId);
   if (!product) return;
+  if(window.PublishedForm?.isPublished(product))return;
   if(product.ovokoNativeStarted||publishingProducts.has(product.id))return;
   Object.assign(product, getFormProduct(product.id));
   renderProducts();

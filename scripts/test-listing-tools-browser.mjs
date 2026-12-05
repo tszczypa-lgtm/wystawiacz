@@ -7,6 +7,8 @@ const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).h
 const owner = '00000000-0000-0000-0000-000000000001';
 const root = new URL('../public/wystawiacz-beta/', import.meta.url);
 const requests = [], published = [];
+const edits=[],editValues={Allegro:{title:'Modul aktualny',description:'<p>Aktualny opis</p>',descriptionFormat:'html',price:'100',currency:'PLN'},Ovoko:{number:'1234567',description:'Opis Ovoko',price:'125',currency:'PLN'}};
+let uncertainOvoko=true;
 const phone = { format:'wystawiacz-mobile-capture-v1', id:crypto.randomUUID(), name:'Sesja klienta', parts:[{id:crypto.randomUUID(),comment:'Uzywany sterownik 1234567 cena 100 zl',photos:[]}] };
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://fixture').pathname;
@@ -17,6 +19,12 @@ const server = createServer(async (req, res) => {
     if (path === '/api/capture/sessions') return res.end(JSON.stringify({owner,sessions:[{id:phone.id,name:phone.name}]}));
     if (path === '/api/capture/session') return res.end(JSON.stringify({owner,payload:phone,revision:1}));
     if (path === '/api/allegro/health') return res.end(JSON.stringify({connected:false}));
+    if(path==='/api/allegro/edit-offer'||path==='/api/ovoko/editor'){
+      let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw),portal=path.includes('/allegro/')?'Allegro':'Ovoko';
+      if(body.operation==='read')return res.end(JSON.stringify({id:body.id,revision:'a'.repeat(64),values:editValues[portal]}));
+      edits.push({portal,...body});const done=portal==='Allegro'||!uncertainOvoko;if(done)Object.assign(editValues[portal],body.changes);
+      return res.end(JSON.stringify({state:done?'done':'uncertain',revision:'b'.repeat(64),values:editValues[portal],message:done?'Zapisano '+portal:'Nie potwierdzono Ovoko'}));
+    }
     if (path === '/api/allegro/category-parameters/123') return res.end(JSON.stringify({parameters:[{id:'condition',name:'Stan',type:'dictionary',required:true,dictionary:[{id:'used',value:'Uzywany'}]}]}));
     if (path === '/api/allegro/upload-image') return res.end(JSON.stringify({location:'https://example.com/fixture.jpg'}));
     if(path==='/api/ovoko/workspace-native'){let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);return res.end(JSON.stringify(body.operation==='prepare'?{ticket:'fixture-ticket'}:{partId:'888',partIds:['888']}));}
@@ -104,6 +112,30 @@ try {
   await page.locator(`[data-ovoko-product-id="${bothId}"][data-ovoko-target="both"]`).click();
   await page.waitForFunction(id=>state.products.find(p=>p.id===id)?.ovokoResult?.done,bothId);
   assert.equal(published.length,2,'Both uses one additional Allegro publication and the owned-offer Ovoko flow');
+  await page.locator(`.product-card[data-product-id="${bothId}"] h3`).click();
+  await page.waitForFunction(()=>document.getElementById('addButton').textContent==='Zapisz zmiany na portalach'&&!document.getElementById('addButton').disabled);
+  assert.equal(await page.locator('#publishedOfferDialog').count(),0,'Published cards open in the normal form, not a modal');
+  assert.equal(await page.locator('#titleInput').inputValue(),'Modul aktualny');
+  assert.equal(await page.locator('#priceInput').inputValue(),'100');assert.equal(await page.locator('#listingOvokoPrice').inputValue(),'125');
+  assert.equal(await page.locator('#stockInput').isDisabled(),true);
+  await page.locator('#titleInput').fill('Poprawiony modul');await page.locator('#priceInput').fill('110');await page.locator('#listingOvokoPrice').fill('130');
+  await page.evaluate(()=>{state.descriptionText='**Opis poprawiony**\n- Punkt';descriptionTextInput.value=state.descriptionText;renderDescriptionPreview();});
+  await page.evaluate(()=>{addButton.click();addButton.click();});
+  await page.waitForFunction(()=>document.getElementById('publishedFormStatus').textContent.includes('Nie ponawiamy automatycznie'));
+  assert.equal(edits.length,2,'Double click updates each portal only once');assert.equal(published.length,2,'Editing never creates another offer');
+  assert.equal(edits[0].changes.descriptionFormat,'markdown');assert.match(edits[0].changes.description,/\*\*Opis poprawiony\*\*/);assert.ok(!edits[1].changes.description.includes('**'),'Ovoko receives plain notes, Allegro retains formatting');
+  assert.equal(await page.evaluate(id=>state.products.find(p=>p.id===id).price,bothId),'110');
+  assert.equal(await page.evaluate(id=>state.products.find(p=>p.id===id).ovokoListing.price,bothId),'125','An uncertain Ovoko result is not marked saved locally');
+  page.once('dialog',dialog=>dialog.accept());await page.locator(`.product-card[data-product-id="${bothId}"] h3`).click();
+  await page.waitForFunction(()=>!document.getElementById('addButton').disabled);
+  assert.equal(await page.locator('#listingOvokoPrice').inputValue(),'125','Reopening re-reads the portal after an uncertain result');
+  assert.equal(edits.length,2);
+  uncertainOvoko=false;await page.locator('#listingOvokoPrice').fill('135');await page.locator('#addButton').click();
+  await page.waitForFunction(()=>!document.getElementById('addButton').disabled);
+  await page.locator('#listingOvokoPrice').fill('136');await page.locator('#addButton').click();
+  await page.waitForFunction(()=>!document.getElementById('addButton').disabled);
+  assert.equal(edits.at(-1).expected,'b'.repeat(64),'Another normal-form save uses the confirmed new portal revision');
+  assert.equal(published.length,2);
   const appPage=await context.newPage();
   appPage.on('pageerror',error=>errors.push(error.message));
   await appPage.goto(`${base}#owner=${owner}&release=1&mode=phone`);

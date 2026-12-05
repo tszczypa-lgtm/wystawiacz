@@ -50,6 +50,8 @@
 .photo-code-badge.excluded { background: #783c00; color: #fff; }
 .code-photo-excluded .photo-thumb { opacity: .5; }
 .photo-code-badge:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
+body.editing-published-offer #publishCurrentButton, body.editing-published-offer #publishOvokoCurrentButton, body.editing-published-offer #publishBothCurrentButton { display: none; }
+#publishedFormStatus { font-size: 12px; color: var(--muted); line-height: 1.4; }
 .photo-rotate:disabled { opacity: .5; cursor: wait; }
 .photo-preview.zooming:has(.photo-rotate:hover) img { transform: none; }
 .vehicle-picker-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

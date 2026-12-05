@@ -81,7 +81,7 @@
     el("betaRecord").setAttribute("aria-label", recordLabel);
     el("betaRecord").title = recordLabel;
     el("betaTranscribe").disabled = !aiAvailable || !product || !recordings.has(activeProductId) || recording || pending || Boolean(batch);
-    el("betaSuggest").disabled = !aiAvailable || !product || !(el("betaComment").value.trim() || partNumber.value.trim() || state.selectedPhotoNames.some(name=>state.localPhotosByName.get(name)?.file)) || recording || pending || Boolean(batch);
+    el("betaSuggest").disabled = !aiAvailable || !product || Boolean(product.allegroOfferId||product.ovokoResult?.done) || !(el("betaComment").value.trim() || partNumber.value.trim() || state.selectedPhotoNames.some(name=>state.localPhotosByName.get(name)?.file)) || recording || pending || Boolean(batch);
     el("betaDownloadAudio").disabled = !product || !recordings.has(activeProductId);
     el("betaCancelAI").disabled = !pending && !batch;
     el("betaUseWeb").disabled = el("betaFillEmpty").disabled = el("betaConsent").disabled = el("betaSkipCodePhotos").disabled = pending || Boolean(batch);
