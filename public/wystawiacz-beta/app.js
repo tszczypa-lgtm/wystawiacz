@@ -743,6 +743,7 @@ function updateSummary() {
 }
 
 function renderProducts() {
+  window.ListingStatus?.refresh();
   renderBatchToolbar();
   emptyState.classList.toggle("hidden", state.products.length > 0);
   productList.innerHTML = state.products
@@ -759,7 +760,7 @@ function renderProducts() {
           <p>Wysyłka: ${escapeHtml(product.shippingRateName || "profil do wybrania")}</p>
           <p>Zwrot: ${escapeHtml(product.returnPolicyName || "brak")} · Reklamacja: ${escapeHtml(product.impliedWarrantyName || "brak")}</p>
           ${product.publishError ? `<p class="publish-error">Błąd Allegro: ${escapeHtml(product.publishError)}</p>` : ""}
-          ${product.ovokoListing?.price || product.ovokoListing?.enabled ? `<p class="ovoko-field">Ovoko: ${escapeHtml(product.ovokoListing.price)} PLN. ${escapeHtml(product.ovokoStatus || "")}</p>${product.ovokoError ? `<p class="publish-error">${escapeHtml(product.ovokoError)}</p>` : ""}` : ""}
+          ${product.ovokoListing?.price || product.ovokoListing?.enabled ? `<p class="ovoko-field">Ovoko: ${escapeHtml(product.ovokoListing.price)} PLN. ${escapeHtml(product.ovokoStatus || "")}</p>${product.ovokoError && !(window.ListingStatus?.waiting(product)) ? `<p class="publish-error">${escapeHtml(product.ovokoError)}</p>` : ""}` : ""}
         </div>
         <div class="product-price">
           <div class="product-card-tools">
@@ -770,7 +771,7 @@ function renderProducts() {
             <input class="product-price-input" type="number" min="0" step="0.01" value="${escapeHtml(product.price)}" data-product-id="${escapeHtml(product.id)}" aria-label="Cena Allegro" ${product.allegroOfferId || product.ovokoNativeStarted || publishingProducts.has(product.id) ? "disabled" : ""} />
           </label>
           <label class="product-ovoko-price">Ovoko ${escapeHtml(Object.hasOwn(product.ovokoListing||{},"currency")?product.ovokoListing.currency||"":"PLN")}<input class="product-ovoko-price-input" type="number" min="0.01" step="0.01" placeholder="—" value="${escapeHtml(product.ovokoListing?.price||"")}" data-product-id="${escapeHtml(product.id)}" aria-label="Cena Ovoko" ${product.ovokoNativeStarted||product.ovokoResult?.done||publishingProducts.has(product.id)?"disabled":""}></label>
-          <span>${escapeHtml(!product.allegroOfferId&&product.ovokoResult?.done?"WYSTAWIONO OVOKO":product.publishStatus || (product.allegroOfferId ? "WYSTAWIONO" : "GOTOWE"))}</span>
+          ${window.ListingStatus ? window.ListingStatus.html(product) : `<span>${escapeHtml(!product.allegroOfferId&&product.ovokoResult?.done?"WYSTAWIONO OVOKO":product.publishStatus || (product.allegroOfferId ? "WYSTAWIONO" : "GOTOWE"))}</span>`}
         </div>
         <div class="product-row-actions">
           ${product.allegroOfferId?`<button type="button" data-edit-allegro-id="${escapeHtml(product.id)}">Edytuj Allegro</button>`:!product.ovokoNativeStarted?`<button class="publish-button" type="button" aria-label="Wystaw Allegro" title="Wystaw Allegro" data-publish-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Allegro</button>`:""}
@@ -2187,6 +2188,7 @@ async function publishProduct(id, target) {
       body: JSON.stringify({ productId: product.id, offerBase64: toBase64Utf8(JSON.stringify(offer)) })
     });
     product.allegroOfferId = result.id || result.offer?.id || "";
+    product.allegroPublicationStatus = result.publication?.status || result.offer?.publication?.status || "UNKNOWN";
     product.publishStatus = "WYSTAWIONO";
     product.allegroResponse = result;
     if (product.ovokoListing?.enabled) await window.ListingOvoko.publish(product, renderProducts);
@@ -2688,6 +2690,7 @@ function showToast(message) {
 function photoHasPublishedReference(photo) {
   return state.products.some(product => product.photoNames?.includes(photo.name) && (product.allegroOfferId || product.ovokoNativeStarted || product.ovokoResult?.done));
 }
+window.ListingStatus?.mount({products:()=>state.products,render:()=>renderProducts(),request:apiRequest,connected:()=>state.allegroConnected,busy:product=>publishingProducts.has(product.id)||batchPublishing,notify:showToast});
 window.WorkspacePhotoEditor = window.PhotoEditor?.mount({
   current: () => state.localPhotosByName.get(previewPhotoName),
   photos: () => state.localPhotosByName.values(),

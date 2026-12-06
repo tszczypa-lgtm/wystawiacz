@@ -34,3 +34,10 @@ dialog.workspace-ovoko-panel, #workspaceCarsDialog { margin: auto; width: min(70
 .info-help > button { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; padding: 0; border: 1px solid #6c7e97; border-radius: 50%; background: transparent; color: inherit; font-size: 11px; cursor: help; }
 .info-help [role=tooltip] { position: fixed; z-index: 9999; width: min(288px,calc(100vw - 16px)); padding: 10px; border: 1px solid #5375a1; border-radius: 7px; background: #14223a; color: #fff; font-size: 12px; line-height: 1.5; text-align: left; box-shadow: 0 4px 24px #0005; }
 .info-help [hidden] { display: none; }
+#productList .listing-channel-status{display:grid;gap:3px;margin-top:5px;max-width:100%;text-align:left}
+#productList .listing-channel-status .portal-status{display:block;font-size:9px;font-weight:600;line-height:1.3;padding:3px 4px;border-radius:4px;overflow-wrap:anywhere;text-transform:none;color:#526174;background:#eef1f6}
+#productList .listing-channel-status .status-ok{color:#087846;background:#e6f5ee}
+#productList .listing-channel-status .status-wait{color:#8a5900;background:#fff3d4}
+#productList .listing-channel-status .status-error{color:#b42318;background:#fff0ed}
+#productList .listing-status-refresh{justify-self:end;width:19px!important;min-height:19px!important;height:19px;padding:0!important;font-size:13px;border:1px solid #cbd4e2;border-radius:5px;background:white;color:#314865}
+#productList .listing-status-refresh:disabled{opacity:.45}

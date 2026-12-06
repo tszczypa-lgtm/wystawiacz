@@ -498,6 +498,19 @@ export async function handleAllegroApi(request: Request, env: Env): Promise<Resp
         if (!/^[A-Z0-9 .\/-]{3,40}$/i.test(number) || !/\d/.test(number)) throw new ApiError(400, "Wpisz numer czesci.");
         return json(await remote(`/sale/offers?name=${encodeURIComponent(number)}&publication.status=ACTIVE&limit=100`));
       }
+      if (path.startsWith("/publication-status/")) {
+        if(request.method!=="GET")throw new ApiError(405,"Status mozna tylko odczytac.");
+        const id=path.slice("/publication-status/".length);
+        if(!/^\d{1,30}$/.test(id)||url.search)throw new ApiError(400,"Nieprawidlowa oferta.");
+        const owned=await remote(`/sale/offers?offer.id=${id}&limit=1`,{signal:AbortSignal.timeout(10000)});
+        if(!Array.isArray(owned.offers)||!owned.offers.some((item:{id:string})=>item.id===id))throw new ApiError(404,"Oferta nie nalezy do polaczonego konta.");
+        const offer=await remote(`/sale/product-offers/${id}`,{signal:AbortSignal.timeout(10000)});
+        const publication=offer.publication&&typeof offer.publication==="object"?offer.publication as Record<string,unknown>:{};
+        const validation=offer.validation&&typeof offer.validation==="object"?offer.validation as Record<string,unknown>:{};
+        const status=typeof publication.status==="string"&&["ACTIVE","ACTIVATING","INACTIVE","ENDED"].includes(publication.status)?publication.status:"UNKNOWN";
+        const errors=(Array.isArray(validation.errors)?validation.errors:[]).slice(0,5).map(error=>{const message=error&&typeof error==="object"?(error.userMessage||error.message):null;return typeof message==="string"?message.slice(0,300):"Blad aktywacji";});
+        return json({id,status,errors});
+      }
       if (path.startsWith("/own-offers/") || path.startsWith("/ovoko-source/")) {
         const forOvoko = path.startsWith("/ovoko-source/");
         const id = path.slice((forOvoko ? "/ovoko-source/" : "/own-offers/").length);

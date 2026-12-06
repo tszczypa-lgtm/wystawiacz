@@ -173,7 +173,7 @@ window.ListingOvoko = (() => {
   let nextItem=0;
   async function publish(product,render){
     if(!product.ovokoListing?.enabled||product.ovokoResult?.done)return;
-    product.ovokoError="";product.ovokoStatus="Sprawdzam Ovoko...";render();
+    product.ovokoError="";product.ovokoErrorCode="";product.ovokoStatus="Sprawdzam Ovoko...";render();
     try{
       await preflight(product);
       const data=product.ovokoListing;
@@ -186,11 +186,12 @@ window.ListingOvoko = (() => {
       do{
         result=await request("/api/ovoko/workspace-listing",{...base,operation:"prepare"});
         if(result.activationPending){
+          product.allegroPublicationStatus=result.allegroStatus||"ACTIVATING";
           product.ovokoPendingActivation=true;product.publishStatus="ALLEGRO: AKTYWACJA";product.ovokoStatus="Czekam na aktywacje Allegro...";render();
           if(++activationReads>=12||Date.now()>=activationDeadline){const error=new Error("Allegro jeszcze nie potwierdzilo aktywacji. Oferta ma juz ID; nie tworzymy jej ponownie. Sprawdz Allegro, a potem kliknij tylko Ovoko.");error.code="allegro_activation_pending";throw error;}
           await sleep(Math.max(1,Math.min(5,result.retryAfter||3))*1000);
         }else{
-          product.ovokoPendingActivation=false;if(result.allegroStatus==="ACTIVE")product.publishStatus="WYSTAWIONO";
+          product.ovokoPendingActivation=false;if(result.allegroStatus==="ACTIVE"){product.publishStatus="WYSTAWIONO";product.allegroPublicationStatus="ACTIVE";}
           if(result.webPending){product.ovokoStatus="Dopasowuje auto...";render();await sleep((result.retryAfter||5)*1000);}
         }
       }while(result.webPending||result.activationPending);
@@ -204,7 +205,7 @@ window.ListingOvoko = (() => {
       }
       product.ovokoResult={done:true,partId:result.partId,partIds:result.partIds||[result.partId]};
       product.ovokoStatus=`Ovoko: wystawiono${result.partId?` / ID ${result.partId}`:""}`;
-    }catch(error){product.ovokoError=error.message;product.ovokoStatus=error.code==="allegro_activation_pending"?"Ovoko: czeka na Allegro":"Ovoko: wymaga sprawdzenia";}
+    }catch(error){product.ovokoErrorCode=error.code||"ovoko_publish_error";product.ovokoError=error.message;product.ovokoStatus=error.code==="allegro_activation_pending"?"Ovoko: czeka na Allegro":"Ovoko: wymaga sprawdzenia";}
     render();
   }
   async function publishNative(product,render){
