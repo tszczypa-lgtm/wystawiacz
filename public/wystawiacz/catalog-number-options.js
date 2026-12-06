@@ -9,7 +9,7 @@
   function fallback(title, settings = context()) {
     const word = normalize(title).split(" ")[0];
     if (!word) return null;
-    const base = [word, normalize(settings.vehicle?.short), suffix.value.trim()].filter(Boolean).join(" ");
+    const base = [word, normalize(settings.vehicle?.buttonLabel || settings.vehicle?.short), suffix.value.trim()].filter(Boolean).join(" ");
     const existing = settings.products?.find(product => product.id === settings.id)?.catalogNumberFallback;
     const used = new Set();
     for (const product of settings.products || []) {

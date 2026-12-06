@@ -36,6 +36,12 @@ for (const variant of ["wystawiacz","wystawiacz-beta"]) {
   assert.equal(actual.parameterValues.catalog,"OEM123 TYMO");assert.equal(actual.catalogNumberFallback,undefined);
   current.owner="seller-import";current.id="";current.products=[{id:"import",parameterValues:{catalog:"Przycisk VW Golf VII TYMO 7"}}];
   assert.equal(api.value("","Przycisk szyb VW Golf VII"),"Przycisk VW Golf VII TYMO 8","Imported higher suffixes continue the sequence without a local counter");
+  current.owner="button-label";current.products=[];current.id="";current.vehicle={short:"Volkswagen Golf VII 5G0",buttonLabel:"GOLF 7"};
+  assert.equal(api.value("","Lampa tylna Volkswagen Golf VII"),"Lampa GOLF 7 TYMO","Use the car button label, not its longer title name or a fixed component word");
+  assert.equal(api.value("","Sterownik silnika Volkswagen Golf VII"),"Sterownik GOLF 7 TYMO");
+  const lamp={...product("lamp"),title:"Lampa tylna Volkswagen Golf VII"};api.capture(lamp,definitions);current.products.push(lamp);
+  assert.equal(lamp.parameterValues.catalog,"Lampa GOLF 7 TYMO");
+  assert.equal(api.value("","Lampa przednia Volkswagen Golf VII"),"Lampa GOLF 7 TYMO 1");
   controls.catalogNumberWithSuffix.checked=false;controls.catalogNumberWithSuffix.change();
   assert.equal(api.value("","Przycisk"),null,"Explicit off mode is respected");
 }

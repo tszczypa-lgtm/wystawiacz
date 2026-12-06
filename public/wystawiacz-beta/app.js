@@ -692,7 +692,7 @@ function renderPhotos() {
   photoBrowserEmpty.classList.toggle("hidden", folderPhotos.length > 0);
   folderSummary.classList.toggle("hidden", selectedCount === 0);
   folderDetails.textContent = `${selectedCount} plików dodanych do produktu`;
-  if (!previewPhotoName && folderPhotos.length) previewPhotoName = folderPhotos[0].name;
+  if (!state.localPhotosByName.has(previewPhotoName) && folderPhotos.length) previewPhotoName = folderPhotos[0].name;
   const preview = state.localPhotosByName.get(previewPhotoName) || folderPhotos[0];
   const publishedPhoto=window.PublishedForm?.isPublished(state.products.find(item=>item.id===activeProductId));
   photoPreview.src = preview?.url || "";
@@ -724,6 +724,7 @@ function renderPhotos() {
   });
   renderDescriptionPreview();
   if(!window.BetaAIBatchRunning)revealPreviewPhoto();
+  window.WorkspacePhotoEditor?.refresh();
 }
 
 function updateSummary() {
@@ -2265,6 +2266,7 @@ function savePublishLocation(location) {
 }
 
 async function uploadProductImages(product) {
+  await window.WorkspacePhotoEditor?.restoreAll(true);
   const photoNames=publicationPhotoNames(product);
   if(!photoNames.length)throw new Error("Nie ma zdjec do publikacji. Dolacz co najmniej jedno zdjecie bez wykluczenia.");
   const urls = [];
@@ -2682,4 +2684,27 @@ function showToast(message) {
   clearTimeout(showToast.timeout);
   showToast.timeout = setTimeout(() => toast.classList.remove("visible"), 3200);
 }
+
+function photoHasPublishedReference(photo) {
+  return state.products.some(product => product.photoNames?.includes(photo.name) && (product.allegroOfferId || product.ovokoNativeStarted || product.ovokoResult?.done));
+}
+window.WorkspacePhotoEditor = window.PhotoEditor?.mount({
+  current: () => state.localPhotosByName.get(previewPhotoName),
+  photos: () => state.localPhotosByName.values(),
+  owner: () => window.BetaOwner || state.catalogNumberOwner,
+  canRestore: photo => !photo.rotating && !photoHasPublishedReference(photo),
+  canEdit: photo => !batchPublishing && !publishingProducts.size && !window.BetaAIBatchRunning && (!window.BetaWorkflow || window.BetaWorkflow.canEdit()) && !photoHasPublishedReference(photo),
+  notify: showToast,
+  replace(photo, file) {
+    if (photoHasPublishedReference(photo)) throw Error("Zdjecia opublikowanej oferty pozostaja bez zmian.");
+    photo.originalDiskFile ||= photo.originalFile || photo.file;
+    const url = URL.createObjectURL(file);
+    URL.revokeObjectURL(photo.url);
+    photo.file = photo.originalFile = file; photo.url = url;
+    state.photoRotations.set(photo.name, 0);
+    for (const product of state.products) if (product.betaPhotoCodes) delete product.betaPhotoCodes[photo.name];
+    renderPhotos(); renderProducts();
+    document.dispatchEvent(new Event("wystawiacz-session-change"));
+  }
+});
 window.ListingOvoko?.mount({selected:getSelectedVehicle,toast:showToast,upload:product=>uploadProductImages(product),publishCurrent:publishCurrentTarget,useHistory(vehicle){useVehicle(vehicle.id,vehicle);}});
