@@ -62,6 +62,9 @@
       const vehicleBoldKey = "wystawiacz-description-vehicle-bold";
       let vehicleBold = null;
       try { const saved = window.BetaStorage.getItem(vehicleBoldKey); if (["true", "false"].includes(saved)) vehicleBold = saved === "true"; } catch {}
+      const partBoldKey = "wystawiacz-description-part-bold";
+      let partBold = true;
+      try { const saved = window.BetaStorage.getItem(partBoldKey); if (["true", "false"].includes(saved)) partBold = saved === "true"; } catch {}
       let templates = [], snippets = [], selectedId = "", appliedId = "", loaded = false, saving = false, replacing = false, editingSnippet = "", editingSnippets = false;
       const templateButtons = document.getElementById("descriptionTemplateButtons"), nameInput = document.getElementById("descriptionTemplateName"), status = document.getElementById("descriptionTemplateStatus");
       const saveNew = document.getElementById("saveDescriptionTemplate"), overwrite = document.getElementById("overwriteDescriptionTemplate"), reload = document.getElementById("reloadDescriptionTemplates");
@@ -97,7 +100,7 @@
         if (node.tagName === "LI") return `- ${text.trim()}\n`;
         return ["P", "DIV", "H1", "H2", "H3", "UL", "OL"].includes(node.tagName) ? text.replace(/\n?$/, "\n") : text;
       }
-      function renderKey() { return JSON.stringify([input.value, titleInput.value, selectedVehicle()?.full || "", selectedVehicle()?.short || "", partNumberInput?.value || "", vehicleBold]); }
+      function renderKey() { return JSON.stringify([input.value, titleInput.value, selectedVehicle()?.full || "", selectedVehicle()?.short || "", partNumberInput?.value || "", vehicleBold, partBold]); }
       function commit() {
         input.value = Array.from(editor.childNodes).map(serialize).join("").trim();
         state.descriptionFullLayout = true; state.vehicleDescriptionBlock = null;
@@ -133,15 +136,15 @@
           node.replaceWith(fragment);
         }
         lastRendered = key; savedRange = null;
-        if (vehicleBold !== null) {
-          const chips = [...editor.querySelectorAll('[data-description-token="vehicle"]')];
-          const changed = chips.some(chip => Boolean(chip.closest("b,strong")) !== vehicleBold);
-          if (changed) {
-            for (const chip of chips) setTokenBold(chip, vehicleBold);
-            // Save actual formatting in the description, so templates and publication agree with the editor.
-            commit();
+        let changed = false;
+        for (const [kind, bold] of [["vehicle", vehicleBold], ["part", partBold]]) {
+          if (bold === null) continue;
+          for (const chip of editor.querySelectorAll(`[data-description-token="${kind}"]`)) {
+            if (Boolean(chip.closest("b,strong")) !== bold) { setTokenBold(chip, bold); changed = true; }
           }
         }
+        // Persist actual formatting for templates and portal publication, not just the preview.
+        if (changed) commit();
       }
       editor.addEventListener("input", commit);
       editor.addEventListener("click", event => {
@@ -213,6 +216,17 @@
       vehicleBoldButton.id = "descriptionVehicleBold";
       vehicleBoldButton.setAttribute("aria-pressed", String(vehicleBold === true));
       vehicleBoldButton.title = "Automatyczne pogrubienie danych auta. Ustawienie zapamietujemy w tej przegladarce; nie zmienia pozostalego tekstu.";
+      const partBoldButton = button("Tytul bez auta: pogrubienie", () => {
+        partBold = !partBold;
+        partBoldButton.setAttribute("aria-pressed", String(partBold));
+        let remembered = true;
+        try { window.BetaStorage.setItem(partBoldKey, String(partBold)); } catch { remembered = false; }
+        refresh();
+        notify((partBold ? "Tytul bez auta bedzie pogrubiony." : "Tytul bez auta bedzie bez pogrubienia.") + (remembered ? " Zapamietano w tej przegladarce." : " Nie udalo sie zapamietac ustawienia."));
+      });
+      partBoldButton.id = "descriptionPartBold";
+      partBoldButton.setAttribute("aria-pressed", String(partBold));
+      partBoldButton.title = "Zapamietane pogrubienie bloku czesc + numer bez auta; nie zmienia pozostalego opisu.";
       const expressions = document.createElement("div"); expressions.className = "description-expressions";
       expressions.innerHTML = '<div class="expression-heading"><strong>Moje wyrazenia</strong><button type="button" id="addDescriptionExpression">+ Wyrazenie</button><button type="button" id="editDescriptionExpressions">Edytuj</button></div><div id="descriptionExpressionButtons" class="template-buttons"></div><div id="descriptionExpressionForm" hidden><input id="descriptionExpressionName" maxlength="40" placeholder="Nazwa przycisku" aria-label="Nazwa wyrazenia"><textarea id="descriptionExpressionText" rows="2" maxlength="2000" placeholder="Tekst do wstawienia w opis" aria-label="Tresc wyrazenia"></textarea><div class="expression-actions"><button type="button" id="saveDescriptionExpression">Zapisz wyrazenie</button><button type="button" id="deleteDescriptionExpression">Usun</button><button type="button" id="cancelDescriptionExpression">Anuluj</button></div></div><small id="descriptionExpressionStatus" role="status">Ustaw kursor w opisie i kliknij wyrazenie.</small>';
       bar.after(expressions);

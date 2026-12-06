@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import vm from "node:vm";
+
+const context={window:{}};
+vm.runInNewContext(await readFile(new URL("../public/wystawiacz-beta/beta-memory.js",import.meta.url),"utf8"),context);
+const examples=context.window.BetaMemory.sessionExamples;
+const layout=context.window.BetaMemory.descriptionLayout;
+assert.equal(layout("**{{CZESC}}**\n\nNowy opis\n\n**{{AUTO}}**",true),"**{{CZESC}}**\n\nNowy opis\n\n**{{AUTO}}**","Do not duplicate a full AI layout");
+assert.equal(layout("**{{CZESC}}**\n\nNowy opis\n\n**{{AUTO}}**",false),"**{{CZESC}}**\n\nNowy opis","No unconfirmed donor placeholders");
+assert.equal(layout("Nowy opis",true),"{{TYTUL}}\n\nNowy opis\n\n{{AUTO}}","Legacy plain descriptions still get the normal layout");
+const products=Array.from({length:220},(_,index)=>({id:String(index),title:`Czesc ${index+1}`,descriptionText:`**{{CZESC}}**\n\nOpis ${index+1}\n\n{{AUTO}}`,categoryId:"123",pricePLN:"999",betaComment:"Private note",photoNames:["private.jpg"]}));
+const plain=value=>JSON.parse(JSON.stringify(value));
+assert.deepEqual(plain(examples(products,"4")).map(e=>e.ordinal),[1,2,3,4]);
+assert.deepEqual(plain(examples(products,"12")).map(e=>e.ordinal),[1,2,3,4,9,10,11,12]);
+assert.equal(examples(products,"219").length,8,"Large sessions stay bounded");
+assert.ok(!examples(products,"0").some(e=>e.ordinal===1),"Never use the current auction as its own example");
+assert.equal(examples(products,"4")[0].description,products[0].descriptionText,"Keep Markdown and dynamic block layout");
+assert.deepEqual(Object.keys(examples(products,"4")[0]).sort(),["categoryId","description","ordinal","title"]);
+products[0].descriptionText="VIN WBA12345678901234";
+assert.ok(!examples(products,"4")[0].description.includes("WBA12345678901234"));
+products[1].descriptionText="";
+assert.ok(!examples(products,"4").some(e=>e.ordinal===2),"Do not invent missing examples or renumber the rest");
+console.log("Session style: exact ordinals, first four and preceding examples, bounded context, formatting, privacy and no current-item leakage passed.");

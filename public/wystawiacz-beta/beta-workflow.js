@@ -352,7 +352,7 @@
         delete product.betaAIJob;
         return data;
         }
-        const withLabel=()=>{const payload=buildPayload();payload.context.current.partNumber=label.number;payload.context.labelNumbers=(label.numbers||[]).slice(0,64);return payload;};
+        const withLabel=()=>{const payload=buildPayload();payload.context.current.partNumber=label.number;payload.context.labelNumbers=(label.numbers||[]).slice(0,64);payload.context.memory.sessionExamples=window.BetaMemory.sessionExamples(state.products,product.id);payload.context.memory.currentOrdinal=state.products.indexOf(product)+1;return payload;};
         const firstPayload=withLabel(),reviewPayload={...firstPayload,review:true};
         const resumeReview=product.betaAIJob?.review===true&&product.betaAIJob.expires>Date.now()&&product.betaAIJob.inputKey===JSON.stringify(reviewPayload);
         let data=await analyze(resumeReview?reviewPayload:firstPayload);
@@ -471,7 +471,7 @@
     if (chosen.has("price")) priceInput.value = values.pricePLN.replace(",", ".");
     if (chosen.has("notes")) {
       const confirmedVehicle=values.vehicleId&&(chosen.has("vehicle")||getSelectedVehicle()?.id===values.vehicleId)&&state.vehicles.some(v=>v.id===values.vehicleId);
-      descriptionTextInput.value = `{{TYTUL}}\n\n${values.description||values.conditionNotes}${confirmedVehicle?"\n\n{{AUTO}}":""}`;
+      descriptionTextInput.value = window.BetaMemory.descriptionLayout(values.description||values.conditionNotes,confirmedVehicle);
       state.descriptionFullLayout = true; descriptionTextInput.dispatchEvent(new Event("input", { bubbles: true }));
     }
     if(chosen.has("vehicle")&&state.vehicles.some(v=>v.id===values.vehicleId))useVehicle(values.vehicleId);

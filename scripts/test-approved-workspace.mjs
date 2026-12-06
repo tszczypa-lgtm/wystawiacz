@@ -226,8 +226,6 @@ try {
   await page.locator("#descriptionVisualEditor").click();
   await page.getByRole("button", { name: "Wstaw czesc + numer bez auta", exact: true }).click();
   assert.equal(await page.locator('[data-description-token="part"]').textContent(), "SILNICZEK SZYBY 5Q0959801B");
-  await page.locator('[data-description-token="part"]').click();
-  await page.getByRole("button", { name: "Pogrubienie", exact: true }).click();
   assert.ok((await page.locator("#descriptionTextInput").inputValue()).includes("**{{CZESC}}**"));
   assert.ok((await page.evaluate(() => buildDescriptionModel().sections[0].items.find(i => i.type === "TEXT").content)).includes("<b>SILNICZEK SZYBY 5Q0959801B</b>"));
   await page.locator("#titleInput").fill("silniczek szyby VW Golf 5Q0959801B");
@@ -437,6 +435,23 @@ try {
   await page.evaluate(() => { resetForm(); useVehicle("bold-b"); summaryCard.classList.remove("hidden"); updateSummary(); });
   assert.equal(await vehicleIsBold(), true, "A clean next auction keeps automatic vehicle bold");
   await page.locator(".description-panel").screenshot({ path: fileURLToPath(new URL("../outputs/approved-check/description-vehicle-bold.png", import.meta.url)) });
+  const preparePart = () => {
+    state.vehicles = [{id:"bold-b",short:"BMW F40",full:"BMW F40\n2019\n2.0 diesel"}];
+    useVehicle("bold-b"); titleInput.value = "POMPA BMW F40 1234567"; partNumber.value = "1234567";
+    state.descriptionFullLayout = true;
+    state.descriptionText = descriptionTextInput.value = "{{CZESC}}\n\nZwykly tekst\n\n{{AUTO}}";
+    state.descriptionManuallyEdited = true;
+    summaryCard.classList.remove("hidden"); updateSummary();
+  };
+  await page.evaluate(preparePart);
+  const partIsBold = () => page.locator('[data-description-token="part"]').evaluate(chip => Boolean(chip.closest("b,strong")));
+  assert.equal(await partIsBold(),true,"Part title defaults to bold");
+  assert.ok((await page.locator("#descriptionTextInput").inputValue()).includes("**{{CZESC}}**"));
+  assert.ok((await page.evaluate(() => buildDescriptionModel().sections[0].items.find(item => item.type === "TEXT").content)).includes("<b>POMPA 1234567</b>"));
+  await page.locator("#descriptionPartBold").click(); assert.equal(await partIsBold(),false);
+  await page.reload(); await page.evaluate(preparePart); assert.equal(await partIsBold(),false,"Disabled preference survives reload");
+  await page.locator("#descriptionPartBold").click();
+  await page.reload(); await page.evaluate(preparePart); assert.equal(await partIsBold(),true,"Enabled preference survives reload");
   assert.deepEqual(errors, []);
   console.log("Approved workspace: safe imports, sequential batch/skip published, external editing, vehicle block preservation, rich formatting, own-offer copy with prices/shipping and retained photos, cached JPEG conversion, conflict-safe cloud save and price links passed. No live offers/payments.");
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }

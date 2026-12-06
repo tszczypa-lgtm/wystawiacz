@@ -191,6 +191,17 @@ try {
   assert.ok(sentInstructions(editorialRequest).includes(remembered.context.memory.permanent),"Approved editorial rules reach the instruction layer, not just untrusted part data");
   assert.match(sentInstructions(editorialRequest),/stan nadal moze trafic do parametru Stan/);
   assert.match(sentInstructions(editorialRequest),/vehicleId=null/);
+  remembered.context.memory.currentOrdinal=5;
+  remembered.context.memory.sessionExamples=[1,2,3,4,5].map(ordinal=>({ordinal,categoryId:"123",title:`Przyklad ${ordinal}`,description:"**{{CZESC}}**\n\n{{AUTO}}",pricePLN:"999",secret:"omit"}));
+  user++;await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env);
+  const sessionRequest=JSON.parse(calls.at(-1).options.body),sessionMemory=sentContext(sessionRequest).context.memory;
+  assert.deepEqual(sessionMemory.sessionExamples.map(example=>example.ordinal),[1,2,3,4],"First four remain available even before category matching; current auction excluded");
+  assert.equal(sessionMemory.currentOrdinal,5);
+  assert.ok(!JSON.stringify(sessionMemory).includes("secret"));
+  assert.equal(sessionMemory.sessionExamples[0].pricePLN,undefined);
+  assert.match(sentInstructions(sessionRequest),/zamiast prosic o ich wklejenie/);
+  remembered.context.memory.sessionExamples=Array.from({length:9},(_,i)=>({ordinal:i+1}));user++;
+  assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env)).status,400);
   const photoInput={comment:"Sterownik silnika",context:{labelNumbers:[{number:"0 261 201 110",kind:"supplier"}]}};
   customProposal={...proposal(),partNumber:"0 261 201 110",evidence:[{field:"partNumber",source:"web",detail:"Pelny numer 0 261 201 110",url:"https://example.com/part"}]};
   user++;const researched=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(photoInput)),env)).json();

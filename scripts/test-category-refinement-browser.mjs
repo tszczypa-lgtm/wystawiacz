@@ -87,11 +87,15 @@ try{
 
   await page.evaluate(()=>{const a=state.products[0];a.categoryId='111';a.categorySelection={mode:'auto',query:'Czesc 1'};editProduct('a');document.getElementById('betaConsent').checked=true;document.getElementById('betaUseWeb').checked=false;document.getElementById('betaUseStyle').checked=false;});
   assert.equal(await page.evaluate(()=>categoryLocked),false,'Saved automatic category remains refreshable');
+  await page.evaluate(()=>{state.products[1].descriptionText='**{{CZESC}}**\n\nWzorzec sesji';});
   await page.locator('#betaSuggest').click();await page.waitForFunction(()=>!document.getElementById('betaSuggest').disabled);
   assert.equal(await page.evaluate(()=>state.categoryId),'222','AI refreshes an existing automatic category using the final full title');
   assert.equal(queries.at(-1),'Sterownik LPG BRC DE815402');
   assert.equal(suggestions.length,2,'Only one recognition pass and one final-category parameter pass');
   assert.equal(suggestions.at(-1).context.parameters[0].id,'p222');
+  assert.equal(suggestions.at(-1).context.memory.currentOrdinal,1);
+  assert.equal(suggestions.at(-1).context.memory.sessionExamples[0].ordinal,2,'Session examples reach both initial and category-refinement AI payloads');
+  assert.equal(suggestions[0].context.memory.sessionExamples[0].description,'**{{CZESC}}**\n\nWzorzec sesji');
   const completedQueries=queries.length;await page.waitForTimeout(1000);assert.equal(queries.length,completedQueries,'Applying AI title does not start a premature competing lookup');
   await page.evaluate(()=>saveActiveProductDraft());assert.equal(await page.evaluate(()=>state.products[0].categorySelection.mode),'auto');
   const beforeUnknown=suggestions.length;

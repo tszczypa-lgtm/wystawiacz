@@ -16,6 +16,23 @@
   }
   window.BetaMemory = {
     day,
+    descriptionLayout(description, confirmedVehicle) {
+      let value = String(description || "");
+      if (!confirmedVehicle) value = value.replace(/\*\*\{\{AUTO\}\}\*\*|\{\{AUTO\}\}/g, "").trim();
+      if (!/\{\{(?:TYTUL|CZESC)\}\}/.test(value)) value = `{{TYTUL}}\n\n${value}`;
+      if (confirmedVehicle && !value.includes("{{AUTO}}")) value += "\n\n{{AUTO}}";
+      return value;
+    },
+    sessionExamples(products, currentId) {
+      const currentIndex = products.findIndex(product => product.id === currentId);
+      const indices = [...new Set([0, 1, 2, 3, ...Array.from({length: 4}, (_, i) => currentIndex - 4 + i)])];
+      return indices.filter(index => index >= 0 && index < products.length && index !== currentIndex)
+        .sort((a, b) => a - b).map(index => {
+          const product = products[index];
+          const redact = value => text(value, 2500).replace(/\b[A-HJ-NPR-Z0-9]{17}\b/gi, "[VIN pominiety]");
+          return { ordinal: index + 1, categoryId: text(product.categoryId, 100), title: redact(product.title).slice(0, 200), description: redact(product.descriptionText) };
+        }).filter(example => example.description.trim());
+    },
     mount({ container, blocked, request, connected, category, notify }) {
       let memory = normalize(null), loading = false, saved = true;
       try { memory = normalize(JSON.parse(window.BetaStorage.getItem(key) || "null")); } catch { /* Keep an editable empty memory when storage is unavailable. */ }
