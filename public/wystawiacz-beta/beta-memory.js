@@ -14,6 +14,23 @@
       styles: (Array.isArray(value?.styles) ? value.styles : []).slice(-20).filter(group => group && /^\d{1,30}$/.test(group.categoryId)).map(group => ({ categoryId: group.categoryId, examples: (Array.isArray(group.examples) ? group.examples : []).slice(0, 3).filter(item => item && /^\d+$/.test(item.id)).map(item => ({ id: item.id, categoryId: group.categoryId, title: text(item.title, 200), description: text(item.description, 2500) })) }))
     };
   }
+  const words = value => String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ł/g, "l");
+  function references(rules, count) {
+    const result = new Set(), normalized = words(rules);
+    const numbers = {jeden:1,jedna:1,dwa:2,dwie:2,trzy:3,cztery:4,piec:5,szesc:6,siedem:7,osiem:8,dziewiec:9,dziesiec:10};
+    function add(number) { if (number >= 1 && number <= count && result.size < 8) result.add(number); }
+    for (const match of normalized.matchAll(/(pierwsz\w*|ostatni\w*)\s+(\d+|jeden|jedna|dwa|dwie|trzy|cztery|piec|szesc|siedem|osiem|dziewiec|dziesiec)\b/g)) {
+      const size = Math.min(8, Number(match[2]) || numbers[match[2]]);
+      for (let i=0;i<size;i++) add(match[1].startsWith("ostatni") ? count-i : i+1);
+    }
+    // Resolve general numbered references, not a hard-coded set of example auctions.
+    for (const match of normalized.matchAll(/(?:aukcj\w*|ofert\w*)\s*(?:nr\.?|numer|od)?\s*(\d+)(?:\s*(?:-|–|do)\s*(\d+))?((?:\s*[,i]\s*\d+)*)/g)) {
+      const start=Number(match[1]),end=match[2]?Number(match[2]):start;
+      for(let number=start;number<=Math.min(end,start+7);number++)add(number);
+      for(const number of match[3].match(/\d+/g)||[])add(Number(number));
+    }
+    return [...result];
+  }
   window.BetaMemory = {
     day,
     descriptionLayout(description, confirmedVehicle) {
@@ -23,9 +40,17 @@
       if (confirmedVehicle && !value.includes("{{AUTO}}")) value += "\n\n{{AUTO}}";
       return value;
     },
-    sessionExamples(products, currentId) {
+    sessionExamples(products, currentId, {rules = "", categoryId = ""} = {}) {
       const currentIndex = products.findIndex(product => product.id === currentId);
-      const indices = [...new Set([0, 1, 2, 3, ...Array.from({length: 4}, (_, i) => currentIndex - 4 + i)])];
+      const requested=references(rules,products.length).map(number=>number-1);
+      const query=new Set(words(`${products[currentIndex]?.title || ""} ${rules}`).match(/[a-z]{3,}/g)||[]);
+      const ranked=products.map((product,index)=>({index,score:
+        (categoryId && product.categoryId===categoryId ? 100 : 0)
+        + (words(product.title).match(/[a-z]{3,}/g)||[]).filter(word=>query.has(word)).length*5
+        + (product.allegroOfferId||product.ovokoResult ? 15 : product.descriptionManuallyEdited ? 10 : 0)
+        - Math.abs(index-currentIndex)/Math.max(1,products.length)
+      })).filter(row=>row.index!==currentIndex&&products[row.index].descriptionText?.trim()).sort((a,b)=>b.score-a.score||a.index-b.index);
+      const indices=[...new Set([...requested,...ranked.map(row=>row.index)])].filter(index=>index!==currentIndex&&products[index]?.descriptionText?.trim()).slice(0,8);
       return indices.filter(index => index >= 0 && index < products.length && index !== currentIndex)
         .sort((a, b) => a - b).map(index => {
           const product = products[index];

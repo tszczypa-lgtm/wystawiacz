@@ -352,7 +352,7 @@
         delete product.betaAIJob;
         return data;
         }
-        const withLabel=()=>{const payload=buildPayload();payload.context.current.partNumber=label.number;payload.context.labelNumbers=(label.numbers||[]).slice(0,64);payload.context.memory.sessionExamples=window.BetaMemory.sessionExamples(state.products,product.id);payload.context.memory.currentOrdinal=state.products.indexOf(product)+1;return payload;};
+        const withLabel=()=>{const payload=buildPayload();payload.context.current.partNumber=label.number;payload.context.labelNumbers=(label.numbers||[]).slice(0,64);payload.context.memory.sessionExamples=window.BetaMemory.sessionExamples(state.products,product.id,{rules:[payload.context.memory.permanent,payload.context.memory.today,payload.comment].join("\n"),categoryId:state.categoryId});payload.context.memory.currentOrdinal=state.products.indexOf(product)+1;return payload;};
         const firstPayload=withLabel(),reviewPayload={...firstPayload,review:true};
         const resumeReview=product.betaAIJob?.review===true&&product.betaAIJob.expires>Date.now()&&product.betaAIJob.inputKey===JSON.stringify(reviewPayload);
         let data=await analyze(resumeReview?reviewPayload:firstPayload);

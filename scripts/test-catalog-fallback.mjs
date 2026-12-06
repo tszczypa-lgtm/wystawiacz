@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import vm from "node:vm";
+
+for (const variant of ["wystawiacz","wystawiacz-beta"]) {
+  const saved=new Map([["wystawiacz-catalog-number-mode","number"],["wystawiacz-catalog-number-suffix","TYMO"]]);
+  const storage={getItem:key=>saved.get(key)||null,setItem:(key,value)=>saved.set(key,value)};
+  const controls=Object.fromEntries(["catalogNumberFullTitle","catalogNumberWithSuffix","catalogNumberSuffix"].map(id=>[id,{value:"",addEventListener(type,callback){this[type]=callback;}}]));
+  const source=await readFile(new URL(`../public/${variant}/catalog-number-options.js`,import.meta.url),"utf8");
+  const load=()=>{const sandbox={window:{BetaStorage:storage},localStorage:storage,document:{getElementById:id=>controls[id],dispatchEvent(){}},Event:class{}};vm.runInNewContext(source,sandbox);return sandbox.window.CatalogNumberOptions;};
+  let api=load();
+  const current={products:[],id:"",owner:"seller-a",vehicle:{short:"VW Golf VII"}};
+  api.configure(()=>current);
+  const definitions=[{id:"catalog",name:"Numer katalogowy czesci",type:"string"},{id:"oe",name:"Numer katalogowy oryginalu",type:"string"}];
+  const product=id=>({id,title:"Przycisk szyb VW Golf VII",enteredPartNumber:"",parameterValues:{oe:""},vehicleSnapshot:current.vehicle});
+  assert.equal(api.value("","Przycisk szyb VW Golf VII"),"Przycisk VW Golf VII TYMO");
+  assert.equal(api.value("1234567","Przycisk szyb"),"1234567 TYMO","Actual OEM and existing suffix rules stay intact");
+  assert.equal(api.value("","   "),"");
+  const first=product("first");api.capture(first,definitions);current.products.push(first);
+  assert.equal(first.parameterValues.catalog,"Przycisk VW Golf VII TYMO");
+  assert.equal(first.enteredPartNumber,"");assert.equal(first.parameterValues.oe,"","Never invent an OEM");
+  assert.equal(api.value("","Przycisk szyb VW Golf VII"),"Przycisk VW Golf VII TYMO 1");
+  assert.equal(api.value("","Przycisk szyb VW Golf VII"),"Przycisk VW Golf VII TYMO 1","Preview never consumes a sequence");
+  const second=product("second");api.capture(second,definitions);current.products.push(second);current.id=second.id;
+  for(let i=0;i<5;i++)api.capture(second,definitions);
+  assert.equal(second.parameterValues.catalog,"Przycisk VW Golf VII TYMO 1","Saving an existing auction is idempotent");
+  current.id="";const third=product("third");api.capture(third,definitions);current.products.push(third);
+  assert.equal(third.parameterValues.catalog,"Przycisk VW Golf VII TYMO 2");
+  current.products=[];api=load();api.configure(()=>current);
+  assert.equal(api.value("","Przycisk szyb VW Golf VII"),"Przycisk VW Golf VII TYMO 3","Counters survive a new session in this account/browser");
+  current.owner="seller-b";
+  assert.equal(api.value("","Przycisk szyb VW Golf VII"),"Przycisk VW Golf VII TYMO","Accounts keep independent counters");
+  current.owner="seller-a";current.products=[second];current.id="second";
+  assert.equal(api.value("","Przycisk szyb VW Golf VII"),"Przycisk VW Golf VII TYMO 1","Restored session metadata preserves assigned values");
+  const actual=product("real");actual.enteredPartNumber="OEM123";actual.parameterValues.catalog="OEM123 TYMO";api.capture(actual,definitions);
+  assert.equal(actual.parameterValues.catalog,"OEM123 TYMO");assert.equal(actual.catalogNumberFallback,undefined);
+  current.owner="seller-import";current.id="";current.products=[{id:"import",parameterValues:{catalog:"Przycisk VW Golf VII TYMO 7"}}];
+  assert.equal(api.value("","Przycisk szyb VW Golf VII"),"Przycisk VW Golf VII TYMO 8","Imported higher suffixes continue the sequence without a local counter");
+  controls.catalogNumberWithSuffix.checked=false;controls.catalogNumberWithSuffix.change();
+  assert.equal(api.value("","Przycisk"),null,"Explicit off mode is respected");
+}
+console.log("Catalog fallback: title word + short car + suffix, stable duplicate sequences, account/browser persistence, restored sessions and real OEM protection passed in both editors.");

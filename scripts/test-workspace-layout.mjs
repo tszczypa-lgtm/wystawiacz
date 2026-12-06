@@ -266,7 +266,7 @@ try {
   assert.ok(directOffer.description.sections[0].items[1].content.includes("Wlasny opis produktu"));
   await page.evaluate(() => window.finishPublishing());
   await page.waitForFunction(() => state.products[0].publishStatus === "WYSTAWIONO");
-  await page.locator(".edit-button").click();
+  await page.locator("[data-edit-allegro-id]").click();
   assert.equal(await page.locator("#stockUnitInput").inputValue(), "UNIT", "Published offer never reopens in the local form");
   assert.equal(await page.evaluate(() => window.searchWindows.at(-1)[0]), "https://allegro.pl/offer/12345678901/edit");
   await page.locator("#saveSessionButton").click();
@@ -279,7 +279,7 @@ try {
   assert.equal(await page.evaluate(() => window.sentOffers.length), 1, "Editing then clicking Publish must preserve existing offer ID and not duplicate it");
   await page.locator("#loadSessionInput").setInputFiles({ name: "listing.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(listingSession)) });
   await page.waitForFunction(() => state.products[0]?.allegroOfferId === "12345678901");
-  await page.locator(".edit-button").click();
+  await page.locator("[data-edit-allegro-id]").click();
   assert.equal(await page.locator("#stockUnitInput").inputValue(), "UNIT", "Imported published offer remains external-only");
   await page.evaluate(() => {
     const draft = { ...state.products[0], id: crypto.randomUUID(), allegroOfferId: null };
@@ -292,8 +292,8 @@ try {
   assert.equal(await page.locator("#catalogNumberWithSuffix").isChecked(), true);
   assert.equal(await page.locator("#catalogNumberSuffix").inputValue(), "X9");
   assert.equal(await page.evaluate(() => window.CatalogNumberOptions.value("1234567", "Full title")), "1234567 X9");
-  assert.equal(await page.evaluate(() => window.CatalogNumberOptions.value("", "Pompa ABS VW Golf VII")), "Pompa ABS X9");
-  assert.equal(await page.evaluate(() => window.CatalogNumberOptions.value("   ", "  Czujnik   parktronik PDC VW Golf  ")), "Czujnik parktronik X9");
+  assert.equal(await page.evaluate(() => window.CatalogNumberOptions.value("", "Pompa ABS VW Golf VII")), "Pompa X9");
+  assert.equal(await page.evaluate(() => window.CatalogNumberOptions.value("   ", "  Czujnik   parktronik PDC VW Golf  ")), "Czujnik X9");
   assert.equal(await page.evaluate(() => window.CatalogNumberOptions.value("", "Pompa")), "Pompa X9");
   assert.equal(await page.evaluate(() => window.CatalogNumberOptions.value("", "   ")), "", "Do not use the suffix alone as a part number");
   await page.evaluate(() => {
@@ -330,6 +330,25 @@ try {
   await page.evaluate(() => { resetForm(); });
   assert.equal(await page.evaluate(() => catalogLink.get()), null);
   assert.equal(await page.locator("#catalogLinkInput").isChecked(), false);
+  const generated = await page.evaluate(() => {
+    const results=[];
+    for(let i=0;i<3;i++) {
+      state.vehicles=[{id:"fallback-car",short:"VW Golf VII",full:"VW Golf VII 2015",manufacturer:"Volkswagen"}];
+      state.selectedVehicleId="fallback-car";
+      state.requiredParameters=[{id:"catalog",name:"Numer katalogowy czesci",type:"string"},{id:"oe",name:"Numer katalogowy oryginalu",type:"string"}];
+      state.parameterValues={};
+      titleInput.value="PRZYCISK SZYBY VW GOLF VII";partNumber.value="";stockInput.value="1";
+      applyAutomaticParameterValues();
+      const product=addCurrentProductToList();results.push(product.parameterValues.catalog);
+    }
+    const second=state.products.at(-2);
+    activeProductId=second.id;state.requiredParameters=[{id:"catalog",name:"Numer katalogowy czesci",type:"string"}];
+    titleInput.value=second.title;partNumber.value="";state.selectedVehicleId="fallback-car";
+    state.parameterValues={...second.parameterValues};saveActiveProductDraft();
+    return {results,unchanged:state.products.find(p=>p.id===second.id).parameterValues.catalog};
+  });
+  assert.deepEqual(generated.results,["PRZYCISK VW Golf VII X9","PRZYCISK VW Golf VII X9 1","PRZYCISK VW Golf VII X9 2"]);
+  assert.equal(generated.unchanged,generated.results[1],"Editing a saved auction does not renumber it");
   assert.deepEqual(errors, []);
   console.log("Workspace: actual app scripts, modal add/edit/cancel, selected model/title, photo order/rotation/main, session save/load and responsive layout passed. No live API calls.");
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }

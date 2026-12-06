@@ -117,6 +117,7 @@ let allegroLoginTimer;
 let categoryLookupTimer;
 let categoryParents = [];
 let activeProductId = "";
+window.CatalogNumberOptions?.configure(() => ({id: activeProductId, products: state.products, vehicle: getSelectedVehicle(), owner: state.catalogNumberOwner}));
 let previewPhotoName = "";
 let categoryLocked = false;
 let categorySelection = { mode: "auto", query: "" };
@@ -606,6 +607,8 @@ function addCurrentProductToList() {
     showToast("Wybierz produkt z katalogu albo odznacz Lacz z katalogiem.");
     return;
   }
+  product.id = activeProductId || product.id;
+  window.CatalogNumberOptions?.capture(product, state.requiredParameters);
   if (activeProductId) {
     const existingIndex = state.products.findIndex((item) => item.id === activeProductId);
     product.id = activeProductId;
@@ -1458,6 +1461,7 @@ async function checkConnectionStatus() {
 async function refreshConnectedAccountInfo() {
   try {
     const account = await apiRequest("/api/me");
+    state.catalogNumberOwner = String(account.id || "");
     connectionTitle.textContent = typeof account.login === "string" && account.login
       ? `Połączono z Allegro: ${account.login}`
       : "Konto Allegro połączone";
@@ -2152,6 +2156,7 @@ async function publishProduct(id, target) {
   renderProducts();
   try {
     const parameterDefinitions = await loadCategoryParameterDefinitions(product.categoryId);
+    window.CatalogNumberOptions?.capture(product, parameterDefinitions);
     if (product.catalogProduct) {
       if (window.CatalogLink.numberKey(product.enteredPartNumber) !== product.catalogProduct.number) throw new Error("Numer czesci zmienil sie. Wybierz ponownie produkt z katalogu.");
       const detail = await apiRequest(`/api/catalog-products/${encodeURIComponent(product.catalogProduct.id)}`);
@@ -2603,7 +2608,9 @@ function saveActiveProductDraft() {
   if (!product) return;
   if(window.PublishedForm?.isPublished(product))return;
   if(product.ovokoNativeStarted||publishingProducts.has(product.id))return;
-  Object.assign(product, getFormProduct(product.id));
+  const draft = getFormProduct(product.id);
+  window.CatalogNumberOptions?.capture(draft, state.requiredParameters);
+  Object.assign(product, draft);
   renderProducts();
 }
 
