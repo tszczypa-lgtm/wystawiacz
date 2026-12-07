@@ -1,5 +1,5 @@
 (function () {
-  const workerUrl = new URL("photo-background-worker.js?v=2", document.currentScript.src).href;
+  const workerUrl = new URL("photo-background-worker.js?v=3", document.currentScript.src).href;
   const digest = async file => [...new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()))].map(n=>n.toString(16).padStart(2,"0")).join("");
   const toBlob = (canvas,type="image/png") => new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error("Nie udalo sie zapisac obrazu.")),type,0.95));
   const bitmap = file => createImageBitmap(file);
@@ -17,7 +17,7 @@
       const checked=new WeakSet();
       const marker=()=>`wystawiacz-photo-edits-present:${String(hooks.owner()||"standard")}`;
       function hasSavedEdits(){try{return localStorage.getItem(marker())==="true"||records.length>0;}catch{return records.length>0;}}
-      function message(text,error=false){status.textContent=text;status.dataset.error=String(error);}
+      function message(text,error=false,detail=""){status.textContent=text;status.dataset.error=String(error);status.title=detail;}
       function allowed(target){return target?.file && hooks.canEdit(target) && !target.rotating;}
       async function database(){
         const owner=String(hooks.owner()||"standard");
@@ -124,13 +124,13 @@
             activeWorker.onmessage=({data})=>{
               if(worker!==activeWorker||token!==generation)return;
               if(data.type==="progress")message(data.message||`Pobieranie modelu: ${data.percent===null?"...":data.percent+"%"}`);
-              else{finish();if(data.type==="done")resolve(data.blob);else reject(Error(data.message));}
+              else{finish();if(data.type==="done")resolve(data.blob);else{const error=Error(data.message);error.detail=data.detail||"";reject(error);}}
             };
             activeWorker.onerror=()=>{finish();reject(Error("Nie uruchomiono lokalnego modelu. Sprawdz internet oraz aktualizacje przegladarki."));};
             activeWorker.postMessage({file});
           });
           if(token!==generation||!dialog.open)return;const image=await bitmap(blob);if(token!==generation){image.close();return;}checkpoint();draw(image);image.close();message("Tlo usuniete. Sprawdz krawedzie i zapisz, dopiero wtedy zmienimy zdjecie w sesji.");
-        }catch(error){if(token===generation&&dialog.open)message(error.message,true);}finally{if(token===generation){busy=false;controls();}}
+        }catch(error){if(token===generation&&dialog.open)message(error.message,true,error.detail);}finally{if(token===generation){busy=false;controls();}}
       }
       async function open(background=false){
         try{await restoreAll(true);}catch(error){hooks.notify(error.message);return;}

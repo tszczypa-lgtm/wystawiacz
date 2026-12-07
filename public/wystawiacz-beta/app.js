@@ -764,14 +764,15 @@ function renderProducts() {
         </div>
         <div class="product-price">
           <div class="product-card-tools">
+            ${window.ListingStatus?.refreshButton(product)||""}
             ${!product.allegroOfferId&&!product.ovokoNativeStarted&&!product.ovokoResult?.done?`<button class="edit-button" type="button" data-product-id="${escapeHtml(product.id)}" aria-label="Popraw szkic" title="Popraw szkic" ${publishingProducts.has(product.id)?"disabled":""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15z"/></svg></button>`:""}
             <button class="remove-product-button" type="button" data-remove-product-id="${escapeHtml(product.id)}" aria-label="Usuń z listy" title="Usuń tylko z listy Wystawiacza, nie z portali" ${batchPublishing || publishingProducts.has(product.id) ? "disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button>
           </div>
           <label>Allegro PLN
             <input class="product-price-input" type="number" min="0" step="0.01" value="${escapeHtml(product.price)}" data-product-id="${escapeHtml(product.id)}" aria-label="Cena Allegro" ${product.allegroOfferId || product.ovokoNativeStarted || publishingProducts.has(product.id) ? "disabled" : ""} />
+            ${window.ListingStatus?.inline(product,"Allegro")||""}
           </label>
-          <label class="product-ovoko-price">Ovoko ${escapeHtml(Object.hasOwn(product.ovokoListing||{},"currency")?product.ovokoListing.currency||"":"PLN")}<input class="product-ovoko-price-input" type="number" min="0.01" step="0.01" placeholder="—" value="${escapeHtml(product.ovokoListing?.price||"")}" data-product-id="${escapeHtml(product.id)}" aria-label="Cena Ovoko" ${product.ovokoNativeStarted||product.ovokoResult?.done||publishingProducts.has(product.id)?"disabled":""}></label>
-          ${window.ListingStatus ? window.ListingStatus.html(product) : `<span>${escapeHtml(!product.allegroOfferId&&product.ovokoResult?.done?"WYSTAWIONO OVOKO":product.publishStatus || (product.allegroOfferId ? "WYSTAWIONO" : "GOTOWE"))}</span>`}
+          <label class="product-ovoko-price">Ovoko ${escapeHtml(Object.hasOwn(product.ovokoListing||{},"currency")?product.ovokoListing.currency||"":"PLN")}<input class="product-ovoko-price-input" type="number" min="0.01" step="0.01" placeholder="—" value="${escapeHtml(product.ovokoListing?.price||"")}" data-product-id="${escapeHtml(product.id)}" aria-label="Cena Ovoko" ${product.ovokoNativeStarted||product.ovokoResult?.done||publishingProducts.has(product.id)?"disabled":""}>${window.ListingStatus?.inline(product,"Ovoko")||""}</label>
         </div>
         <div class="product-row-actions">
           ${product.allegroOfferId?`<button type="button" data-edit-allegro-id="${escapeHtml(product.id)}">Edytuj Allegro</button>`:!product.ovokoNativeStarted?`<button class="publish-button" type="button" aria-label="Wystaw Allegro" title="Wystaw Allegro" data-publish-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Allegro</button>`:""}

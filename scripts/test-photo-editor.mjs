@@ -7,7 +7,7 @@ import vm from "node:vm";
 const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const requests=[];let workerMode="success";
 const workerSource=await readFile(new URL("../public/wystawiacz/photo-background-worker.js",import.meta.url),"utf8");
-const unsupported={navigator:{},self:{postMessage:message=>requests.push(message)}};
+const unsupported={URL,navigator:{},self:{location:{href:"https://fixture.test/wystawiacz/photo-background-worker.js"},postMessage:message=>requests.push(message)}};
 vm.runInNewContext(workerSource,unsupported);await unsupported.self.onmessage({data:{}});
 assert.equal(requests.pop().type,"error","Invalid input reports a clear error without downloading a model or uploading photos");
 const server=createServer(async(req,res)=>{

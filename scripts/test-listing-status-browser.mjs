@@ -33,27 +33,37 @@ try{
       state.products=[{id:"waiting",title:"Sterownik silnika 1234567",stock:1,photoNames:[],allegroOfferId:"555",publishStatus:"ALLEGRO: AKTYWACJA",ovokoPendingActivation:true,ovokoError:"Allegro jeszcze nie potwierdzilo aktywacji",ovokoListing:{enabled:true,target:"both",price:"100",stockMode:"shared"}}];renderProducts();
     });
     let card=page.locator('[data-product-id="waiting"].product-card');
-    assert.match(await card.locator(".listing-channel-status").innerText(),/Allegro: Uruchamianie/);
-    assert.match(await card.locator(".listing-channel-status").innerText(),/Ovoko: Czeka na Allegro/);
+    assert.match(await card.locator(".portal-status").nth(0).innerText(),/Uruchamianie/);
+    assert.match(await card.locator(".portal-status").nth(1).innerText(),/Czeka na Alle/);
     assert.equal(await card.locator(".publish-error").count(),0,"Waiting is not shown as a red publish failure");
     if(mode==="standard")await page.waitForFunction(()=>state.products[0].allegroPublicationStatus==="ACTIVE",{},{timeout:15000});
     await card.locator("[data-check-listing-status]").click();
     await page.waitForFunction(()=>state.products[0].allegroPublicationStatus==="ACTIVE");
     assert.equal(await page.evaluate(()=>activeProductId),"","Refresh button must not trigger the card's editing click");
-    assert.match(await card.locator(".listing-channel-status").innerText(),/Allegro: Aktywna/);
-    assert.match(await card.locator(".listing-channel-status").innerText(),/Ovoko: Do wyslania/);
+    assert.match(await card.locator(".portal-status").nth(0).innerText(),/Aktywna/);
+    assert.match(await card.locator(".portal-status").nth(1).innerText(),/Do wyslania/);
     assert.equal(await page.evaluate(()=>state.products[0].ovokoResult),undefined,"Read-only recovery never creates an Ovoko offer");
     await page.evaluate(()=>{state.products[0].ovokoResult={done:true,partId:"77"};renderProducts();});
     remote={id:"555",status:"INACTIVE",errors:["Brakuje wymaganej kategorii"]};
     await card.locator("[data-check-listing-status]").click();await page.waitForFunction(()=>state.products[0].allegroPublicationStatus==="INACTIVE");
-    assert.match(await card.locator(".listing-channel-status").innerText(),/Blad aktywacji/);
-    assert.match(await card.locator(".listing-channel-status").innerText(),/Ovoko: Wystawiona/);
+    assert.match(await card.locator(".portal-status").nth(0).innerText(),/Blad aktywacji/);
+    assert.match(await card.locator(".portal-status").nth(1).innerText(),/Wystawiona/);
     assert.match(await card.locator(".portal-status").first().getAttribute("title"),/Brakuje wymaganej kategorii/);
     failure=true;await card.locator("[data-check-listing-status]").click();await page.waitForFunction(()=>state.products[0].allegroStatusReadError);
-    assert.match(await card.locator(".listing-channel-status").innerText(),/Brak odczytu/);
+    assert.match(await card.locator(".portal-status").nth(0).innerText(),/Brak odczytu/);
     assert.equal(await page.evaluate(()=>state.products[0].allegroOfferId),"555");
     await page.locator('[data-list-layout="left"]').click();
-    assert.equal(await card.locator(".listing-channel-status").evaluate(node=>node.scrollWidth<=node.clientWidth+1),true,"Both portal labels fit the narrow price column");
+    const priceBounds=await card.locator(".product-price").evaluate(node=>({width:node.clientWidth,scroll:node.scrollWidth,children:[...node.children].map(child=>({tag:child.tagName,class:child.className,width:child.getBoundingClientRect().width,scroll:child.scrollWidth}))}));
+    assert.ok(priceBounds.scroll<=priceBounds.width+1,`${mode}: price column overflow ${JSON.stringify(priceBounds)}`);
+    if(mode==="beta"){
+      assert.equal(await card.locator('.product-price label .portal-status[data-portal="Allegro"]').count(),1);
+      assert.equal(await card.locator('.product-price label .portal-status[data-portal="Ovoko"]').count(),1);
+      await page.evaluate(()=>{state.products.push({id:"compact-draft",title:"CZESC 10",stock:1,photoNames:[],ovokoListing:{enabled:false,target:"allegro",price:""}});renderProducts();});
+      const draft=page.locator('.product-card[data-product-id="compact-draft"]');
+      assert.ok((await draft.boundingBox()).height<=185,"Draft cards must not stretch because of portal status blocks");
+      assert.equal(await draft.locator(".product-row-actions button").evaluateAll(nodes=>new Set(nodes.map(node=>Math.round(node.getBoundingClientRect().top))).size),1,"All three publish actions stay in one row");
+      await draft.screenshot({path:fileURLToPath(new URL("../outputs/listing-status/beta-compact.png",import.meta.url))});
+    }
     await card.screenshot({path:fileURLToPath(new URL(`../outputs/listing-status/${mode}.png`,import.meta.url))});
     assert.deepEqual(errors,[]);await page.close();
   }
