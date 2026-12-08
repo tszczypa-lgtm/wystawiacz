@@ -9,8 +9,8 @@
     "ios": {"supportsTablet": false, "bundleIdentifier": "pl.wystawiacz.mobile"},
     "android": {
       "package": "pl.wystawiacz.mobile",
-      "versionCode": 7,
-      "blockedPermissions": ["android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO", "android.permission.READ_MEDIA_AUDIO", "android.permission.READ_MEDIA_VISUAL_USER_SELECTED", "android.permission.READ_EXTERNAL_STORAGE"]
+      "versionCode": 9,
+      "blockedPermissions": ["android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO", "android.permission.READ_MEDIA_AUDIO", "android.permission.READ_MEDIA_VISUAL_USER_SELECTED", "android.permission.READ_EXTERNAL_STORAGE", "android.permission.SYSTEM_ALERT_WINDOW"]
     },
     "plugins": [
       ["expo-camera", {"cameraPermission": "Wystawiacz potrzebuje aparatu do zdjec czesci.", "recordAudioAndroid": false}],
