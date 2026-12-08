@@ -25,7 +25,7 @@ function load(file) {
   new Function("require", "module", "exports", source)(require, module, module.exports);
   return module.exports;
 }
-for (const route of ["oferta", "kontakt", "regulamin", "prywatnosc"]) {
+for (const route of ["oferta", "kontakt", "regulamin", "prywatnosc", "prywatnosc-aplikacji", "usun-konto"]) {
   const page = load(path.join(root, "app", route, "page.tsx"));
   const html = renderToStaticMarkup(React.createElement(page.default));
   assert.ok(html.includes("Wystawiacz by Tymo"));
@@ -38,6 +38,17 @@ for (const route of ["oferta", "kontakt", "regulamin", "prywatnosc"]) {
     assert.ok(!html.includes("Projekt do zatwierdzenia"));
     assert.ok(!page.metadata.title.includes("Projekt"));
     assert.equal(page.metadata.robots.index, false);
+  }
+  if(route==='usun-konto'){
+    assert.ok(html.includes('mailto:biuro@tymogarage.pl?subject='));
+    assert.ok(html.includes('obsługiwane ręcznie'));
+    assert.ok(html.includes('Nie musisz się logować'));
+    assert.ok(html.includes('całego konta'));
+    assert.ok(html.includes('5 lat')&&html.includes('3 lata'));
+    assert.ok(!html.includes('<form'),'No fake server-side request submission');
+  }
+  if(route==='prywatnosc-aplikacji'){
+    for(const word of ['Supabase','Cloudflare','OpenAI','Google/Apple','sumy kontrolne','/usun-konto'])assert.ok(html.includes(word));
   }
 }
 const fields = load(path.join(root, "components", "company-fields.tsx"));

@@ -25,6 +25,12 @@ Identyfikatory Android/iOS `pl.wystawiacz.mobile` sa wstepne; dostepnosc w sklep
 
 ## Aktualizacja i istniejace dane
 
+### Przygotowanie do Google Play (zmiany po APK 0.2.3)
+
+Kod zawiera publicznie dostepne ekrany Prywatnosc i dane / Usun konto i dane oraz linki w zarzadzaniu kontem. Strony `/prywatnosc-aplikacji` i `/usun-konto` nie wymagaja logowania. Zgloszenie usuniecia to przygotowanie wiadomosci na biuro@tymogarage.pl, nie automatyczne kasowanie ani potwierdzenie wyslania. Alternatywny adres jest widoczny, gdy nie ma klienta poczty. Obsluga musi rzeczywiscie weryfikowac i realizowac te zgloszenia w istniejacym recznym procesie, uwzgledniajac wspolne konto, powiazanych dostawcow, wymagane wyjatki retencji i potwierdzenie dla uzytkownika.
+
+Te zmiany nie sa jeszcze w zbudowanym APK 0.2.3. Uzytkownik na razie nie zlecil nowego buildu AAB ani wyslania do Google Play. Przed nastepnym buildem trzeba podniesc wersje aplikacji/versionCode, wdrozyc obie strony i sprawdzic ich publiczne adresy. Nie zmieniac pakietu ani klucza podpisujacego. Nadal pozostaja deklaracje Play Console, rzeczywiste dane do konta demonstracyjnego, materialy sklepu i walidacja wynikowego AAB (API docelowe, uprawnienia, biblioteki natywne/16 KB). Zmiany informacyjne nie stanowia potwierdzenia pelnej zgodnosci z zasadami Google ani przegladu prawnego.
+
 Instalowac APK na istniejacej aplikacji, z tym samym podpisem, bez odinstalowania i kasowania danych. Wersja 0.2.3 ma Android versionCode 6. Dzialajaca poprawka kopiowania i zapisu galerii z 0.1.1 zostaje zachowana; uzytkownik potwierdzil jej dzialanie na telefonie. Nowe ustawienia aparatu sa opcjonalne, wiec zapisane ustawienia 0.2.0 nie wymagaja migracji.
 
 Stary zapis 0.1.1 jest importowany lokalnie bez kasowania plikow. Po zalogowaniu przycisk Przypisz stare sesje z telefonu wymaga potwierdzenia konta. Sesja nie jest automatycznie przypisywana innemu kontu. Oryginaly galerii pozostaja bez zmian. Nieczytelnych zapisow nie zastepujemy pusta lista.

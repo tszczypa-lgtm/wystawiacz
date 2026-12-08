@@ -10,9 +10,9 @@ const rendererFile=process.env.NATIVE_RENDERER_MODULE;if(!rendererFile)throw Err
 const rendererModule={exports:{}};
 new Function('require','module','exports',readFileSync(rendererFile,'utf8'))(name=>mobileRequire(name),rendererModule,rendererModule.exports);
 const {create,act}=rendererModule.exports;globalThis.IS_REACT_ACT_ENVIRONMENT=true;
-const alerts=[],events=new Map(),apiCalls=[];let photoNumber=0,galleryWrites=0,recognitionOptions,dimensions={width:390,height:844};
+const alerts=[],events=new Map(),apiCalls=[],openedLinks=[];let rejectLink=false,photoNumber=0,galleryWrites=0,recognitionOptions,dimensions={width:390,height:844};
 const rn={View:'View',Text:'Text',TextInput:'TextInput',Pressable:'Pressable',ScrollView:'ScrollView',Image:'Image',Switch:'Switch',Modal:props=>props.visible?React.createElement('Modal',props,props.children):null,
-  Platform:{OS:'android',Version:35},StyleSheet:{create:value=>value,absoluteFill:{}},useWindowDimensions:()=>dimensions,BackHandler:{addEventListener:()=>({remove(){}})},Linking:{openURL:async()=>{}},
+  Platform:{OS:'android',Version:35},StyleSheet:{create:value=>value,absoluteFill:{}},useWindowDimensions:()=>dimensions,BackHandler:{addEventListener:()=>({remove(){}})},Linking:{openURL:async url=>{if(rejectLink)throw Error('No mail client');openedLinks.push(url);}},
   Alert:{alert:(title,message,buttons)=>alerts.push({title,message,buttons})},AppState:{currentState:'active',addEventListener:()=>({remove(){}})},
   FlatList:props=>React.createElement('FlatList',props,...props.data.map((item,index)=>React.createElement(React.Fragment,{key:props.keyExtractor(item)},props.renderItem({item,index}))),props.data.length?null:props.ListEmptyComponent),
 };
@@ -112,11 +112,28 @@ try{
   await act(async()=>{app=create(React.createElement(App));});
   assert.equal(app.root.findAllByType('CameraView').length,0,'Camera does not start on home');
   assert.equal(app.root.findAllByType('FlatList').length,0,'Inventory does not load on home while logged out');
+  const beforePrivacy=JSON.stringify([...files]),beforePrivacyApi=apiCalls.length;
+  await press('Prywatnosc i dane');
+  await press('Pelna polityka prywatnosci');assert.ok(openedLinks.at(-1).endsWith('/prywatnosc-aplikacji'));
+  await press('Otworz wiadomosc o usuniecie');assert.ok(openedLinks.at(-1).startsWith('mailto:biuro@tymogarage.pl?subject='));
+  assert.ok(decodeURIComponent(openedLinks.at(-1)).includes('[wpisz e-mail konta]'));
+  await press('Strona usuniecia konta');assert.ok(openedLinks.at(-1).endsWith('/usun-konto'));
+  rejectLink=true;await press('Otworz wiadomosc o usuniecie');
+  assert.ok(app.root.findAllByType('Text').some(node=>text(node).includes('niczego nie wyslalo ani nie usunelo')));
+  rejectLink=false;await press('Wroc');await press('Usun konto i dane');
+  assert.ok(app.root.findAllByType('Text').some(node=>text(node).includes('Obsluga reczna')));
+  await press('Wroc');
+  assert.equal(JSON.stringify([...files]),beforePrivacy,'Privacy/deletion screens do not mutate local sessions');
+  assert.equal(apiCalls.length,beforePrivacyApi,'Opening deletion information never submits or deletes server data');
+  const {deletionEmail}=mod('privacy');const mail=deletionEmail('owner+test@example.com');
+  assert.ok(decodeURIComponent(mail).includes('owner+test@example.com'));
   await press('Przygotuj aukcje');assert.equal(app.root.findAllByType('CameraView').length,1);
   dimensions={width:844,height:390};await act(async()=>{app.update(React.createElement(App));});
   assert.equal(app.root.findByProps({accessibilityLabel:'Nawigacja aukcji i zdjecia'}).findAllByType('Pressable').length,4);
   assert.equal(app.root.findByProps({accessibilityLabel:'Komentarz z mikrofonem'}).findAllByType('Pressable').length,1);
   await press('Wroc');assert.equal(app.root.findAllByType('CameraView').length,0);await press('Otworz liste czesci');assert.ok(app.root.findByProps({accessibilityLabel:'E-mail Wystawiacza'}),'Guest inventory opens login rather than a different account');
+  await press('Usun konto i dane');await press('Wroc');
+  assert.ok(app.root.findByProps({accessibilityLabel:'E-mail Wystawiacza'}),'Closing deletion information preserves login state');
   await act(async()=>app.unmount());
   console.log('Native screen interactions passed: home/account navigation, compact list, top options, bottom shutter, microphone next to comment, previous/next without duplicate auctions, current-auction gallery and confirmed unlink/delete-last preserving other auctions and gallery originals, landscape UI, camera controls, system camera, dictation, sync and safe withdrawal. Hardware/network mocked.');
 }finally{if(app)await act(async()=>app.unmount());}

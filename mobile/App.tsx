@@ -8,10 +8,12 @@ import { importLegacy, openRepository, claimLocal } from './src/repository';
 import { CaptureScreen } from './src/CaptureScreen';
 import { InventoryScreen } from './src/InventoryScreen';
 import { Button, Row, ui } from './src/ui';
+import { PrivacyScreen } from './src/PrivacyScreen';
 function Workspace(){
   const [identity,setIdentity]=useState<Identity|null>(null),[loaded,setLoaded]=useState(false),[error,setError]=useState(''),[tab,setTab]=useState<'home'|'camera'|'inventory'>('home');
   const [login,setLogin]=useState(false),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[authBusy,setAuthBusy]=useState(false),[working,setWorking]=useState(false),[refresh,setRefresh]=useState(0);
   const [unclaimed,setUnclaimed]=useState(0);
+  const [privacy,setPrivacy]=useState<'privacy'|'deletion'|null>(null);
   useEffect(()=>{const back=BackHandler.addEventListener('hardwareBackPress',()=>{if(login||tab==='home')return false;if(!working)setTab('home');return true;});return()=>back.remove();},[tab,login,working]);
   useEffect(()=>{void(async()=>{try{await importLegacy();}catch(error){setError((error as Error).message);}try{setIdentity(await auth.restore());}catch(error){setError((error as Error).message);}setLoaded(true);})();},[]);
   const owner=identity?.id||'local';
@@ -40,6 +42,8 @@ function Workspace(){
         <View style={[ui.card,{padding:24,gap:12}]}><Text style={ui.heading}>Lista czesci</Text><Text style={ui.small}>Wyszukaj czesc lub wycofaj oferte.</Text><Button secondary onPress={()=>identity?setTab('inventory'):setLogin(true)}>Otworz liste czesci</Button></View>
         {identity&&unclaimed>0&&<Button secondary onPress={adopt}>Przypisz stare sesje z telefonu ({unclaimed})</Button>}
         {!identity&&<Text style={ui.small}>Bez logowania mozesz robic zdjecia. Do zapisu na komputerze i listy czesci zaloguj sie tym samym kontem co w Wystawiaczu.</Text>}
+        <Button secondary onPress={()=>setPrivacy('privacy')}>Prywatnosc i dane</Button>
+        <Button secondary onPress={()=>setPrivacy('deletion')}>Usun konto i dane</Button>
       </ScrollView>}
       <View style={{flex:1,display:tab==='camera'?'flex':'none'}}><CaptureScreen key={owner+refresh} repository={repository} api={api} visible={tab==='camera'&&!login} onBusyChange={setWorking}/></View>
       {identity&&api&&<View style={{flex:1,display:tab==='inventory'?'flex':'none'}}><InventoryScreen key={owner} owner={owner} repository={repository} api={api} visible={tab==='inventory'&&!login} onBusyChange={setWorking}/></View>}
@@ -51,9 +55,14 @@ function Workspace(){
         <TextInput style={ui.input} accessibilityLabel="Haslo Wystawiacza" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoComplete="current-password"/>
         <Button disabled={authBusy} onPress={()=>void signIn()}>{authBusy?'Logowanie...':'Zaloguj'}</Button><Button secondary disabled={authBusy} onPress={()=>void Linking.openURL(APP_ORIGIN+'/login')}>Rejestracja / odzyskanie hasla</Button>
       </>}
+      <Button secondary disabled={authBusy||working} onPress={()=>setPrivacy('privacy')}>Polityka prywatnosci</Button>
+      <Button secondary disabled={authBusy||working} onPress={()=>setPrivacy('deletion')}>Usun konto i dane</Button>
       {error!==''&&<Text style={ui.error}>{error}</Text>}<Button secondary disabled={authBusy} onPress={()=>setLogin(false)}>Wroc do aplikacji</Button>
       <Text style={ui.small}>Haslo nie jest zapisywane. Dane logowania sa chronione systemowym magazynem telefonu. Wylogowanie nie kasuje lokalnych sesji.</Text>
     </ScrollView></SafeAreaView></Modal>
+    <Modal visible={privacy!==null} onRequestClose={()=>setPrivacy(null)} animationType="slide">
+      {privacy!==null&&<PrivacyScreen key={privacy} deletion={privacy==='deletion'} email={identity?.email} onClose={()=>setPrivacy(null)}/>}
+    </Modal>
   </SafeAreaView>;
 }
 class WorkspaceBoundary extends Component<{children:ReactNode},{error:string}>{
