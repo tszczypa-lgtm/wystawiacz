@@ -3,6 +3,8 @@
 /dist/
 /android/
 /ios/
+.env*
+!.env.example
 *.tsbuildinfo
 *.apk
 *.aab

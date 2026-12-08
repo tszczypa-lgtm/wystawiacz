@@ -1,114 +1,64 @@
-import { useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Component, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Alert, BackHandler, Linking, Modal, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { CameraView, useCameraPermissions } from 'expo-camera';
-import { Directory, File, Paths } from 'expo-file-system';
-import * as Crypto from 'expo-crypto';
-import { Asset, usePermissions } from 'expo-media-library';
-import { type Capture, type Photo, newCapture, readCapture } from './src/capture';
-
-function CaptureScreen() {
-  const [cameraPermission, requestCamera] = useCameraPermissions();
-  const [, requestGallery] = usePermissions({ writeOnly: true, granularPermissions: ['photo'] });
-  const camera = useRef<CameraView>(null), state = useRef<Capture | null>(null), revision = useRef(0), lock = useRef(false);
-  const [capture, setCapture] = useState<Capture | null>(null);
-  const [ready, setReady] = useState(false), [busy, setBusy] = useState(false), [active, setActive] = useState(true), [gallery, setGallery] = useState(false);
-  const [notice, setNotice] = useState('Test aparatu. Sesja lokalna - jeszcze bez polaczenia z komputerem.');
-  const directory = new Directory(Paths.document, 'capture');
-  function persist(value: Capture) {
-    readCapture(value);
-    const next = revision.current + 1, file = new File(directory, `session-${next % 2}.json`);
-    // Alternate slots preserve the preceding complete save if a write is interrupted.
-    file.create({ overwrite: true }); file.write(JSON.stringify({ revision: next, capture: value }));
-    revision.current = next; state.current = value; setCapture(value);
+import { auth } from './src/auth';
+import { APP_ORIGIN, createApi, type Identity } from './src/api';
+import { importLegacy, openRepository, claimLocal } from './src/repository';
+import { CaptureScreen } from './src/CaptureScreen';
+import { InventoryScreen } from './src/InventoryScreen';
+import { Button, Row, ui } from './src/ui';
+function Workspace(){
+  const [identity,setIdentity]=useState<Identity|null>(null),[loaded,setLoaded]=useState(false),[error,setError]=useState(''),[tab,setTab]=useState<'home'|'camera'|'inventory'>('home');
+  const [login,setLogin]=useState(false),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[authBusy,setAuthBusy]=useState(false),[working,setWorking]=useState(false),[refresh,setRefresh]=useState(0);
+  const [unclaimed,setUnclaimed]=useState(0);
+  useEffect(()=>{const back=BackHandler.addEventListener('hardwareBackPress',()=>{if(login||tab==='home')return false;if(!working)setTab('home');return true;});return()=>back.remove();},[tab,login,working]);
+  useEffect(()=>{void(async()=>{try{await importLegacy();}catch(error){setError((error as Error).message);}try{setIdentity(await auth.restore());}catch(error){setError((error as Error).message);}setLoaded(true);})();},[]);
+  const owner=identity?.id||'local';
+  const repository=useMemo(()=>loaded?openRepository(owner):null,[loaded,owner,refresh]);
+  const api=useMemo(()=>identity?createApi(auth,identity.id):undefined,[identity]);
+  useEffect(()=>{if(loaded&&identity&&repository)try{setUnclaimed(openRepository('local').list(identity.id).filter(value=>!repository.get(value.capture.id)&&value.capture.parts.some(part=>part.photos.length||part.comment.trim())).length);}catch(error){setError((error as Error).message);}else setUnclaimed(0);},[loaded,identity,refresh,repository]);
+  async function signIn(){
+    if(authBusy)return;setAuthBusy(true);setError('');
+    try{const user=await auth.login(email,password);setIdentity(user);setTab('home');setLogin(false);try{await createApi(auth,user.id)('/api/account/me');}catch(error){setError((error as Error).message);}}
+    catch(error){setError((error as Error).message);}finally{setPassword('');setAuthBusy(false);}
   }
-  useEffect(() => {
-    let mounted = true;
-    void (async () => {
-      directory.create({ idempotent: true, intermediates: true });
-      const saved: { revision: number; capture: Capture }[] = [];
-      for (const slot of [0, 1]) {
-        const file = new File(directory, `session-${slot}.json`);
-        if (file.exists) try { const item = JSON.parse(await file.text()); if (Number.isSafeInteger(item.revision) && item.revision > 0) saved.push({ revision: item.revision, capture: readCapture(item.capture) }); } catch { /* Try the other save slot. */ }
-      }
-      if (!mounted) return;
-      if (saved.length) { const item = saved.sort((a, b) => b.revision - a.revision)[0]; revision.current = item.revision; state.current = item.capture; setCapture(item.capture); }
-      else if ([0, 1].some(slot => new File(directory, `session-${slot}.json`).exists)) throw Error('Nie odczytano lokalnego zapisu. Niczego nie nadpisano.');
-      else persist(newCapture(Crypto.randomUUID(), Crypto.randomUUID()));
-    })().catch(error => setNotice(String(error.message || error)));
-    const subscription = AppState.addEventListener('change', next => { setActive(next === 'active'); setReady(false); });
-    return () => { mounted = false; subscription.remove(); };
-  }, []);
-  const part = capture?.parts.find(item => item.id === capture.currentPartId);
-  function updateComment(comment: string) {
-    const current = state.current; if (!current) return;
-    try { persist({ ...current, parts: current.parts.map(item => item.id === current.currentPartId ? { ...item, comment } : item) }); }
-    catch { setNotice('Nie zapisano komentarza. Nie zamykaj aplikacji.'); }
+  function signOut(){Alert.alert('Wylogowac z Wystawiacza?','Lokalne sesje i zdjecia nie zostana usuniete. Niewyslane komentarze pozostana na tym koncie. Do ich otwarcia wroc na to samo konto.',[{text:'Anuluj',style:'cancel'},{text:'Wyloguj',onPress:()=>void auth.logout().then(()=>{setIdentity(null);setTab('home');setError('');setLogin(false);}).catch(error=>setError(error.message))}]);}
+  function adopt(){
+    if(!identity||!repository)return;
+    const locals=openRepository('local').list(identity.id).filter(value=>!repository.get(value.capture.id)&&value.capture.parts.some(part=>part.photos.length||part.comment.trim()));if(!locals.length){setError('Brak nieprzypisanych lokalnych sesji.');return;}
+    Alert.alert('Przypisac stare sesje?',`Sesje bez logowania (${locals.length}) zostana przypisane wylacznie do konta ${identity.email}. Zdjecia w galerii pozostana bez zmian.`,[{text:'Anuluj',style:'cancel'},{text:'Przypisz do tego konta',onPress:()=>{try{for(const draft of locals)claimLocal(repository,draft.capture.id);setRefresh(value=>value+1);setLogin(false);}catch(error){setError((error as Error).message);}}}]);
   }
-  async function takePhoto() {
-    if (lock.current || !ready || !state.current || !camera.current) return;
-    lock.current = true; setBusy(true);
-    try {
-      if (!(await requestGallery()).granted) throw Error('Zezwol na zapis zdjec w galerii. Zdjecie nie zostalo zrobione.');
-      const current = state.current, target = current.parts.find(item => item.id === current.currentPartId)!;
-      if (target.photos.length >= 40) throw Error('Maksymalnie 40 zdjec czesci. Przejdz do nastepnej.');
-      if (!camera.current) throw Error('Poczekaj na podglad aparatu po nadaniu uprawnien, potem kliknij Zdjecie.');
-      const picture = await camera.current.takePictureAsync({ quality: 1 });
-      if (!picture?.uri) throw Error('Aparat nie zwrocil zdjecia.');
-      const id = Crypto.randomUUID(), name = `WYST_${target.id}_${id}.jpg`, file = new File(directory, name);
-      new File(picture.uri).copy(file);
-      if (file.size > 20 * 1024 * 1024) throw Error('Zdjecie przekracza 20 MB. Kopia pozostala w aplikacji.');
-      const photo: Photo = { id, name, mime: 'image/jpeg', size: file.size, sha256: await file.digest('SHA-256'), uri: file.uri, inGallery: false };
-      const added = { ...current, parts: current.parts.map(item => item.id === target.id ? { ...item, photos: [...item.photos, photo] } : item) };
-      persist(added);
-      await Asset.create(file.uri);
-      persist({ ...added, parts: added.parts.map(item => ({ ...item, photos: item.photos.map(value => value.id === id ? { ...value, inGallery: true } : value) })) });
-      setNotice('Zdjecie zapisane w galerii i przypisane do tej czesci.');
-    } catch (error) { setNotice(`${(error as Error).message} Jezeli zdjecie jest w podgladzie, kopia lokalna pozostala; zapis do galerii mogl sie nie udac.`); }
-    finally { lock.current = false; setBusy(false); }
-  }
-  function nextPart() {
-    const current = state.current; if (!current || lock.current) return;
-    if (current.parts.length >= 200) { setNotice('Limit 200 czesci sesji.'); return; }
-    const next = { id: Crypto.randomUUID(), comment: '', photos: [] };
-    try { persist({ ...current, parts: [...current.parts, next], currentPartId: next.id }); setNotice('Nowa czesc. Poprzednie zdjecia i komentarz zostaly zachowane.'); }
-    catch { setNotice('Nie utworzono nastepnej czesci. Poprzedni zapis zostal zachowany.'); }
-  }
-  function removePhoto(photo: Photo) {
-    Alert.alert('Usunac z tej czesci?', 'Kopia w galerii telefonu pozostanie. Usuwamy przypisanie w aplikacji.', [
-      { text: 'Anuluj', style: 'cancel' }, { text: 'Usun', style: 'destructive', onPress: () => {
-        const current = state.current; if (!current || lock.current) return;
-        try { persist({ ...current, parts: current.parts.map(item => ({ ...item, photos: item.photos.filter(value => value.id !== photo.id) })) }); }
-        catch { setNotice('Nie zapisano usuniecia. Poprzedni zapis zostal zachowany.'); }
-      } },
-    ]);
-  }
-  const button = (label: string, action: () => void, disabled = false) => <Pressable accessibilityRole="button" disabled={disabled || busy} onPress={action} style={[styles.button, (disabled || busy) && styles.disabled]}><Text style={styles.buttonText}>{label}</Text></Pressable>;
-  return <SafeAreaView style={styles.screen}><StatusBar style="light" />
-    <View style={styles.header}><Text style={styles.title}>Wystawiacz</Text><Text style={styles.text}>Czesc {capture ? capture.parts.findIndex(item => item.id === capture.currentPartId) + 1 : '-'}</Text></View>
-    <Text style={styles.notice}>{notice}</Text>
-    <View style={styles.camera}>
-      {cameraPermission?.granted && active && !gallery ? <CameraView ref={camera} style={StyleSheet.absoluteFill} facing="back" mode="picture" onCameraReady={() => setReady(true)} onMountError={error => setNotice(error.message)} /> : <View style={styles.center}>{button('Wlacz aparat', () => void requestCamera())}</View>}
-      {busy && <Text style={styles.saving}>Zapisywanie...</Text>}
-    </View>
-    <TextInput accessibilityLabel="Komentarz czesci" style={styles.comment} multiline editable={Boolean(capture) && !busy} maxLength={6000} value={part?.comment || ''} onChangeText={updateComment} placeholder="Komentarz - mozesz dyktowac mikrofonem klawiatury" placeholderTextColor="#8895a7" />
-    <View style={styles.actions}>{button('Zdjecie', () => void takePhoto(), !ready || !part)}{button('Nastepna czesc', nextPart, !part)}</View>
-    <View style={styles.actions}>{button(`Galeria (${part?.photos.length || 0})`, () => { setReady(false); setGallery(true); }, !part)}{button('Usun ostatnie', () => { if (part?.photos.length) removePhoto(part.photos.at(-1)!); }, !part?.photos.length)}</View>
-    <Modal visible={gallery} onRequestClose={() => setGallery(false)} animationType="slide"><SafeAreaView style={styles.screen}>
-      {button('Wroc do aparatu', () => setGallery(false))}
-      <ScrollView>{capture?.parts.map((item, index) => <View key={item.id}><Text style={styles.title}>Czesc {index + 1}</Text><Text style={styles.text}>{item.comment}</Text>{item.photos.map(photo => <View key={photo.id}><Image source={{ uri: photo.uri }} style={styles.photo} resizeMode="contain" /><Text style={styles.text}>{photo.inGallery ? 'Zapisano w galerii' : 'Zapis do galerii niepotwierdzony'}</Text>{button('Usun z czesci', () => removePhoto(photo))}</View>)}</View>)}</ScrollView>
-    </SafeAreaView></Modal>
+  return <SafeAreaView style={ui.screen}><StatusBar style="light"/>
+    {tab==='home'?<Text style={ui.heading}>Wystawiacz</Text>:<Row><Button secondary disabled={working} onPress={()=>setTab('home')}>Wroc</Button><Text style={[ui.text,{flex:1,fontWeight:'700'}]}>{tab==='camera'?'Przygotuj aukcje':'Lista czesci'}</Text></Row>}
+    {error!==''&&<Text accessibilityRole="alert" style={ui.error} onPress={()=>setError('')}>{error}</Text>}
+    {!loaded&&<Text style={ui.text}>Otwieram bezpieczny zapis telefonu...</Text>}
+    {loaded&&repository&&<>
+      {tab==='home'&&<ScrollView contentContainerStyle={{gap:20,paddingVertical:20}}>
+        <View style={ui.card}><Text style={ui.small}>Konto Wystawiacza</Text><Text style={ui.text}>{identity?.email||'Nie zalogowano'}</Text><Button secondary onPress={()=>setLogin(true)}>{identity?'Zarzadzaj kontem':'Zaloguj sie'}</Button></View>
+        <View style={[ui.card,{padding:24,gap:12}]}><Text style={ui.heading}>Przygotuj aukcje</Text><Text style={ui.small}>Zdjecia, komentarz i kolejne czesci.</Text><Button onPress={()=>setTab('camera')}>Przygotuj aukcje</Button></View>
+        <View style={[ui.card,{padding:24,gap:12}]}><Text style={ui.heading}>Lista czesci</Text><Text style={ui.small}>Wyszukaj czesc lub wycofaj oferte.</Text><Button secondary onPress={()=>identity?setTab('inventory'):setLogin(true)}>Otworz liste czesci</Button></View>
+        {identity&&unclaimed>0&&<Button secondary onPress={adopt}>Przypisz stare sesje z telefonu ({unclaimed})</Button>}
+        {!identity&&<Text style={ui.small}>Bez logowania mozesz robic zdjecia. Do zapisu na komputerze i listy czesci zaloguj sie tym samym kontem co w Wystawiaczu.</Text>}
+      </ScrollView>}
+      <View style={{flex:1,display:tab==='camera'?'flex':'none'}}><CaptureScreen key={owner+refresh} repository={repository} api={api} visible={tab==='camera'&&!login} onBusyChange={setWorking}/></View>
+      {identity&&api&&<View style={{flex:1,display:tab==='inventory'?'flex':'none'}}><InventoryScreen key={owner} owner={owner} repository={repository} api={api} visible={tab==='inventory'&&!login} onBusyChange={setWorking}/></View>}
+    </>}
+    <Modal visible={login} onRequestClose={()=>{if(!authBusy)setLogin(false);}} animationType="slide"><SafeAreaView style={ui.screen}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{gap:14}}>
+      <Text style={ui.heading}>Konto Wystawiacza</Text><Text style={ui.text}>To samo konto co na komputerze. Login Allegro lub Ovoko nie jest loginem do tej aplikacji.</Text>
+      {identity?<><Text style={ui.text}>{identity.email}</Text><Button secondary disabled={authBusy||working} onPress={adopt}>Przypisz sesje sprzed logowania</Button><Button disabled={authBusy||working} onPress={signOut}>Wyloguj / zmien konto</Button></>:<>
+        <TextInput style={ui.input} accessibilityLabel="E-mail Wystawiacza" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email"/>
+        <TextInput style={ui.input} accessibilityLabel="Haslo Wystawiacza" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoComplete="current-password"/>
+        <Button disabled={authBusy} onPress={()=>void signIn()}>{authBusy?'Logowanie...':'Zaloguj'}</Button><Button secondary disabled={authBusy} onPress={()=>void Linking.openURL(APP_ORIGIN+'/login')}>Rejestracja / odzyskanie hasla</Button>
+      </>}
+      {error!==''&&<Text style={ui.error}>{error}</Text>}<Button secondary disabled={authBusy} onPress={()=>setLogin(false)}>Wroc do aplikacji</Button>
+      <Text style={ui.small}>Haslo nie jest zapisywane. Dane logowania sa chronione systemowym magazynem telefonu. Wylogowanie nie kasuje lokalnych sesji.</Text>
+    </ScrollView></SafeAreaView></Modal>
   </SafeAreaView>;
 }
-
-export default function App() { return <SafeAreaProvider><CaptureScreen /></SafeAreaProvider>; }
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#0c1118', padding: 14, gap: 10 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  title: { color: '#ff6500', fontSize: 22, fontWeight: '700' }, text: { color: '#e5eaf2', fontSize: 14 },
-  notice: { color: '#b7c2d0', fontSize: 12 }, camera: { flex: 1, minHeight: 160, overflow: 'hidden', borderRadius: 14, backgroundColor: '#1b2635' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' }, comment: { color: '#fff', backgroundColor: '#182331', padding: 12, borderRadius: 12, minHeight: 65, maxHeight: 110 },
-  actions: { flexDirection: 'row', gap: 10, justifyContent: 'space-between' }, button: { padding: 14, minHeight: 48, borderRadius: 12, backgroundColor: '#ad4400', alignItems: 'center', justifyContent: 'center' },
-  buttonText: { color: '#fff', fontWeight: '700' }, disabled: { opacity: 0.4 }, saving: { color: '#fff', backgroundColor: '#000a', padding: 10 }, photo: { width: '100%', height: 300, marginTop: 16 },
-});
+class WorkspaceBoundary extends Component<{children:ReactNode},{error:string}>{
+  state={error:''};
+  static getDerivedStateFromError(error:Error){return{error:error.message||'Nie odczytano lokalnych danych.'};}
+  render(){return this.state.error?<SafeAreaView style={ui.screen}><Text style={ui.heading}>Nie otwarto sesji</Text><Text style={ui.error}>{this.state.error}</Text><Text style={ui.text}>Nie usuwaj danych aplikacji. Zdjecia w galerii pozostaja bez zmian.</Text><Button onPress={()=>this.setState({error:''})}>Sprobuj ponownie</Button></SafeAreaView>:this.props.children;}
+}
+export default function App(){return <SafeAreaProvider><WorkspaceBoundary><Workspace/></WorkspaceBoundary></SafeAreaProvider>;}

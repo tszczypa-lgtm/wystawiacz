@@ -1,0 +1,4 @@
+export type OvokoReadRow = {id:string;name:string;image?:string;brand?:string;years?:string;modelId?:string;engineCode?:string;level?:string;parentId?:string;carId?:string;categoryId?:string;manufacturerCode?:string;externalId?:string;price?:string;status?:string;quality?:string};
+export type OvokoTransfer = {state:'not_transferred'|'transferred'|'sending'|'uncertain';partId?:string;partIds?:string[];totalUnits?:number;completedUnits?:number;stockMode?:'separate'|'shared'};
+export type InventoryJob = {id:string;kind:string;offerId:string|null;partId:string|null;name:string;state:string;allegro:string;ovoko:string;closed:boolean;diagnostic:string|null;createdAt:string};
+export type OvokoReadResult = {ok:true;readOnly:true;rows:OvokoReadRow[];pagination?:{page:number;limit:number;total:number}};
