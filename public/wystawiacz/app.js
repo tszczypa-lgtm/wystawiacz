@@ -8,6 +8,7 @@ const state = {
   categoryId: "",
   appendedPartNumber: "",
   shippingRates: [],
+  shippingRatesLoaded: false,
   afterSalesServices: {
     returnPolicies: [],
     impliedWarranties: [],
@@ -116,6 +117,7 @@ let allegroLoginTimer;
 let categoryLookupTimer;
 let categoryParents = [];
 let activeProductId = "";
+let shippingRateExplicit = false, pendingShippingRateId = "", lastShippingRateId = "";
 window.CatalogNumberOptions?.configure(() => ({id: activeProductId, products: state.products, vehicle: getSelectedVehicle(), owner: state.catalogNumberOwner}));
 let previewPhotoName = "";
 let categoryLocked = false;
@@ -134,7 +136,12 @@ for (const input of afterProductInputs) {
 }
 shippingRateInput.addEventListener("change", () => {
   if (state.shippingRates.some(rate => rate.id === shippingRateInput.value)) {
+    shippingRateExplicit = true; lastShippingRateId = shippingRateInput.value;
     try { localStorage.setItem("wystawiacz-last-shipping-rate", shippingRateInput.value); } catch {}
+    const product = state.products.find(product => product.id === activeProductId);
+    if (product) Object.assign(product, getShippingSelection());
+    renderShippingRateButtons();
+    document.dispatchEvent(new Event("wystawiacz-session-change"));
   }
 });
 let batchPublishing = false;
@@ -566,8 +573,7 @@ function addCurrentProductToList() {
     responsibleProducerId: responsibleProducerInput.value,
     responsiblePersonId: responsiblePersonInput.value,
     safetyInformation: safetyInformationInput.value.trim(),
-    shippingRateId: shippingRateInput.value,
-    shippingRateName: shippingRateInput.options[shippingRateInput.selectedIndex]?.textContent || "",
+    ...getShippingSelection(),
     returnPolicyId: returnPolicyInput.value,
     returnPolicyName: returnPolicyInput.options[returnPolicyInput.selectedIndex]?.textContent || "",
     impliedWarrantyId: impliedWarrantyInput.value,
@@ -816,13 +822,25 @@ function finishProductEntry() {
   document.dispatchEvent(new Event("wystawiacz-session-change"));
 }
 
-function restoreShippingPreference(current = "") {
-  let saved = "";
-  try { saved = localStorage.getItem("wystawiacz-last-shipping-rate") || ""; } catch {}
+function getShippingSelection() {
+  const id = state.shippingRatesLoaded ? shippingRateInput.value : pendingShippingRateId || shippingRateInput.value;
+  const rate = state.shippingRates.find(rate => rate.id === id);
+  const product = state.products.find(product => product.id === activeProductId);
+  return { shippingRateId: id, shippingRateName: rate ? fixEncoding(rate.name) : product?.shippingRateId === id ? product.shippingRateName || "" : "", shippingRateExplicit };
+}
+function preferredShippingRate(current = "", preferCurrent = false) {
+  let saved = lastShippingRateId;
+  try { saved = localStorage.getItem("wystawiacz-last-shipping-rate") || saved; } catch {}
   const rates = state.shippingRates;
-  const choice = rates.find(rate => rate.id === saved) || rates.find(rate => rate.id === current)
+  const first = preferCurrent ? current : saved, second = preferCurrent ? saved : current;
+  return rates.find(rate => rate.id === first) || rates.find(rate => rate.id === second)
     || rates.find(rate => !isAllegroShippingRate(rate)) || rates[0];
+}
+function restoreShippingPreference(current = "", preferCurrent = false) {
+  if (!state.shippingRatesLoaded && !state.shippingRates.length) { pendingShippingRateId = current; return; }
+  const choice = preferredShippingRate(current, preferCurrent);
   shippingRateInput.value = choice?.id || "";
+  pendingShippingRateId = "";
 }
 
 function resetForm() {
@@ -863,6 +881,7 @@ function resetForm() {
   responsibleProducerInput.value = "";
   responsiblePersonInput.value = "";
   safetyInformationInput.value = "";
+  shippingRateExplicit = false;
   restoreShippingPreference(shippingRateInput.value);
   renderShippingRateButtons();
   renderAfterSalesInputs();
@@ -1384,12 +1403,13 @@ async function refreshConnectedAccountInfo() {
 async function loadShippingRates() {
   try {
     const result = await apiRequest("/api/shipping-rates");
-    const selected = shippingRateInput.value;
+    const selected = pendingShippingRateId || shippingRateInput.value;
     state.shippingRates = result.shippingRates || [];
+    state.shippingRatesLoaded = true;
     shippingRateInput.innerHTML = state.shippingRates.length
       ? state.shippingRates.map((rate) => `<option value="${escapeHtml(rate.id)}">${escapeHtml(fixEncoding(rate.name))}</option>`).join("")
       : '<option value="">Brak profili wysyłki</option>';
-    restoreShippingPreference(selected);
+    restoreShippingPreference(selected, shippingRateExplicit || Boolean(state.products.find(product => product.id === activeProductId)?.allegroOfferId));
   } catch (error) {
     shippingRateInput.innerHTML = `<option value="">Nie udało się pobrać profili</option>`;
     showToast(`Profile wysyłki: ${error.message}`);
@@ -2111,6 +2131,10 @@ async function publishProduct(id, target) {
 }
 
 function applyDefaultAfterSalesToProduct(product) {
+  if (!product.shippingRateExplicit && !product.allegroOfferId) {
+    const rate = preferredShippingRate(product.shippingRateId);
+    if (rate) { product.shippingRateId = rate.id; product.shippingRateName = fixEncoding(rate.name); }
+  }
   if (!product.returnPolicyId && returnPolicyInput.value) {
     product.returnPolicyId = returnPolicyInput.value;
     product.returnPolicyName = returnPolicyInput.options[returnPolicyInput.selectedIndex]?.textContent || "";
@@ -2475,7 +2499,9 @@ function editProduct(id) {
   safetyInformationInput.value = product.safetyInformation || "";
   state.selectedPhotoNames = [...(product.photoNames || [])];
   previewPhotoName = state.selectedPhotoNames[0] || previewPhotoName;
-  if (product.shippingRateId) shippingRateInput.value = product.shippingRateId;
+  shippingRateExplicit = product.shippingRateExplicit === true;
+  restoreShippingPreference(product.shippingRateId || "", shippingRateExplicit || Boolean(product.allegroOfferId));
+  renderShippingRateButtons();
   renderAfterSalesInputs(product);
   state.appendedPartNumber = product.enteredPartNumber || "";
   state.selectedVehicleId = product.selectedVehicleId || "";
@@ -2537,8 +2563,7 @@ function getFormProduct(id) {
   product.responsibleProducerId = responsibleProducerInput.value;
   product.responsiblePersonId = responsiblePersonInput.value;
   product.safetyInformation = safetyInformationInput.value.trim();
-  product.shippingRateId = shippingRateInput.value;
-  product.shippingRateName = shippingRateInput.options[shippingRateInput.selectedIndex]?.textContent || "";
+  Object.assign(product, getShippingSelection());
   product.returnPolicyId = returnPolicyInput.value;
   product.returnPolicyName = returnPolicyInput.options[returnPolicyInput.selectedIndex]?.textContent || "";
   product.impliedWarrantyId = impliedWarrantyInput.value;
