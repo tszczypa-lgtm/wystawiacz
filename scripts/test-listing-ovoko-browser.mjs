@@ -5,7 +5,7 @@ import {pathToFileURL,fileURLToPath} from "node:url";
 const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const root=new URL("../public/wystawiacz/",import.meta.url),library=new Map();
 let carCreates=0,allegroWrites=0,partWrites=0,nativeWrites=0,failPart=true,connected=false,requests=[],editWrites=0;
-let activationWaits=2,activationForever=false,activationReads=0;
+let activationWaits=2,activationForever=false,activationReads=0,accessDenied=false;
 const oldCar={id:"old-session-car",manufacturer:"BMW",short:"BMW F40",full:"BMW F40 2020",buttonLabel:"Stare BMW"};
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,"http://fixture.test"),path=url.pathname;
@@ -36,6 +36,7 @@ const server=createServer(async(req,res)=>{
   if(path==="/api/ovoko/workspace-vehicle"){if(body.create)carCreates++;data={ok:true,carId:"101"};}
   if(path==="/api/ovoko/bulk")data={ok:true,binding:{sellerId:"55",fingerprint:"fixture"}};
   if(path==="/api/ovoko/workspace-listing"){
+   if(accessDenied){res.statusCode=403;res.end(JSON.stringify({message:"Allegro odmowilo dostepu do tej oferty",code:"allegro_offer_access_denied"}));return;}
    assert.ok(library.has(body.vehicleId));assert.equal(body.price,"120.00");
    if(body.operation==="prepare"){activationReads++;data=activationForever||activationWaits-->0?{activationPending:true,allegroStatus:'ACTIVATING',retryAfter:1}:{ok:true,allegroStatus:'ACTIVE',prepared:{donorId:"101"},expectedSource:{price:"100.00",stock:1}};}
    else{partWrites++;if(failPart){res.statusCode=502;data={message:"Testowy blad Ovoko"};}else data={ok:true,partId:"222"};}
@@ -222,5 +223,11 @@ try{
  await page.evaluate(()=>publishProduct('waiting','ovoko'));
  assert.equal(partWrites,writesBeforePending+1,'Once active, a retry continues only the existing Ovoko step');
  assert.equal(requests.filter(row=>row.path.endsWith('/product-offers')).length,allegroBeforePending);
+ accessDenied=true;
+ await page.evaluate(id=>{state.products.push({id:'denied',title:'Sterownik',allegroOfferId:'557',stock:1,ovokoPendingActivation:true,ovokoListing:{enabled:true,target:'both',price:'120.00',stockMode:'shared',categoryId:'',vehicleId:id,vehicleName:''}});},id);
+ const beforeDenied=partWrites;await page.evaluate(()=>publishProduct('denied','ovoko'));
+ assert.equal(partWrites,beforeDenied);assert.equal(await page.evaluate(()=>state.products.find(p=>p.id==='denied').ovokoPendingActivation),false,'Real access denial clears stale activation state');
+ assert.equal(await page.evaluate(()=>state.products.find(p=>p.id==='denied').ovokoErrorCode),'allegro_offer_access_denied');
+ assert.equal(await page.evaluate(()=>state.products.find(p=>p.id==='denied').allegroOfferId),'557','An access error must never erase the existing Allegro ID');
  console.log("Listing Ovoko browser: compact fields, dual-channel activation wait, bounded pending reads, no duplicate Allegro creation, native stock progress and portal retry passed. No live publications.");
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

@@ -10,6 +10,7 @@ let response;
 let requests = [];
 const context = vm.createContext({
   window: { getWystawiaczToken: async () => "session" },
+  document: { dispatchEvent() {} }, Event,
   fetch: async (url, options) => { requests.push({ url, options }); if (response instanceof Error) throw response; return response; },
   state: { localPhotosByName: new Map(), vehicles: [] },
 });
@@ -154,4 +155,13 @@ context.uploadProductImages = async () => { uploads++; return []; };
 await context.publishProduct("one");
 assert.equal(uploads, beforeValidation, "Validation fails before any image upload");
 assert.match(product.publishError, /Sprawdzanie parametrow: Missing producer/);
+const dual={id:"dual",title:"Test",price:10,categoryId:"123",ovokoListing:{enabled:true,target:"both"}};
+const savedIds=[];context.state.products=[dual];context.validateListingParameters=()=>"";
+context.apiRequest=async()=>({id:"777",publication:{status:"ACTIVATING"}});
+context.document.dispatchEvent=event=>{assert.equal(event.type,"wystawiacz-session-change");savedIds.push(dual.allegroOfferId);};
+context.window.ListingOvoko={preflight:async()=>{},notes:()=>"Opis",publish:async value=>{
+  assert.equal(value.allegroOfferId,"777");assert.ok(savedIds.includes("777"),"Save notification contains the Allegro ID before any Ovoko transfer starts");
+  value.ovokoError="Allegro jeszcze przetwarza oferte";
+}};
+await context.publishProduct("dual");assert.equal(dual.allegroOfferId,"777");assert.ok(savedIds.length>=2,"Final portal state triggers persistence too");
 console.log("Publishing: binary order/bytes, HTTP/Cloudflare errors, stage, double-click lock and no blind POST retries passed. No live offers created.");

@@ -52,7 +52,7 @@ globalThis.fetch = async (input, options = {}) => {
   if (url.includes("/rest/v1/listing_publications")) {
     assert.ok(url.includes(`owner_id=eq.${owner}`)); const id = new URL(url).searchParams.get("product_id").slice(3);
     if (options.method === "DELETE") ledger.delete(id);
-    if (options.method === "PATCH") ledger.set(id, { status: "done", id: JSON.parse(options.body).offer_id });
+    if (options.method === "PATCH") ledger.set(id, { ...ledger.get(id), status: "done", id: JSON.parse(options.body).offer_id });
     return new Response(null, { status: 204 });
   }
   if (url.includes("/auth/oauth/token")) return Response.json({ access_token: "new-seller", refresh_token: "refresh", expires_in: 3600 });
@@ -108,6 +108,8 @@ try {
   const concurrent = await Promise.all([publish(), publish()]);
   assert.deepEqual(concurrent.map(r => r.status).sort(), [200, 409]); assert.equal(creationCount, 1);
   assert.equal((await (await publish()).json()).id, "123456789"); assert.equal(creationCount, 1);
+  ledger.set(productId,{status:"done",id:"123456789",seller:"987"});
+  const wrongSeller=await publish();assert.equal(wrongSeller.status,409);assert.equal((await wrongSeller.json()).code,"allegro_publication_account_changed");assert.equal(creationCount,1,"A stored ID from another connected seller must never be reused or recreated");
   ledger.clear(); rejection = true; assert.equal((await publish()).status, 400); assert.equal(ledger.size, 0, "Definite rejection releases the claim");
   rejection = false; uncertain = true; assert.equal((await publish()).status, 500); assert.equal(ledger.size, 1);
   const count = creationCount; assert.equal((await publish()).status, 409); assert.equal(creationCount, count, "Ambiguous response never creates a duplicate");

@@ -379,6 +379,17 @@ export async function handleAllegroApi(request: Request, env: Env): Promise<Resp
     async function remote(path: string, options: RequestInit = {}) {
       return readRemote(await fetch(apiBase + path, { ...options, headers: { Authorization: `Bearer ${await accessToken()}`, Accept: accept, "Accept-Language": "pl-PL", ...options.headers } }));
     }
+    async function ownedProductOffer(id: string) {
+      // This private resource enforces seller access at Allegro. The assortment
+      // search index may lag behind creation and is not evidence of ownership.
+      const response = await fetch(`${apiBase}/sale/product-offers/${id}`, { headers: { Authorization: `Bearer ${await accessToken()}`, Accept: accept, "Accept-Language": "pl-PL" }, signal: AbortSignal.timeout(10000) });
+      if (response.status === 403) throw new ApiError(403, "Allegro odmowilo dostepu do tej oferty na aktualnie polaczonym koncie. Sprawdz konto sprzedawcy i uprawnienia autoryzacji; nie tworzymy drugiej oferty.", "allegro_offer_access_denied");
+      if (response.status === 404) throw new ApiError(409, "Allegro nie udostepnia jeszcze szczegolow tej oferty lub oferta nie jest juz dostepna. Sam brak na liscie nie oznacza innego konta. Zachowano ID; ponow sam odczyt, nie tworzenie oferty.", "allegro_offer_unavailable");
+      if (response.status === 401) throw new ApiError(401, "Allegro nie potwierdzilo autoryzacji. Odnow polaczenie; zachowano ID oferty.", "allegro_authorization_required");
+      const offer = await readRemote(response);
+      if (offer.id !== id) throw new ApiError(502, "Allegro zwrocilo dane innej oferty. Zatrzymano odczyt.", "allegro_offer_id_mismatch");
+      return offer;
+    }
     async function workspaceDb(path: string, options: RequestInit = {}) {
       const response = await fetch(`${supabaseUrl}/rest/v1/${path}`, { ...options, headers: { ...dbHeaders, ...options.headers } });
       if (!response.ok) throw new ApiError(503, "Nie udalo sie odczytac rejestru publikacji. Sprawdz migracje 004.");
@@ -502,9 +513,7 @@ export async function handleAllegroApi(request: Request, env: Env): Promise<Resp
         if(request.method!=="GET")throw new ApiError(405,"Status mozna tylko odczytac.");
         const id=path.slice("/publication-status/".length);
         if(!/^\d{1,30}$/.test(id)||url.search)throw new ApiError(400,"Nieprawidlowa oferta.");
-        const owned=await remote(`/sale/offers?offer.id=${id}&limit=1`,{signal:AbortSignal.timeout(10000)});
-        if(!Array.isArray(owned.offers)||!owned.offers.some((item:{id:string})=>item.id===id))throw new ApiError(404,"Oferta nie nalezy do polaczonego konta.");
-        const offer=await remote(`/sale/product-offers/${id}`,{signal:AbortSignal.timeout(10000)});
+        const offer=await ownedProductOffer(id);
         const publication=offer.publication&&typeof offer.publication==="object"?offer.publication as Record<string,unknown>:{};
         const validation=offer.validation&&typeof offer.validation==="object"?offer.validation as Record<string,unknown>:{};
         const status=typeof publication.status==="string"&&["ACTIVE","ACTIVATING","INACTIVE","ENDED"].includes(publication.status)?publication.status:"UNKNOWN";
@@ -515,10 +524,13 @@ export async function handleAllegroApi(request: Request, env: Env): Promise<Resp
         const forOvoko = path.startsWith("/ovoko-source/");
         const id = path.slice((forOvoko ? "/ovoko-source/" : "/own-offers/").length);
         if (!/^\d+$/.test(id)) throw new ApiError(400, "Nieprawidlowa oferta.");
-        // /sale/offers is restricted to the authenticated seller's assortment.
-        const owned = await remote(`/sale/offers?offer.id=${id}&limit=1`);
-        if (!Array.isArray(owned.offers) || !owned.offers.some((item: { id: string }) => item.id === id)) throw new ApiError(404, "Oferta nie nalezy do polaczonego konta.");
-        const offer = await remote(`/sale/product-offers/${id}`);
+        let offer: RemotePayload;
+        if (forOvoko) offer = await ownedProductOffer(id);
+        else {
+          const owned = await remote(`/sale/offers?offer.id=${id}&limit=1`);
+          if (!Array.isArray(owned.offers) || !owned.offers.some((item: { id: string }) => item.id === id)) throw new ApiError(404, "Oferta nie nalezy do polaczonego konta.");
+          offer = await remote(`/sale/product-offers/${id}`);
+        }
         if (forOvoko) {
           const seller = await remote("/me");
           if (!/^\d{1,30}$/.test(seller.id)) throw new ApiError(502, "Niepotwierdzony sprzedawca Allegro.");
@@ -640,10 +652,12 @@ export async function handleAllegroApi(request: Request, env: Env): Promise<Resp
         if (env.PUBLICATION_DEDUP_ENABLED !== "true") return json(await remote("/sale/product-offers", { method: "POST", headers: { "Content-Type": accept }, body: JSON.stringify(offer) }));
         if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(input.productId || "")) throw new ApiError(400, "Brakuje identyfikatora publikacji. Odswiez strone.");
         const seller = await remote("/me");
+        if (typeof seller.id !== "string" || !/^\d{1,30}$/.test(seller.id)) throw new ApiError(502, "Nie potwierdzono aktualnego sprzedawcy Allegro.");
         const ledgerPath = `listing_publications?owner_id=eq.${user.id}&product_id=eq.${input.productId}`;
         const claim = await workspaceDb("rpc/claim_listing_publication", { method: "POST", body: JSON.stringify({ p_owner: user.id, p_product: input.productId, p_seller: seller.id }) }) as { claimed: boolean; id?: string; seller?: string };
         const publicationReference = `wystawiacz-${input.productId}`;
         if (!claim.claimed) {
+          if (claim.seller !== seller.id) throw new ApiError(409, "Ta pozycja byla publikowana na innym koncie Allegro niz obecnie polaczone. Nie zwracamy obcego ID ani nie tworzymy duplikatu. Polacz poprzednie konto, aby kontynuowac.", "allegro_publication_account_changed");
           if (claim.id) return json({ id: claim.id, alreadyPublished: true });
           if (claim.seller === seller.id) {
             const found = await remote(`/sale/offers?external.id=${publicationReference}&limit=2`);
@@ -677,6 +691,6 @@ export async function handleAllegroApi(request: Request, env: Env): Promise<Resp
       const message = error instanceof ApiError && error.code ? error.message : `Nie zakonczono kontroli Allegro: ${labels[coordinationStage] || "odczyt danych"} (HTTP ${status}). ${coordinationStage === "session" && status === 401 ? "Zaloguj sie do Wystawiacza." : coordinationStage === "token" && [400, 401, 409].includes(status) ? "Sprawdz polaczenie Allegro i odnow autoryzacje." : "Ponow sam odczyt; nie rozlaczaj konta ani ofert."} Niczego nie wycofano.`;
       return json({ message, code }, status);
     }
-    return json({ message: error instanceof ApiError ? error.message : "Błąd obsługi Allegro. Sprawdź konfigurację serwera i spróbuj ponownie." }, error instanceof ApiError ? error.status : 500);
+    return json({ message: error instanceof ApiError ? error.message : "Błąd obsługi Allegro. Sprawdź konfigurację serwera i spróbuj ponownie.", ...(error instanceof ApiError && error.code ? { code: error.code } : {}) }, error instanceof ApiError ? error.status : 500);
   }
 }

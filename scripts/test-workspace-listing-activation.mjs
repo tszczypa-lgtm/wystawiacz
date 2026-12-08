@@ -8,10 +8,10 @@ function moduleAt(name,dependencies={}){
  return module.exports;
 }
 const preparation=moduleAt('ovoko-preparation');
-class OvokoError extends Error{constructor(status,message){super(message);this.status=status;}}
-let status='ACTIVATING',validation=[],bulkCalls=0,reads=0,remoteStatus=200;
+class OvokoError extends Error{constructor(status,message,code){super(message);this.status=status;this.code=code;}}
+let status='ACTIVATING',validation=[],bulkCalls=0,reads=0,remoteStatus=200,remoteCode;
 const {workspaceListingOvoko}=moduleAt('workspace-listing-ovoko',{
- './allegro-api':{handleAllegroApi:async request=>{reads++;assert.ok(request.url.endsWith('/ovoko-source/555'));return Response.json(remoteStatus===200?{offer:{id:'555',name:'Sterownik 1234567',publication:{status},validation:{errors:validation},stock:{available:1},images:['https://a.allegroimg.com/photo.jpg'],sellingMode:{price:{amount:'100',currency:'PLN'}},productSet:[{quantity:{value:1}}]}}:{message:'Blad odczytu Allegro'},{status:remoteStatus});}},
+ './allegro-api':{handleAllegroApi:async request=>{reads++;assert.ok(request.url.endsWith('/ovoko-source/555'));return Response.json(remoteStatus===200?{offer:{id:'555',name:'Sterownik 1234567',publication:{status},validation:{errors:validation},stock:{available:1},images:['https://a.allegroimg.com/photo.jpg'],sellingMode:{price:{amount:'100',currency:'PLN'}},productSet:[{quantity:{value:1}}]}}:{message:'Blad odczytu Allegro',code:remoteCode},{status:remoteStatus});}},
  './ovoko-bulk':{bulkOvokoPart:async(request,env,context,input)=>{bulkCalls++;if(input.expectedSource.status!=='ACTIVE')throw new OvokoError(409,'Oferta musi byc aktywna');return {prepared:{statusId:'1'}};}},
  './ovoko-read':{OvokoError},'./ovoko-preparation':preparation,
  './workspace-vehicles':{workspaceVehicleId:()=>true},'./ovoko-wheel-fields':{validateWheelInput:()=>{}},
@@ -29,4 +29,6 @@ const active=await workspaceListingOvoko(request,{}, {},input);assert.equal(acti
 status='ENDED';await assert.rejects(workspaceListingOvoko(request,{}, {},input),/musi byc aktywna/);
 remoteStatus=503;await assert.rejects(workspaceListingOvoko(request,{}, {},input),/Blad odczytu/);
 assert.equal(reads,6);assert.equal(bulkCalls,2);
+remoteStatus=409;remoteCode='allegro_offer_unavailable';const waiting=await workspaceListingOvoko(request,{}, {},input);assert.equal(waiting.activationPending,true);assert.equal(waiting.sourceUnavailable,true);assert.equal(waiting.allegroStatus,'UNKNOWN');assert.equal(bulkCalls,2,'A fresh 404 must only retry reads, never create Ovoko');
+remoteStatus=403;remoteCode='allegro_offer_access_denied';await assert.rejects(workspaceListingOvoko(request,{}, {},input),error=>error.status===403&&error.code===remoteCode);assert.equal(bulkCalls,2,'A real access denial must not be retried as activation');
 console.log('Workspace activation: read-only pending states, visible validation failures, active snapshots and ended-offer protection passed. External APIs mocked.');

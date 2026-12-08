@@ -2038,7 +2038,7 @@ async function publishProduct(id, target) {
     if (product.allegroOfferId && product.ovokoListing?.enabled && !product.ovokoResult?.done) {
       publishingProducts.add(id);
       try { await window.ListingOvoko.publish(product, renderProducts); }
-      finally { publishingProducts.delete(id); renderProducts(); }
+      finally { publishingProducts.delete(id); renderProducts(); document.dispatchEvent(new Event("wystawiacz-session-change")); }
       return;
     }
     showToast("Ta aukcja jest juz wystawiona. Nie wysylamy jej ponownie.");
@@ -2096,6 +2096,7 @@ async function publishProduct(id, target) {
     product.allegroPublicationStatus = result.publication?.status || result.offer?.publication?.status || "UNKNOWN";
     product.publishStatus = "WYSTAWIONO";
     product.allegroResponse = result;
+    document.dispatchEvent(new Event("wystawiacz-session-change"));
     if (product.ovokoListing?.enabled) await window.ListingOvoko.publish(product, renderProducts);
     showToast(`Wystawiono aukcję${product.allegroOfferId ? ` ID: ${product.allegroOfferId}` : ""}.`);
   } catch (error) {
@@ -2105,6 +2106,7 @@ async function publishProduct(id, target) {
   } finally {
     publishingProducts.delete(id);
     renderProducts();
+    document.dispatchEvent(new Event("wystawiacz-session-change"));
   }
 }
 

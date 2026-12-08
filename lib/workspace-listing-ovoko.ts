@@ -15,7 +15,10 @@ export async function workspaceListingOvoko(request:Request,env:OvokoPublishEnv,
  if(input.operation==="prepare"){
   const response=await handleAllegroApi(new Request(`${new URL(request.url).origin}/api/allegro/ovoko-source/${input.offerId}`,{headers:{Authorization:request.headers.get("Authorization")||""}}),env);
   const body=await response.json() as Record<string,unknown>;
-  if(!response.ok)throw new OvokoError(response.status,String(body.message||"Nie odczytano wystawionej oferty Allegro."));
+  if(!response.ok){
+   if(body.code==="allegro_offer_unavailable")return {activationPending:true,sourceUnavailable:true,allegroStatus:"UNKNOWN",retryAfter:3,message:String(body.message)};
+   throw new OvokoError(response.status,String(body.message||"Nie odczytano wystawionej oferty Allegro."),typeof body.code==="string"?body.code:undefined);
+  }
   const source=ovokoSourcePreview(body.offer,input.offerId,()=>input.notes as string);
   allegroStatus=source.status;
   if(["ACTIVATING","INACTIVE"].includes(source.status)){
