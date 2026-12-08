@@ -78,7 +78,7 @@
   el("betaModeApp").onclick=()=>{showPhone();const importer=el("betaMobileImport");if(importer){importer.open=true;importer.scrollIntoView({behavior:"smooth",block:"start"});document.dispatchEvent(new Event("wystawiacz-phone-open"));}else alert("Panel sesji telefonu nie zostal zaladowany. Odswiez strone bez czyszczenia danych przegladarki.");};
   function sync() {
     const product = current();
-    el("betaCurrent").textContent = product ? `Komentarz - aukcja ${state.products.indexOf(product) + 1}${product.betaLocation ? ` | Magazyn: ${product.betaLocation}` : ""}` : "Komentarz: wybierz aukcje z listy.";
+    el("betaCurrent").textContent = product ? `Komentarz - aukcja ${state.products.indexOf(product) + 1}${product.betaLocation ? ` | Magazyn: ${product.betaLocation}` : ""}` : window.BetaMode==='ai'&&state.localPhotosByName.size ? "Najpierw podziel zdjecia na aukcje. Potem dodaj komentarz i uruchom AI." : "Komentarz: wybierz aukcje z listy.";
     if (lastId !== activeProductId) {
       lastId = activeProductId; el("betaComment").value = product?.betaComment || ""; clearProposal(false); ocrResult.hidden = true; status("");
       if (product?.betaAIProposal) { try { if(product.betaAIProposalComment!==product.betaComment)clearProposal();else{proposal = {id:product.id,values:product.betaAIProposal};showProposal();} } catch { clearProposal();status("Nie odczytano zapisanej propozycji AI. Mozesz ponowic analize komentarza.",true); } }
@@ -891,7 +891,7 @@
       for (const key of ["shippingRateId", "shippingRateName", "returnPolicyId", "returnPolicyName", "impliedWarrantyId", "impliedWarrantyName", "warrantyId", "warrantyName", "selectedVehicleId", "descriptionVehicleFull", "marketedBeforeGPSRObligation"]) common[key] = settings[key];
       const products = groups.map((names, index) => ({ ...common, id: crypto.randomUUID(), title: `Czesc ${state.products.length + index + 1}`, enteredPartNumber: "", price: "", stock: 1, stockUnit: "UNIT", categoryId: "", category: "", parameterValues: {}, catalogProduct: null, catalogLinkRequested: false,
         photoNames: [...names], descriptionText: "{{TYTUL}}\n\nCzesc uzywana. Stan do sprawdzenia.\n\n{{AUTO}}", descriptionFullLayout: true, betaComment: "" }));
-      void appendProducts(products).catch(error=>storageStatus(error.message,true));
+      return appendProducts(products).catch(error=>{storageStatus(error.message,true);throw error;});
     }
   });
   applyMode();

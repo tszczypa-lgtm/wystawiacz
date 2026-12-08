@@ -26,17 +26,10 @@
     const manual = new Set(), manualAfter = new Set(), cache = new WeakMap(), recognized = new Set();
     let scanning = false, cancelled = false, preview = null, revision = 0;
     const toolbar = document.createElement("div"); toolbar.className = "beta-qr-tools";
-    toolbar.innerHTML = '<button id="betaMakeQR" type="button">Utworz QR</button><button id="betaSplitAI" type="button" title="Lokalny podzial calego folderu po QR i recznych separatorach. Bez wysylania zdjec do AI.">Utworz aukcje AI</button><button id="betaCancelSplit" type="button" hidden>Anuluj skanowanie</button><small id="betaQrStatus" role="status"></small>';
+    toolbar.innerHTML = '<button id="betaMakeQR" type="button">QR do wydruku</button><button id="betaManualQR" type="button" title="Wstaw prawdziwe zdjecie QR przed wybranym zdjeciem">Wstaw QR miedzy zdjecia</button><button id="betaSplitAI" type="button" title="Lokalny podzial calego folderu po QR i recznych separatorach. Bez wysylania zdjec do AI.">Podziel na aukcje</button><button id="betaCancelSplit" type="button" hidden>Anuluj skanowanie</button><small id="betaQrStatus" role="status"></small>';
     document.querySelector(".photos-card .card-heading").after(toolbar);
-    const inline = document.createElement("div"); inline.id = "betaManualSeparators";
-    inline.setAttribute("role", "group"); inline.setAttribute("aria-label", "Reczny podzial zdjec");
-    inline.innerHTML = '<small id="betaManualTarget"></small><button id="betaManualQR" type="button" aria-pressed="false">Separator przed</button><button id="betaManualAfterQR" type="button" aria-pressed="false">Separator po</button><small id="betaManualStatus" role="status"></small>';
-    const style = document.createElement("style");
-    style.textContent = '#betaManualSeparators{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0;font-size:11px;color:#64748b}#betaManualSeparators[hidden]{display:none}#betaManualSeparators button{font:inherit;border:1px solid #cbd5e1;border-radius:5px;background:transparent;color:inherit;padding:3px 6px;cursor:pointer}#betaManualSeparators button[aria-pressed="true"]{border-color:#7c3aed;color:#7c3aed}#betaManualSeparators button:disabled{opacity:.5;cursor:default}#betaManualStatus{flex-basis:100%}.beta-manual-boundary-badge{display:block;font-size:9px;color:#7c3aed;pointer-events:none}';
-    document.head.append(style);
-    document.querySelector(".photos-card .card-heading").after(inline);
     const el = id => document.getElementById(id);
-    const report = (message, error = false, manualEdit = false) => { for (const id of ["betaQrStatus", "betaManualStatus"]) { el(id).textContent = id === (manualEdit ? "betaManualStatus" : "betaQrStatus") ? message : ""; el(id).classList.toggle("error", error); } };
+    const report = (message, error = false) => { el("betaQrStatus").textContent = message; el("betaQrStatus").classList.toggle("error", error); };
     const qrDialog = document.createElement("dialog"); qrDialog.id = "betaQrDialog";
     qrDialog.innerHTML = '<h2>Nastepna czesc</h2><canvas id="betaQrCanvas" aria-label="Kod QR separatora aukcji"></canvas><p>Fotografuj te sama kartke przed kazda kolejna czescia. QR zaczyna nowa aukcje; samo zdjecie QR nie trafi do opisu ani galerii aukcji.</p><div class="beta-actions"><button id="betaPrintQR" type="button">Drukuj</button><button id="betaDownloadQR" type="button">Zapisz PNG</button><button id="betaCloseQR" type="button">Zamknij</button></div>';
     const splitDialog = document.createElement("dialog"); splitDialog.id = "betaSplitDialog";
@@ -54,38 +47,38 @@
       return [...originals.flatMap(photo => [...(separators.get(photo.name) || []), photo]), ...photos.filter(photo => photo.betaSeparatorBefore && !names.has(photo.betaSeparatorBefore))];
     }
     function manualTarget() { return options.state.localPhotosByName.get(options.previewName())?.betaSeparatorBefore || options.previewName(); }
+    function addImage(before) {
+      const existing = [...options.state.localPhotosByName.values()].find(photo => photo.betaSeparatorBefore === before);
+      if (existing) return existing;
+      const canvas = paint(document.createElement("canvas"));
+      const raw = atob(canvas.toDataURL("image/png").split(",")[1]);
+      const file = new File([Uint8Array.from(raw, char => char.charCodeAt(0))], `separator-${crypto.randomUUID()}.png`, { type: "image/png" });
+      const photo = { name: file.name, file, url: URL.createObjectURL(file), betaSeparatorBefore: before };
+      options.state.localPhotosByName.set(photo.name, photo); recognized.add(photo.name); cache.set(file, "separator");
+      return photo;
+    }
     function signature() { return JSON.stringify(options.state.products.map(product => [product.id, product.photoNames || []])); }
     function sameFiles(photos) { const now = ordered(); return now.length === photos.length && now.every((photo, index) => photo.name === photos[index].name && photo.file === photos[index].file); }
     function decorate() {
       document.querySelectorAll("#photoGrid [data-photo-name]").forEach(button => {
         button.querySelector(".beta-separator-badge")?.remove();
-        button.querySelector(".beta-manual-boundary-badge")?.remove();
         const name = button.dataset.photoName, text = recognized.has(name) || options.state.localPhotosByName.get(name)?.betaSeparatorBefore ? "QR SEPARATOR" : "";
         button.classList.toggle("beta-boundary-photo", Boolean(text));
         if (text) { const badge = document.createElement("span"); badge.className = "beta-separator-badge"; badge.textContent = text; button.append(badge); }
-        const boundaries = [manual.has(name) ? "PODZIAL PRZED" : "", manualAfter.has(name) ? "PODZIAL PO" : ""].filter(Boolean);
-        if (boundaries.length) { const badge = document.createElement("span"); badge.className = "beta-manual-boundary-badge"; badge.textContent = boundaries.join(" / "); button.append(badge); }
       });
     }
     function refresh() {
       const locked = options.blocked();
       el("betaSplitAI").disabled = scanning || locked || !options.state.localPhotosByName.size;
       el("betaMakeQR").disabled = scanning || locked;
-      inline.hidden = Boolean(document.body.dataset.betaMode && document.body.dataset.betaMode !== "ai");
       const name = manualTarget(), photo = options.state.localPhotosByName.get(name);
-      el("betaManualTarget").textContent = name ? `Podzial przy: ${name}` : "Wybierz zdjecie, potem wstaw separator:";
-      for (const [id, boundaries, side] of [["betaManualQR", manual, "przed"], ["betaManualAfterQR", manualAfter, "po"]]) {
-        el(id).disabled = scanning || locked || !photo || recognized.has(name) || Boolean(photo.betaSeparatorBefore);
-        el(id).setAttribute("aria-pressed", String(boundaries.has(name)));
-        el(id).textContent = boundaries.has(name) ? `Usun separator ${side}` : `Separator ${side}`;
-        el(id).title = `Reczny podzial ${side} wybranym zdjeciem; nie zmienia istniejacych aukcji ani nie tworzy zdjecia QR`;
-      }
+      el("betaManualQR").disabled = scanning || locked || !photo || recognized.has(name) || Boolean(photo.betaSeparatorBefore);
       el("betaCancelSplit").hidden = !scanning;
       decorate();
     }
-    function allowed(manualEdit = false) {
+    function allowed() {
       if (options.allowed()) return true;
-      report(options.blockReason?.() || "Operacja chwilowo zablokowana. Zakoncz nagranie lub przywroc lokalny zapis bety.", true, manualEdit);
+      report(options.blockReason?.() || "Operacja chwilowo zablokowana. Zakoncz nagranie lub przywroc lokalny zapis bety.", true);
       return false;
     }
     const render = renderPhotos;
@@ -99,18 +92,15 @@
     el("betaCloseQR").onclick = () => qrDialog.close();
     el("betaPrintQR").onclick = () => window.print();
     el("betaDownloadQR").onclick = () => { const link = document.createElement("a"); link.download = "separator-aukcji.png"; link.href = el("betaQrCanvas").toDataURL("image/png"); link.click(); };
-    function toggleBoundary(boundaries) {
-      if (!allowed(true) || scanning) return;
+    el("betaManualQR").onclick = () => {
+      if (!allowed() || scanning) return;
       const name = manualTarget(); if (!options.state.localPhotosByName.has(name)) return;
       if (recognized.has(name) || options.state.localPhotosByName.get(name)?.betaSeparatorBefore) return;
       try {
-        if (boundaries.has(name)) boundaries.delete(name); else boundaries.add(name);
+        const photo = addImage(name); manual.add(name); options.selectPreview?.(photo.name);
         revision++; renderPhotos(); options.changed(); report("");
-      } catch (error) { report(error.message, true, true); }
-    }
-    el("betaManualQR").onclick = () => toggleBoundary(manual);
-    el("betaManualAfterQR").onclick = () => toggleBoundary(manualAfter);
-    new MutationObserver(refresh).observe(document.body, { attributes: true, attributeFilter: ["data-beta-mode"] });
+      } catch (error) { report(error.message, true); }
+    };
     async function decode(photo) {
       if (cache.has(photo.file)) return cache.get(photo.file);
       if (typeof jsQR !== "function") throw new Error("Nie zaladowano czytnika QR. Odswiez bete.");
@@ -174,12 +164,15 @@
     el("betaCloseSplit").onclick = () => { preview = null; splitDialog.close(); };
     splitDialog.addEventListener("cancel", () => { preview = null; });
     document.addEventListener("keydown", event => { if (event.key === "Escape" && scanning) { cancelled = true; event.preventDefault(); } });
-    el("betaConfirmSplit").onclick = () => {
+    el("betaConfirmSplit").onclick = async () => {
       if (!preview || !allowed()) return;
       if (!sameFiles(preview.photos) || signature() !== preview.signature || revision !== preview.revision) { report("Dane zmienily sie od podgladu. Uruchom podzial ponownie; nie dodano aukcji.", true); preview = null; splitDialog.close(); return; }
       const groups = preview.groups; preview = null; splitDialog.close();
-      options.create(groups);
-      report(`Utworzono ${groups.length} aukcji na zwyklej liscie. Wybierz Edytuj przy aukcji, aby nagrac komentarz pod zdjeciami.`);
+      try {
+        report("Tworze aukcje na liscie...");
+        await options.create(groups);
+        report(`Utworzono ${groups.length} aukcji na zwyklej liscie. Wybierz Edytuj przy aukcji, aby nagrac komentarz pod zdjeciami. AI uruchamiasz osobno.`);
+      } catch (error) { report(`Nie potwierdzono utworzenia aukcji: ${error.message}. Sprawdz liste przed ponownym podzialem.`, true); }
     };
     renderPhotos();
     return { get busy() { return scanning; }, refresh,
@@ -194,6 +187,10 @@
         // Legacy generated QR images remain photos; never delete files or rebuild auctions on restore.
         for (const photo of options.state.localPhotosByName.values()) if (photo.betaSeparatorBefore) {
           recognized.add(photo.name); cache.set(photo.file, "separator");
+        }
+        for (const name of manual) {
+          const target = options.state.localPhotosByName.get(name);
+          if (target && !target.betaSeparatorBefore) addImage(name);
         }
         revision++; renderPhotos();
       }
