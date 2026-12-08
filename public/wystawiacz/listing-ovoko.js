@@ -4,6 +4,11 @@ window.ListingOvoko = (() => {
   const esc = value => { const el=document.createElement("span"); el.textContent=String(value??""); return el.innerHTML.replace(/"/g,"&quot;").replace(/'/g,"&#39;"); };
   let hooks, library=[], loading=false, modelsRun=0, pendingVehicleId="", restoredVehicle=null, listingTarget="allegro", stockMode="shared", categoryTimer, categoryTitle="", categoryRun=0;
   let categorySearchTimer,categorySearchRun=0,categoryMatches=[],categoryIndex=-1;
+  let available=false,manualPrice=false,priceLocked=false;
+  document.documentElement.classList.add('ovoko-unavailable');
+  const availabilityStyle=document.createElement('style');
+  availabilityStyle.textContent='.ovoko-unavailable .ovoko-field,.ovoko-unavailable .ovoko-field + .publish-error,.ovoko-unavailable [data-portal="Ovoko"],.ovoko-unavailable .product-ovoko-price,.ovoko-unavailable .ovoko-button,.ovoko-unavailable .publish-both-button,.ovoko-unavailable #publishBothCurrentButton,.ovoko-unavailable #publishOvokoCurrentButton,.ovoko-unavailable #workspaceCarOvokoDetails,.ovoko-unavailable #listingWheelFields{display:none!important}';
+  document.head.append(availabilityStyle);
   const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
   const carKeys=["brandId","modelId","year","vin","engineCode","capacity","power","mileage","color","place"];
   const wheelKeys=["quantity","width","height","treadDepth","fixingPoints","spacing","centralDiameter"];
@@ -15,7 +20,10 @@ window.ListingOvoko = (() => {
     if(!response.ok){const error=new Error(data.message||`HTTP ${response.status}`);error.code=data.code;throw error;}
     return data;
   }
-  const read=async(operation,extra={})=>operation==="brands"?(await request("/api/ovoko/test",{useSaved:true})).brands:(await request("/api/ovoko/read",{useSaved:true,operation,...extra})).rows;
+  const read=async(operation,extra={})=>{
+    if(!available)return [];
+    return operation==="brands"?(await request("/api/ovoko/test",{useSaved:true})).brands:(await request("/api/ovoko/read",{useSaved:true,operation,...extra})).rows;
+  };
   function showError(error){$("workspaceCarsStatus").textContent=error.message;}
   function options(select,rows,placeholder,value=""){
     select.innerHTML=`<option value="">${esc(placeholder)}</option>`+rows.map(row=>`<option value="${esc(row.id)}">${esc(row.name)}${row.years?` (${esc(row.years)})`:""}</option>`).join("");
@@ -111,6 +119,18 @@ window.ListingOvoko = (() => {
     $("addVehicleButton").before(form);
     form.ontoggle=()=>{if(form.open)brands().catch(showError);};
     $("workspaceCarBrandId").onchange=()=>models().catch(showError);
+    $('priceInput').addEventListener('input',syncPrice);
+    $('listingOvokoPrice').addEventListener('input',()=>{manualPrice=true;});
+    void request('/api/ovoko/status',null,'GET').then(data=>{
+      available=data.connected===true;
+      document.documentElement.classList.toggle('ovoko-unavailable',!available);
+      if(available){syncPrice();scheduleCategory();}
+      document.dispatchEvent(new Event('wystawiacz-ovoko-connection'));
+    }).catch(()=>{available=false;document.documentElement.classList.add('ovoko-unavailable');});
+  }
+  function syncPrice(){
+    if(!available||manualPrice||priceLocked||document.body.classList.contains('editing-published-offer')||!$('listingOvokoPrice')||restoredVehicle&&Object.hasOwn(restoredVehicle,'currency')&&restoredVehicle.currency!=='PLN')return;
+    $('listingOvokoPrice').value=$('priceInput').value;
   }
   function editorReset(){
     pendingVehicleId="";
@@ -119,15 +139,15 @@ window.ListingOvoko = (() => {
     for(const key of carKeys)$("workspaceCar"+key[0].toUpperCase()+key.slice(1)).value="";
   }
   async function editorRestore(vehicle){
-    editorReset();if(!vehicle.ovoko)return;
+    editorReset();if(!available||!vehicle.ovoko)return;
     $("workspaceCarOvokoEnabled").checked=true;
     $("workspaceCarOvokoDetails").open=true;
     for(const key of carKeys.filter(key=>!["brandId","modelId"].includes(key)))$("workspaceCar"+key[0].toUpperCase()+key.slice(1)).value=vehicle.ovoko[key]||"";
     try{await brands();$("workspaceCarBrandId").value=vehicle.ovoko.brandId;await models(vehicle.ovoko.modelId);}catch(error){showError(error);}
   }
   async function saveVehicle(vehicle,existing){
-    let ovoko=null;
-    if($("workspaceCarOvokoEnabled").checked){
+    let ovoko=available?null:existing?.ovoko||null;
+    if(available&&$("workspaceCarOvokoEnabled").checked){
       ovoko=Object.fromEntries(carKeys.map(key=>[key,$("workspaceCar"+key[0].toUpperCase()+key.slice(1)).value.trim()]));
       ovoko.vin=ovoko.vin.toUpperCase();
     }
@@ -143,10 +163,11 @@ window.ListingOvoko = (() => {
     }
     Object.assign(vehicle,result.vehicle.payload,{libraryId:id,libraryRevision:result.vehicle.revision});
     // Keep the local/persistent identity even if the remote write has an uncertain outcome.
-    if(ovoko){try{vehicle.ovokoCarId=(await request("/api/ovoko/workspace-vehicle",{vehicleId:id,create:true})).carId;}catch(error){vehicle.ovokoCarError=error.message;}}
+    if(ovoko&&available){try{vehicle.ovokoCarId=(await request("/api/ovoko/workspace-vehicle",{vehicleId:id,create:true})).carId;}catch(error){vehicle.ovokoCarError=error.message;}}
     return vehicle;
   }
-  function capture(vehicle){
+  function capture(vehicle){if(!available)return restoredVehicle||undefined;syncPrice();return {...captureRaw(vehicle),priceSource:manualPrice||priceLocked?'manual':'allegro'};}
+  function captureRaw(vehicle){
     if(!$("listingOvokoPrice"))return undefined;
     return {enabled:listingTarget!=="allegro",target:listingTarget,price:$("listingOvokoPrice").value.trim(),stockMode,categoryId:$("listingOvokoCategory").dataset.manual||"",categoryName:$("listingOvokoCategory").value?$("listingOvokoCategory").selectedOptions[0]?.textContent||"":"",vehicleId:vehicle?vehicle.ovoko&&vehicle.libraryId||"":restoredVehicle?.vehicleId||"",vehicleName:vehicle?vehicle.short||"":restoredVehicle?.vehicleName||"",wheel:$("listingWheelFields").hidden?{}:Object.fromEntries(wheelKeys.map(key=>[key,$("listingWheel_"+key).value.trim()])),...(restoredVehicle&&Object.hasOwn(restoredVehicle,"currency")?{currency:typeof restoredVehicle.currency==="string"?restoredVehicle.currency:""}:{})};
   }
@@ -155,6 +176,8 @@ window.ListingOvoko = (() => {
     const data=product?.ovokoListing||{};
     categoryRun++;closeCategorySearch();clearTimeout(categoryTimer);
     restoredVehicle=product?.ovokoListing||null;
+    priceLocked=!!(product?.ovokoResult?.done||product?.ovokoNativeStarted);
+    manualPrice=data.priceSource==='manual'||Object.hasOwn(data,'currency')&&data.currency!=='PLN'||!!data.price&&data.priceSource!=='allegro';
     listingTarget=data.target||(data.enabled?"both":"allegro");stockMode=data.stockMode||"shared";
     $("listingOvokoPrice").value=data.price||"";
     $("listingOvokoPrice").closest(".suffix-input").querySelector("b").textContent=Object.hasOwn(data,"currency")?data.currency||"wg konta":"PLN";
@@ -163,6 +186,7 @@ window.ListingOvoko = (() => {
     $("listingOvokoCategory").value=data.categoryId||"";$("listingOvokoCategory").dataset.manual=data.categoryId||"";categoryTitle="";scheduleCategory();
     $("listingOvokoCategorySearch").value=data.categoryId?$("listingOvokoCategory").selectedOptions[0]?.textContent||"":"";
     $("listingOvokoCategorySearch").placeholder="Auto - wpisz, aby zmienic";
+    syncPrice();
   }
   function refreshVehicle(){
     if(!$("listingOvokoVehicle"))return;
@@ -170,12 +194,14 @@ window.ListingOvoko = (() => {
     $("listingOvokoVehicle").textContent=name?`Samochod: ${name}`:"Wybierz auto z listy sesji. Uzupelnij jego dane Ovoko w oknie samochodow.";
   }
   function scheduleCategory(){
+    if(!available)return;
     refreshWheels();
     if(!$("listingOvokoCategory")||$("listingOvokoCategory").dataset.manual)return;
     const title=$("titleInput").value.trim();if(title===categoryTitle)return;categoryTitle=title;clearTimeout(categoryTimer);const run=++categoryRun;
     if(title.length<3){$("listingOvokoCategory").options[0].textContent="Automatycznie";$("listingOvokoCategorySearch").placeholder="Auto - wpisz, aby zmienic";return;}
     $("listingOvokoCategorySearch").placeholder="Dobieram kategorie...";
     categoryTimer=setTimeout(async()=>{
+      if(!available||run!==categoryRun)return;
       try{const result=await request("/api/ovoko/workspace-category",{title});if(run!==categoryRun||$("listingOvokoCategory").dataset.manual)return;$("listingOvokoCategory").value="";$("listingOvokoCategory").options[0].textContent=result.category?`Auto: ${result.category.name}`:"Automatycznie przy wystawianiu";$("listingOvokoCategorySearch").placeholder=result.category?`Auto: ${result.category.name}`:"Nie dopasowano - wpisz kategorie";$("listingOvokoCategorySearch").title=result.category?.path||"";refreshWheels();}
       catch{if(run===categoryRun){$("listingOvokoCategory").options[0].textContent="Automatycznie przy wystawianiu";$("listingOvokoCategorySearch").placeholder="Nie odczytano - wpisz, aby ponowic";}}
     },1100);
@@ -197,6 +223,7 @@ window.ListingOvoko = (() => {
     closeCategorySearch();select.dispatchEvent(new Event("change",{bubbles:true}));
   }
   async function searchCategories(query){
+    if(!available){closeCategorySearch();return;}
     const run=++categorySearchRun,list=$("listingOvokoCategoryResults"),input=$("listingOvokoCategorySearch"),title=$("titleInput").value.trim();
     list.hidden=false;list.textContent="Szukam...";input.setAttribute("aria-expanded","true");categoryIndex=-1;categoryMatches=[];
     try{
@@ -213,6 +240,9 @@ window.ListingOvoko = (() => {
   }
   async function preflight(product){
     const data=product.ovokoListing;if(!data?.enabled)return;
+    if(!available)throw new Error("Najpierw skonfiguruj polaczenie portalu w panelu konta.");
+    if(Object.hasOwn(data,'currency')&&data.currency!=='PLN')throw new Error("Nowa oferta wymaga ceny w PLN. Zachowano zapisana kwote i walute; nie przeliczamy ich automatycznie.");
+    if(product.ovokoNativeSource&&product.ovokoNativeSource.currency!=='PLN')throw new Error("Zapisane zrodlo oferty ma inna lub niepotwierdzona walute. Niczego nie przeliczono.");
     if(!/^\d{1,7}(\.\d{1,2})?$/.test(data.price)||Number(data.price)<=0)throw new Error("Podaj osobna dodatnia cene Ovoko.");
     if(!["shared","separate"].includes(data.stockMode))throw new Error("Wybierz tryb zapasu Ovoko.");
     if(data.vehicleId)await request("/api/ovoko/workspace-vehicle",{vehicleId:data.vehicleId,create:false});
@@ -293,6 +323,7 @@ window.ListingOvoko = (() => {
     return (template.content.textContent||"").trim().slice(0,40000);
   }
   async function editPublished(product,render){
+    if(!available)return;
     const dialog=document.createElement("dialog");dialog.className="workspace-ovoko-panel";
     const data=product.ovokoListing;
     dialog.innerHTML=`<h3>Popraw tylko Ovoko</h3><p>Oferta Allegro pozostaje bez zmian. Poprawienie danych nie usuwa rejestru poprzedniej wysylki.</p><label>Cena Ovoko<input data-price type="number" min="0.01" step="0.01"></label><label>Samochod<select data-car></select></label><label>Kategoria Ovoko<select data-category><option value="">Automatycznie</option></select></label><p data-status role="status">Wczytuje dane...</p><button type="button" data-save disabled>Zapisz ustawienia Ovoko</button> <button type="button" data-close>Zamknij</button>`;
@@ -310,13 +341,13 @@ window.ListingOvoko = (() => {
       category.value=data.categoryId||"";save.disabled=false;status.textContent="Po zapisaniu kliknij Ponow tylko Ovoko przy tej czesci.";
       save.onclick=()=>{
         if(!/^\d{1,7}(\.\d{1,2})?$/.test(price.value)||Number(price.value)<=0){status.textContent="Podaj dodatnia cene.";return;}
-        product.ovokoListing={...data,vehicleId:car.value,vehicleName:car.options[car.selectedIndex].textContent,price:price.value,categoryId:category.value};
+        product.ovokoListing={...data,vehicleId:car.value,vehicleName:car.options[car.selectedIndex].textContent,price:price.value,priceSource:'manual',categoryId:category.value};
         if(!product.ovokoNativeStarted)delete product.ovokoNativeSource;
         product.ovokoError="";render();document.dispatchEvent(new Event("wystawiacz-session-change"));dialog.close();
       };
     }catch(error){status.textContent=error.message;}
   }
   function refreshWheels(){if($("listingWheelFields"))$("listingWheelFields").hidden=!/opon|felg|\btire|\btyre|\brim/i.test($("titleInput").value+" "+$("listingOvokoCategory").selectedOptions[0]?.textContent);}
-  function openEditor(product){if(product)window.OvokoEditor.open({partIds:product.ovokoResult?.partIds||[product.ovokoResult?.partId],request,notify:hooks.toast});}
-  return {mount,capture,restore,refreshVehicle,editorReset,editorRestore,saveVehicle,preflight,publish,publishNative,notes,editPublished,scheduleCategory,openEditor};
+  function openEditor(product){if(available&&product)window.OvokoEditor.open({partIds:product.ovokoResult?.partIds||[product.ovokoResult?.partId],request,notify:hooks.toast});}
+  return {mount,capture,restore,refreshVehicle,editorReset,editorRestore,saveVehicle,preflight,publish,publishNative,notes,editPublished,scheduleCategory,openEditor,connected:()=>available,syncPrice};
 })();

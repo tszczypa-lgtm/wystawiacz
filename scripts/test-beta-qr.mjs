@@ -13,7 +13,8 @@ try {
   await page.evaluate(async () => {
     window.fixtureState = { localPhotosByName: new Map(), products: [] }; window.fixturePreview = "";
     window.renderPhotos = () => { const grid = document.getElementById("photoGrid"); grid.replaceChildren(); for (const photo of fixtureState.localPhotosByName.values()) { const button = document.createElement("button"); button.dataset.photoName = photo.name; grid.append(button); } };
-    window.togglePhoto = () => {};
+    window.fixtureToggles = [];
+    window.togglePhoto = name => { fixtureToggles.push(name); fixturePreview = name; renderPhotos(); };
     window.makePhoto = async (name, type) => {
       const canvas = document.createElement("canvas"); canvas.width = 1000; canvas.height = 800;
       const ctx = canvas.getContext("2d"); ctx.fillStyle = "#fafafa"; ctx.fillRect(0, 0, 1000, 800);
@@ -41,33 +42,60 @@ try {
   assert.equal(decoded, "WYSTAWIACZ:BETA:SEPARATOR:1", "Printed/downloaded code is a real decodable QR");
   await page.locator("#betaPrintQR").click(); assert.equal(await page.evaluate(() => prints), 1);
   await page.locator("#betaCloseQR").click();
+  await page.evaluate(() => {
+    const options = document.createElement("dialog"); options.id = "fixtureOptions"; document.body.append(options);
+    options.append(document.querySelector(".beta-qr-tools"));
+    document.body.dataset.betaMode = "ai";
+  });
+  assert.equal(await page.locator("#betaManualSeparators").isVisible(), true, "Manual controls stay by photos when QR tools move to a closed options dialog");
+  assert.equal(await page.locator("#betaManualQR").isVisible(), true);
   await page.evaluate(() => { fixtureAllowed = false; });
   await page.locator("#betaManualQR").click();
-  assert.match(await page.locator("#betaQrStatus").textContent(), /Najpierw przywroc/);
+  assert.match(await page.locator("#betaManualStatus").textContent(), /Najpierw przywroc/);
   assert.deepEqual(await page.evaluate(() => qrControls.snapshot()), []);
   await page.evaluate(() => { fixtureAllowed = true; });
   await page.locator("#betaManualQR").click();
   assert.equal(await page.locator("#betaBoundaryNotice").count(), 0);
   assert.equal(await page.locator("#betaQrStatus").textContent(), "");
-  assert.equal(await page.evaluate(() => fixtureState.localPhotosByName.size), 11);
-  const insertedCode = await page.evaluate(async () => {
-    const photo = [...fixtureState.localPhotosByName.values()].find(photo => photo.betaSeparatorBefore === "IMG_13.jpg");
-    const bitmap = await createImageBitmap(photo.file), canvas = document.createElement("canvas"); canvas.width = bitmap.width; canvas.height = bitmap.height;
-    const ctx = canvas.getContext("2d"); ctx.drawImage(bitmap, 0, 0); const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height); bitmap.close();
-    return jsQR(pixels.data, canvas.width, canvas.height)?.data;
-  });
-  assert.equal(insertedCode, "WYSTAWIACZ:BETA:SEPARATOR:1", "Manual separator is an actual PNG containing a QR");
+  assert.equal(await page.evaluate(() => fixtureState.localPhotosByName.size), 10, "Manual boundary never creates a fake QR photo");
+  assert.equal(await page.evaluate(() => fixturePreview), "IMG_13.jpg");
+  assert.equal(await page.locator('[data-photo-name="IMG_13.jpg"] .beta-separator-badge').count(), 0, "Ordinary photo is not mislabeled as QR");
+  assert.equal(await page.locator('[data-photo-name="IMG_13.jpg"] .beta-manual-boundary-badge').textContent(), "PODZIAL PRZED");
+  assert.deepEqual(await page.evaluate(() => fixtureState.products), [], "Insertion does not auto-create auctions");
+  await page.evaluate(() => togglePhoto("IMG_13.jpg"));
+  assert.deepEqual(await page.evaluate(() => fixtureToggles), ["IMG_13.jpg"], "A manually marked part photo remains assignable, unlike a code photo");
   assert.equal(await page.locator("#betaManualQR").getAttribute("aria-pressed"), "true");
   await page.locator("#betaManualQR").click();
   assert.equal(await page.evaluate(() => fixtureState.localPhotosByName.size), 10);
   await page.locator("#betaManualQR").click();
+  await page.locator("#betaManualAfterQR").click();
+  const saved = await page.evaluate(() => JSON.parse(JSON.stringify(qrControls.snapshot())));
+  assert.deepEqual(saved, ["IMG_13.jpg", { name: "IMG_13.jpg", side: "after" }]);
+  await page.evaluate(names => { qrControls.restore([]); qrControls.restore(names); renderPhotos(); renderPhotos(); }, saved);
+  assert.deepEqual(await page.evaluate(() => qrControls.snapshot()), saved, "Before/after boundaries survive snapshot restore and rerender");
+  await page.locator("#betaManualAfterQR").click();
+  assert.deepEqual(await page.evaluate(() => BetaQR.partition([{ name: "1", kind: "photo" }, { name: "2", kind: "photo" }, { name: "3", kind: "photo" }], new Set(), new Set(["2"]))), [["1", "2"], ["3"]], "After splits between chosen photo and its successor");
+  await page.evaluate(() => { document.getElementById("fixtureOptions").showModal(); });
   await page.locator("#betaSplitAI").click();
   await page.locator("#betaSplitDialog").waitFor({ state: "visible" });
   assert.equal(await page.locator("#betaSplitPreview li").count(), 4, "Preamble, real QR and manual boundary form four nonempty groups");
   await page.locator("#betaConfirmSplit").click();
   const groups = await page.evaluate(() => fixtureState.products.map(product => product.photoNames));
   assert.deepEqual(groups, [["IMG_0.jpg"], ["IMG_2.jpg", "IMG_10.jpg"], ["IMG_12.jpg"], ["IMG_13.jpg", "IMG_14.jpg"]]);
-  assert.equal(await page.evaluate(() => fixtureState.localPhotosByName.size), 11, "Ten source images and one generated separator remain intact");
+  assert.equal(await page.evaluate(() => fixtureState.localPhotosByName.size), 10, "All source photos remain intact; boundaries do not become photos");
+  assert.equal(await page.locator('[data-photo-name="IMG_1.jpg"] .beta-separator-badge').textContent(), "QR SEPARATOR", "Detected QR photos have a distinct badge");
+  const existingProducts = await page.evaluate(() => { fixtureState.products[0].betaComment = "Keep comment"; return JSON.stringify(fixtureState.products); });
+  await page.evaluate(() => { document.getElementById("fixtureOptions").close(); fixturePreview = "IMG_12.jpg"; renderPhotos(); });
+  await page.locator("#betaManualAfterQR").click();
+  await page.evaluate(() => {
+    fixtureState.photoOrder = [...fixtureState.localPhotosByName.keys()].reverse();
+    renderPhotos(); const saved = JSON.parse(JSON.stringify(qrControls.snapshot())); qrControls.restore(saved); renderPhotos();
+  });
+  assert.equal(await page.evaluate(() => JSON.stringify(fixtureState.products)), existingProducts, "Editing/restoring/reordering boundaries never rebuilds existing auctions or comments");
+  assert.deepEqual(await page.evaluate(() => qrControls.snapshot()), ["IMG_13.jpg", { name: "IMG_12.jpg", side: "after" }]);
+  assert.equal(await page.locator('[data-photo-name="IMG_12.jpg"] .beta-manual-boundary-badge').textContent(), "PODZIAL PO");
+  await page.locator("#betaManualAfterQR").click();
+  await page.evaluate(() => { delete fixtureState.photoOrder; renderPhotos(); document.getElementById("fixtureOptions").showModal(); });
   await page.locator("#betaSplitAI").click();
   await page.getByText(/Brak nowych aukcji/).waitFor();
   assert.equal(await page.evaluate(() => fixtureState.products.length), 4, "Repeated processing does not duplicate or overwrite listings");
@@ -79,6 +107,17 @@ try {
   await page.locator("#betaSplitAI").click(); await page.locator("#betaCancelSplit").click();
   await page.getByText(/Anulowano skanowanie/).waitFor();
   assert.equal(await page.evaluate(() => fixtureState.products.length), 4);
+  await page.evaluate(() => { document.getElementById("fixtureOptions").close(); document.body.dataset.betaMode = "standard"; });
+  await page.locator("#betaManualSeparators").waitFor({ state: "hidden" });
+  await page.evaluate(() => { document.body.dataset.betaMode = "ai"; });
+  await page.locator("#betaManualSeparators").waitFor({ state: "visible" });
+  await page.evaluate(() => {
+    const products = JSON.stringify(fixtureState.products);
+    const file = new File(["legacy"], "legacy.png", { type: "image/png" });
+    fixtureState.localPhotosByName.set("legacy.png", { name: "legacy.png", file, betaSeparatorBefore: "missing.jpg" });
+    qrControls.restore([]); renderPhotos();
+    if (!fixtureState.localPhotosByName.has("legacy.png") || JSON.stringify(fixtureState.products) !== products) throw Error("Restore discarded legacy data");
+  });
   assert.deepEqual(errors, []);
-  console.log("QR: real printed-code roundtrip, rotated JPEG detection, natural order, manual boundaries, foreign QR kept, repeat safety, unreadable-image rollback and cancellation passed. No AI/network image uploads.");
+  console.log("QR: inline before/after controls outside options dialog, snapshot/order persistence, manual-vs-code distinction, existing auctions/comments preserved, legacy-file retention, real QR roundtrip, repeat safety and cancellation passed. Mocked browser only; no AI/network image uploads.");
 } finally { await browser.close(); }

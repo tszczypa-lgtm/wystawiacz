@@ -8,6 +8,7 @@ const server=createServer(async(req,res)=>{
   const path=new URL(req.url,"http://fixture").pathname;res.setHeader("Cache-Control","no-store");
   if(path.startsWith("/api/")){
     calls.push({path,method:req.method});res.setHeader("Content-Type","application/json");
+    if(path==="/api/ovoko/status")return res.end(JSON.stringify({connected:true}));
     if(path==="/api/allegro/publication-status/555"){if(failure)res.statusCode=502;return res.end(JSON.stringify(failure?{message:"Testowy blad odczytu"}:remote));}
     return res.end(JSON.stringify({connected:false,build:"2026-06-02.35",allowed:false,categories:[]}));
   }
@@ -61,7 +62,7 @@ try{
       await page.evaluate(()=>{state.products.push({id:"compact-draft",title:"CZESC 10",stock:1,photoNames:[],ovokoListing:{enabled:false,target:"allegro",price:""}});renderProducts();});
       const draft=page.locator('.product-card[data-product-id="compact-draft"]');
       assert.ok((await draft.boundingBox()).height<=185,"Draft cards must not stretch because of portal status blocks");
-      assert.equal(await draft.locator(".product-row-actions button").evaluateAll(nodes=>new Set(nodes.map(node=>Math.round(node.getBoundingClientRect().top))).size),1,"All three publish actions stay in one row");
+      assert.equal(await draft.locator(".product-row-actions button").evaluateAll(nodes=>new Set(nodes.filter(node=>node.getBoundingClientRect().height>0).map(node=>Math.round(node.getBoundingClientRect().top))).size),1,"Visible publish actions stay in one row; unconfigured portals stay hidden");
       await draft.screenshot({path:fileURLToPath(new URL("../outputs/listing-status/beta-compact.png",import.meta.url))});
     }
     await card.screenshot({path:fileURLToPath(new URL(`../outputs/listing-status/${mode}.png`,import.meta.url))});

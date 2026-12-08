@@ -97,6 +97,16 @@ try{
   assert.equal(apiCalls.some(call=>call.path.includes('/audio')||call.path.includes('upload-image')),false);
   await press('Nowa sesja');assert.equal(repo.list().length,2);assert.equal(repo.get(sessionId).capture.parts.length,2,'A new session preserves the previous list');
   await act(async()=>app.unmount());
+  const seriesFiles=new Map(),seriesRepo=createRepository(owner,{read:key=>seriesFiles.get(key)??null,write:(key,text)=>seriesFiles.set(key,text),keys:()=>[...seriesFiles.keys()]});
+  const {newCapture}=mod('capture'),full=newCapture(randomUUID(),randomUUID());
+  full.parts=Array.from({length:100},()=>({id:randomUUID(),comment:'Zachowaj komentarz',photos:[]}));full.currentPartId=full.parts.at(-1).id;seriesRepo.put(full);
+  await act(async()=>{app=create(React.createElement(CaptureScreen,{repository:seriesRepo,visible:true,onBusyChange:()=>{}}));});
+  await press('Nastepna');
+  const continued=seriesRepo.list().find(row=>row.capture.id!==full.id);
+  assert.ok(continued);assert.equal(continued.capture.name,full.name+' - czesc 2');assert.equal(continued.capture.parts.length,1);
+  assert.equal(seriesRepo.get(full.id).capture.parts.length,100);assert.equal(seriesRepo.get(full.id).capture.parts[99].comment,'Zachowaj komentarz');
+  assert.notEqual(newCapture(randomUUID(),randomUUID()).name,newCapture(randomUUID(),randomUUID()).name,'Default names distinguish sessions created on the same day');
+  await act(async()=>app.unmount());
   snapshot=emptyCombinedSnapshot();snapshot.admin=true;snapshot.sellerId='9';snapshot.statuses={'1':'Na stanie'};snapshot.allegroComplete=snapshot.ovokoComplete=true;
   snapshot.allegro=[{id:'100',name:'Sterownik ABC',image:'',externalId:'ABC',status:'ACTIVE',stock:1,shippingRateId:null,price:{amount:'100',currency:'PLN'}}];snapshot.ovoko=[{id:'1',name:'Sterownik ABC',externalId:'tymo:9:100',status:'1'}];
   await act(async()=>{app=create(React.createElement(InventoryScreen,{api,owner,repository:repo,visible:true,onBusyChange:()=>{}}));});

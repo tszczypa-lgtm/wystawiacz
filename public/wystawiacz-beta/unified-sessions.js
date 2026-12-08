@@ -57,6 +57,8 @@
     #unifiedSessionsList li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid #ccc; }
     #unifiedSessionsList strong { flex: 1 1 180px; overflow-wrap: anywhere; }
     #unifiedSessionsList time { font-size: .85em; }
+    #unifiedSessionsList .unified-session-copies { flex: 1 1 100%; }
+    #unifiedSessionsList .unified-session-copies li { display: list-item; padding: 2px 0; border: 0; }
   `;
   content.append(style);
 
@@ -118,6 +120,84 @@
     refs.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
     return JSON.stringify([session.id, session.captureId || "", session.workspaceId || "", session.legacyWorkspaceId || "", session.format || "", refs]);
   }
+  async function recoveryRead(path) {
+    checkOwner();
+    const token = await window.getWystawiaczToken();
+    checkOwner();
+    if (!token) throw Error("Zaloguj sie ponownie, aby sprawdzic kopie.");
+    const response = await fetch(path, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: AbortSignal.timeout(30000) });
+    checkOwner();
+    if (!response.ok) throw Error(`Nie odczytano kopii (HTTP ${response.status}). Niczego nie zmieniono.`);
+    const result = await response.json();
+    checkOwner();
+    return result;
+  }
+  function showCopy(target, payload, label) {
+    const products = payload?.products || payload?.parts;
+    if (!Array.isArray(products)) throw Error("Nieprawidlowa kopia sesji. Niczego nie zmieniono.");
+    target.replaceChildren(node("p", `${label}: ${payload.name || "Sesja"} - ${products.length} ${payload.parts ? "czesci z telefonu" : "aukcji"}.`));
+    if (products.length) {
+      const sample = node("ul");
+      for (const product of products.slice(0, 5)) sample.append(node("li", product.title || product.enteredPartNumber || product.comment || product.id || "Czesc"));
+      target.append(sample);
+    }
+    const download = button("Pobierz te kopie JSON");
+    download.onclick = () => {
+      try {
+        checkOwner();
+        const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
+        const link = node("a"); link.href = url;
+        link.download = `odzyskana-sesja-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+        link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (error) { target.append(node("p", error.message)); }
+    };
+    target.append(download);
+  }
+  function recoveryControls(session) {
+    const details = node("details"), body = node("div");
+    details.className = "unified-session-copies";
+    details.append(node("summary", "Sprawdz zawartosc i starsze kopie"), body);
+    let loaded = false;
+    details.addEventListener("toggle", async () => {
+      if (!details.open || loaded) return;
+      loaded = true;
+      body.replaceChildren(node("p", "Tylko podglad i pobieranie kopii. Biezaca praca nie zostanie zastapiona."));
+      const refs = [...new Set([...session.workspaces.map(ref => ref.workspaceId), session.workspaceId, session.legacyWorkspaceId].filter(uuid))];
+      try {
+        if (session.captureId) {
+          const section = node("section"); body.append(section);
+          try {
+            const data = await recoveryRead(`/api/capture/session?id=${session.captureId}`);
+            if (data.owner !== owner) throw Error("Odpowiedz dotyczy innego konta.");
+            showCopy(section, data.payload, "Oryginal z telefonu");
+          } catch (error) { section.append(node("p", error.message)); }
+        }
+        for (const id of refs) {
+          const section = node("section"), current = node("div"), history = node("div");
+          section.append(node("h4", `Zapis ${id.slice(0, 8)}`), current, history); body.append(section);
+          try {
+            const row = await recoveryRead(`/api/workspace/session?id=${id}`);
+            showCopy(current, row.payload, `Obecna wersja ${row.revision}`);
+            const data = await recoveryRead(`/api/workspace/versions?id=${id}`);
+            if (!Array.isArray(data.versions)) throw Error("Nieprawidlowa lista kopii.");
+            history.append(node("p", data.versions.length ? "Ostatnie zapisane wersje (do 20). Kliknij, aby sprawdzic liczbe aukcji:" : "Brak starszych wersji tego zapisu."));
+            for (const version of data.versions) {
+              if (!Number.isSafeInteger(version.revision) || version.revision < 1) continue;
+              const inspect = button(`Wersja ${version.revision} - ${new Date(version.created_at).toLocaleString("pl-PL")}`), preview = node("div");
+              inspect.onclick = async () => {
+                inspect.disabled = true;
+                try { const old = await recoveryRead(`/api/workspace/session?id=${id}&revision=${version.revision}`); showCopy(preview, old.payload, `Wersja ${version.revision}`); }
+                catch (error) { preview.replaceChildren(node("p", error.message)); }
+                finally { inspect.disabled = false; }
+              };
+              history.append(inspect, preview);
+            }
+          } catch (error) { section.append(node("p", error.message)); }
+        }
+      } catch (error) { loaded = false; body.append(node("p", error.message)); }
+    });
+    return details;
+  }
   function render(sessions) {
     for (const session of sessions) {
       const row = node("li");
@@ -129,7 +209,7 @@
       const open = button("Otw\u00f3rz");
       open.disabled = switching;
       open.onclick = () => activate(() => reference(session));
-      row.append(date, open);
+      row.append(date, open, recoveryControls(session));
       list.append(row);
     }
   }
@@ -186,7 +266,7 @@
   }
   create.onclick = () => activate(() => {
     const id = crypto.randomUUID();
-    return { id, workspaceId: id, name: `Sesja ${new Date().toLocaleString("pl-PL")}`, new: true, format: betaFormat };
+    return { id, workspaceId: id, name: window.SessionSeries?.name(id)||`Sesja ${new Date().toLocaleString('pl-PL')} ${id.slice(0,8)}`, new: true, format: betaFormat };
   });
   refresh.onclick = load;
   for (const id of ["betaOpenSessions", "betaModeAssistant", "betaModeApp"]) {

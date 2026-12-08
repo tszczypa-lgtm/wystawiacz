@@ -1,3 +1,6 @@
+export function newSessionName(id: string, now = new Date()) {
+  return `Sesja ${now.toLocaleString('pl-PL', { hour12: false })} ${id.slice(0, 8)}`;
+}
 export type PhotoMime = 'image/jpeg' | 'image/png' | 'image/webp';
 export type Photo = { id: string; name: string; mime: PhotoMime; size: number; sha256: string; uri: string; inGallery: boolean };
 export type Part = { id: string; comment: string; photos: Photo[]; audio?: { id: string; mime: string; size: number; sha256: string } };
@@ -17,7 +20,7 @@ export async function preparePhoto(copy: () => Promise<void>, file: { readonly s
 }
 
 export function newCapture(id: string, partId: string): Capture {
-  return { id, name: 'Zdjecia ' + new Date().toLocaleDateString('pl-PL'), parts: [{ id: partId, comment: '', photos: [] }], currentPartId: partId };
+  return { id, name: newSessionName(id), parts: [{ id: partId, comment: '', photos: [] }], currentPartId: partId };
 }
 
 export function manifest(capture: Capture) {

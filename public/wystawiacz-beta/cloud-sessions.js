@@ -25,17 +25,26 @@ window.CloudSessions = {
       if (!response.ok) throw Error(data.message || "Nie odczytano zapisu z konta.");
       return data;
     }
-    let connected = false, saving = false, queued = false;
+    let connected = false, saving = false, queued = false, acknowledged = 0;
     let manualId = window.BetaActiveSession?.workspaceId || window.BetaStorage.getItem("shared-manual-session-id") || crypto.randomUUID();
     if(!window.BetaActiveSession)window.BetaStorage.setItem("shared-manual-session-id", manualId);
     const shared = window.SharedListingSessions.create({ request, apply: (payload, expected) => window.BetaWorkflow.applyShared(payload, expected), notify,loadBaseline:id=>window.BetaWorkflow.readSyncBaseline?.(id),saveBaseline:(id,value)=>window.BetaWorkflow.writeSyncBaseline?.(id,value) });
     async function save() {
-      if (!connected || !window.BetaWorkflow?.cloudReady()) return;
-      if (saving) { queued = true; return; }
-      if (window.BetaSession.snapshot().products.length) unsynced = true;
+      if (!connected || !window.BetaWorkflow?.cloudReady()) return false;
+      if (saving) { queued = true; return false; }
       saving = true;
-      try { do { queued = false; await shared.save(window.BetaSession.snapshot(), manualId); } while (queued); }
+      try { do {
+        queued = false;
+        if(!connected||!window.BetaWorkflow?.cloudReady())return false;
+        const payload=window.BetaSession.snapshot();
+        if(!payload.products.length&&!payload.unifiedSession?.new)return false;
+        unsynced=true;
+        await shared.save(payload, manualId);
+        if(!unsynced)acknowledged++;
+      } while (queued); }
+      catch(error){notify(`Nie zsynchronizowano: ${error.message}`,true);}
       finally { saving = false; }
+      return connected&&window.BetaWorkflow?.cloudReady()&&!unsynced;
     }
     window.addEventListener("beforeunload", event => { if (saving || queued || unsynced) { event.preventDefault(); event.returnValue = ""; } });
     window.addEventListener("online", () => { void save(); });
@@ -45,7 +54,13 @@ window.CloudSessions = {
     setInterval(refresh, 15000);
     window.BetaShared = {
       connect() { connected = true; return save(); }, save, refresh,
-      async flush() { await save();const until=Date.now()+30000;while((saving||queued)&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,25));return !saving&&!queued&&!unsynced; },
+      async flush() {
+        if(!connected||!window.BetaWorkflow?.cloudReady())return false;
+        const before=acknowledged;
+        await save();const until=Date.now()+30000;
+        while((saving||queued)&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,25));
+        return connected&&window.BetaWorkflow?.cloudReady()&&!saving&&!queued&&!unsynced&&acknowledged>before;
+      },
       async loadPhone(id) {
         try {
         const local = JSON.parse(JSON.stringify(window.BetaSession.snapshot()));

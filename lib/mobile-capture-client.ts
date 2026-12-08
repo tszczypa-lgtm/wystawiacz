@@ -1,6 +1,6 @@
 import {createSupabaseBrowserClient} from "./supabase";
 import {captureHash,validateCapture,type CaptureSession,type CaptureFile} from "./mobile-capture";
-export type CaptureDraft={payload:CaptureSession;revision:number;dirty:boolean;updatedAt?:number};
+export type CaptureDraft={payload:CaptureSession;revision:number;dirty:boolean;updatedAt?:number;localVersion?:string;nextSessionId?:string};
 let authClient:ReturnType<typeof createSupabaseBrowserClient>|undefined;
 export async function captureIdentity(){authClient||=createSupabaseBrowserClient();let timer:ReturnType<typeof setTimeout>|undefined;try{const {data}=await Promise.race([authClient.auth.getSession(),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error("Logowanie nie odpowiedzialo w 15 sekund. Otworz aplikacje ponownie; nie usuwaj danych telefonu.")),15000);})]);if(!data.session)throw Error("Zaloguj sie ponownie.");return data.session;}finally{clearTimeout(timer);}}
 export async function captureRequest(path:string,options:RequestInit={},expectedOwner?:string){
@@ -10,10 +10,26 @@ export async function captureRequest(path:string,options:RequestInit={},expected
 }
 export function openCaptureStore(owner:string):Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const request=indexedDB.open(`wystawiacz-mobile-capture-${owner}`,1);request.onupgradeneeded=()=>{request.result.createObjectStore("drafts");request.result.createObjectStore("files");request.result.createObjectStore("receipts");};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
 export function captureRead<T>(db:IDBDatabase,store:string,key?:string):Promise<T>{return new Promise((resolve,reject)=>{const transaction=db.transaction(store),request=key===undefined?transaction.objectStore(store).getAll():transaction.objectStore(store).get(key);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
-export function captureWrite(db:IDBDatabase,store:string,key:string,value:unknown):Promise<void>{return new Promise((resolve,reject)=>{const transaction=db.transaction(store,"readwrite");transaction.objectStore(store).put(value,key);transaction.oncomplete=()=>resolve();transaction.onerror=transaction.onabort=()=>reject(transaction.error||Error("Brak miejsca na zapis lokalny."));});}
+export function captureWrite(db:IDBDatabase,store:string,key:string,value:unknown):Promise<void>{return new Promise((resolve,reject)=>{const transaction=db.transaction(store,"readwrite"),target=transaction.objectStore(store);if(store==="drafts"){const read=target.get(key);read.onsuccess=()=>{const draft=value as CaptureDraft;target.put({...draft,revision:Math.max(draft.revision,read.result?.revision||0)},key);};}else target.put(value,key);transaction.oncomplete=()=>resolve();transaction.onerror=transaction.onabort=()=>reject(transaction.error||Error("Brak miejsca na zapis lokalny."));});}
 export function captureDelete(db:IDBDatabase,store:string,key:string):Promise<void>{return new Promise((resolve,reject)=>{const transaction=db.transaction(store,"readwrite");transaction.objectStore(store).delete(key);transaction.oncomplete=()=>resolve();transaction.onerror=transaction.onabort=()=>reject(transaction.error||Error("Nie usunieto lokalnego pliku."));});}
 export function captureFileKey(session:string,part:string,file:string){return`${session}/${part}/${file}`;}
-export async function syncCapture(db:IDBDatabase,draft:CaptureDraft,owner:string,uploadAudio=true){
+function acknowledgeCapture(db:IDBDatabase,snapshot:CaptureDraft,revision:number,clean:boolean):Promise<CaptureDraft>{return new Promise((resolve,reject)=>{
+ const transaction=db.transaction("drafts","readwrite"),store=transaction.objectStore("drafts"),read=store.get(snapshot.payload.id);let result:CaptureDraft;
+ read.onsuccess=()=>{const latest=read.result as CaptureDraft|undefined;if(!latest){transaction.abort();return;}
+  const unchanged=latest.localVersion===snapshot.localVersion&&JSON.stringify(latest.payload)===JSON.stringify(snapshot.payload);
+  result={...latest,revision:Math.max(latest.revision,revision),dirty:!clean||!unchanged};store.put(result,snapshot.payload.id);
+ };
+ transaction.oncomplete=()=>resolve(result);transaction.onerror=transaction.onabort=()=>reject(transaction.error||Error("Nie potwierdzono lokalnego zapisu sesji."));
+});}
+const captureSyncs=new WeakMap<IDBDatabase,Promise<unknown>>();
+export function syncCapture(db:IDBDatabase,draft:CaptureDraft,owner:string,uploadAudio=true):Promise<CaptureDraft>{
+ const pending=(captureSyncs.get(db)||Promise.resolve()).catch(()=>{}).then(async()=>{
+  const latest=await captureRead<CaptureDraft|undefined>(db,"drafts",draft.payload.id);
+  if(!latest)throw Error("Brak lokalnego zapisu sesji. Zapisz ja przed synchronizacja.");
+  return syncStoredCapture(db,latest,owner,uploadAudio);
+ });captureSyncs.set(db,pending);return pending;
+}
+async function syncStoredCapture(db:IDBDatabase,draft:CaptureDraft,owner:string,uploadAudio:boolean){
  const identity=await captureIdentity();if(identity.user.id!==owner)throw Error("Zmieniono konto. Nie przeslano lokalnych danych.");
  let saved;
  try{saved=await captureRequest(`session?id=${draft.payload.id}`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({revision:draft.revision,payload:draft.payload})},owner);}
@@ -26,7 +42,7 @@ export async function syncCapture(db:IDBDatabase,draft:CaptureDraft,owner:string
  const result={...draft,revision:saved.revision,dirty:false};
  if(!Number.isInteger(result.revision)||result.revision<1)throw Error("Nie potwierdzono wersji zapisu.");
  // Commit the revision before audio so a partial upload never repeats an old metadata write.
- await captureWrite(db,"drafts",draft.payload.id,{...result,dirty:true});
+ await acknowledgeCapture(db,draft,result.revision,false);
  const confirmed=await captureRequest(`session?id=${draft.payload.id}`,{},owner);
  if(confirmed.revision!==result.revision||JSON.stringify(validateCapture(confirmed.payload))!==JSON.stringify(validateCapture(draft.payload)))throw Error("Serwer nie potwierdzil identycznej sesji po zapisie. Zachowano kopie lokalna. Nie usuwaj zdjec; mozesz przeniesc sesje przez ZIP.");
  for(const part of draft.payload.parts){
@@ -43,7 +59,7 @@ export async function syncCapture(db:IDBDatabase,draft:CaptureDraft,owner:string
   }
   await captureWrite(db,"receipts",key,part.audio.sha256);
  }
- await captureWrite(db,"drafts",draft.payload.id,result);return result;
+ return acknowledgeCapture(db,draft,result.revision,true);
 }
 // ZIP STORE: original image bytes, no recompression. Batches bound phone memory usage.
 const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0;});

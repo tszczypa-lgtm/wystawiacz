@@ -10,12 +10,12 @@ let response;
 let requests = [];
 const context = vm.createContext({
   window: { getWystawiaczToken: async () => "session" },
-  document: { dispatchEvent() {} }, Event,
+  document: { dispatchEvent() {} }, Event, queueMicrotask,
   fetch: async (url, options) => { requests.push({ url, options }); if (response instanceof Error) throw response; return response; },
   state: { localPhotosByName: new Map(), vehicles: [] },
 });
 vm.runInContext(await readFile(new URL("../public/wystawiacz/description-editor.js", import.meta.url), "utf8"), context);
-vm.runInContext(functions + "\nconst publishingProducts = new Set();", context);
+vm.runInContext(functions + "\nconst publishingProducts = new Set();const publicationQueue=[];let publicationPumping=false;const cloudSessions={save:async()=>true};let batchPublishing=false;", context);
 context.state.compliance = { responsibleProducers: [{ id: "producer", name: "BMW" }], responsiblePersons: [{ id: "person" }] };
 assert.match(context.validateProductBeforePublish({ catalogLinkRequested: true }), /Wybierz produkt z katalogu/, "Never silently create a new product when catalog selection is requested but missing");
 context.escapeHtml = value => String(value).replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -144,7 +144,12 @@ context.uploadProductImages = async () => [];
 context.apiRequest = async () => { offers++; throw new Error("HTTP 500"); };
 await context.publishProduct("one");
 assert.match(product.publishError, /Tworzenie oferty.*sprawdz Moje oferty/);
+assert.equal(product.publicationInterrupted,true,'Unknown offer response requires explicit result check before retry');
 assert.equal(offers, 2, "No automatic retry of ambiguous offer creation");
+context.confirm=()=>false;
+await context.publishProduct('one');
+assert.equal(offers,2,'Refusing the result-check confirmation never sends another offer');
+context.confirm=()=>true;
 context.uploadProductImages = async () => { throw new Error("image failed"); };
 await context.publishProduct("one");
 assert.match(product.publishError, /Wysylanie zdjec: image failed/);

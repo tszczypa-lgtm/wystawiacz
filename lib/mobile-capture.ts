@@ -5,8 +5,20 @@ export type CapturePart={id:string;comment:string;photos:CaptureFile[];audio?:Ca
 export type CaptureSession={format:typeof CAPTURE_FORMAT;id:string;name:string;parts:CapturePart[];currentPartId:string};
 export const captureUuid=/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 export const captureAudioTypes=["audio/webm","audio/mp4","audio/ogg","audio/wav"];
+export const CAPTURE_NEW_PART_LIMIT=100;
 export function newCapturePart():CapturePart{return{id:crypto.randomUUID(),comment:"",photos:[]};}
-export function newCaptureSession():CaptureSession{const part=newCapturePart();return{format:CAPTURE_FORMAT,id:crypto.randomUUID(),name:`Zdjecia ${new Date().toLocaleDateString("pl-PL")}`,parts:[part],currentPartId:part.id};}
+export function newCaptureSession():CaptureSession{const part=newCapturePart(),id=crypto.randomUUID(),now=new Date();return{format:CAPTURE_FORMAT,id,name:`Zdjecia ${now.toLocaleDateString("pl-PL")} ${now.toLocaleTimeString("pl-PL",{hour12:false})} ${id.slice(0,8)}`,parts:[part],currentPartId:part.id};}
+export function advanceCapture(session:CaptureSession):CaptureSession{
+ const index=session.parts.findIndex(part=>part.id===session.currentPartId);
+ if(index<0)throw Error("Brak biezacej czesci.");
+ if(index<session.parts.length-1)return{...session,currentPartId:session.parts[index+1].id};
+ const current=session.parts[index];if(!current.photos.length&&!current.comment.trim()&&!current.audio)return session;
+ if(session.parts.length>=CAPTURE_NEW_PART_LIMIT){
+  const suffix=session.name.match(/ - czesc (\d+)$/),number=suffix?Number(suffix[1])+1:2,ending=` - czesc ${number}`;
+  return{...newCaptureSession(),name:session.name.replace(/ - czesc \d+$/,"").slice(0,120-ending.length)+ending};
+ }
+ const next=newCapturePart();return{...session,parts:[...session.parts,next],currentPartId:next.id};
+}
 export function photoName(partId:string,id:string,mime:string){const extension:Record<string,string>={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"};return`WYST_${partId}_${id}.${extension[mime]||"jpg"}`;}
 export function validateCapture(value:unknown):CaptureSession{
  const v=value as CaptureSession;if(!v||v.format!==CAPTURE_FORMAT||!captureUuid.test(v.id)||typeof v.name!=="string"||!v.name.trim()||v.name.length>120||!Array.isArray(v.parts)||v.parts.length<1||v.parts.length>200)throw Error("Nieprawidlowa sesja (maks. 200 czesci).");

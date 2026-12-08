@@ -6,6 +6,7 @@ import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { newCapture, type Capture, type Photo } from './capture';
+import { SESSION_PART_LIMIT, continuationName } from './session-series';
 import { syncDraft, type Draft, type Repository, type Settings } from './store';
 import { mergeSessions, readCaptureSession, readSessionDirectory, workspacePreview, type SessionEntry, type PreviewRow } from './native-session-directory';
 import { makePhoto, photoBatches, shareCapture, discardNewPhoto } from './native-photo';
@@ -168,7 +169,8 @@ export function CaptureScreen({repository:repo,api,visible,onBusyChange}:{reposi
     setNotice('Kopie WYST zapisane w galerii i przypisane do czesci. Oryginaly nie zostaly zmienione.');
   });}
   function choosePart(id:string){if(blocked||!capture)return;try{persist({...state.current!.capture,currentPartId:id});}catch(error){setError((error as Error).message);}}
-  function nextPart(){if(blocked||!part||!capture)return;const position=capture.parts.findIndex(item=>item.id===capture.currentPartId);if(position<capture.parts.length-1){choosePart(capture.parts[position+1].id);return;}if(capture.parts.length>=200){setError('Limit 200 czesci w jednej sesji. Utworz nowa sesje.');return;}if(!part.photos.length&&!part.comment.trim())return;
+  function nextPart(){if(blocked||!part||!capture)return;const position=capture.parts.findIndex(item=>item.id===capture.currentPartId);if(position<capture.parts.length-1){choosePart(capture.parts[position+1].id);return;}if(!part.photos.length&&!part.comment.trim())return;
+    if(capture.parts.length>=SESSION_PART_LIMIT){try{const next=newCapture(Crypto.randomUUID(),Crypto.randomUUID());next.name=continuationName(capture.name);persist(next);setNotice(`Poprzednia sesja zachowana. Kontynuujesz: ${next.name}`);void refreshSessions();}catch(error){setError((error as Error).message);}return;}
     const next={id:Crypto.randomUUID(),comment:'',photos:[]};try{persist({...state.current!.capture,parts:[...state.current!.capture.parts,next],currentPartId:next.id});}catch(error){setError((error as Error).message);}}
   function removePhoto(photo:Photo){Alert.alert('Usunac z tej czesci?','Usuniemy przypisanie w aplikacji. Oryginal w galerii telefonu pozostanie.',[{text:'Anuluj',style:'cancel'},{text:'Usun z czesci',style:'destructive',onPress:()=>{if(blocked)return;const current=state.current?.capture;if(current)try{persist({...current,parts:current.parts.map(item=>({...item,photos:item.photos.filter(value=>value.id!==photo.id)}))});}catch(error){setError((error as Error).message);}}}]);}
   async function refreshSessions(){

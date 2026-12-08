@@ -4,7 +4,7 @@ import {Camera as CameraIcon,Mic,Square,Trash2,Images,Settings,ArrowRight,ArrowL
 import {normalizeCapturePhoto,takeCameraPhoto,type CameraMode} from "@/lib/mobile-camera";
 import {CameraPreview} from "./camera-preview";
 import {localDictation,browserDictation,type LocalRecognition} from "@/lib/mobile-dictation";
-import {captureHash,captureUuid,newCapturePart,newCaptureSession,photoName,validateCapture,type CaptureSession,type CapturePart} from "@/lib/mobile-capture";
+import {advanceCapture,captureHash,captureUuid,newCaptureSession,photoName,validateCapture,type CaptureSession,type CapturePart} from "@/lib/mobile-capture";
 import {captureIdentity,captureRequest,captureFileKey,capturePhotoBatches,captureRead,captureWrite,captureDelete,captureZip,openCaptureStore,syncCapture,type CaptureDraft} from "@/lib/mobile-capture-client";
 
 function Photo({db,session,part,file}:{db:IDBDatabase;session:string;part:string;file:CapturePart["photos"][number]}){
@@ -21,16 +21,17 @@ export function MobileCapture(){
  const video=useRef<HTMLVideoElement>(null),speech=useRef<LocalRecognition|null>(null),commentInput=useRef<HTMLTextAreaElement>(null);
  const [photoSource,setPhotoSource]=useState<"native"|"preview">("native"),[dictationPreview,setDictationPreview]=useState(""),[speechMode,setSpeechMode]=useState<"local"|"browser"|null>(null);
  const current=useRef<CaptureDraft|undefined>(undefined),stopTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),localWrite=useRef<Promise<void>>(Promise.resolve());
+ const syncing=useRef<Promise<void>|undefined>(undefined),syncAgain=useRef(false);
  const camera=useRef<HTMLInputElement>(null),gallery=useRef<HTMLInputElement>(null),lock=useRef(false),mounted=useRef(true);
  useEffect(()=>{if(owner)try{setCameraMode(localStorage.getItem(`wystawiacz-camera-${owner}`)==="landscape"?"landscape":"auto");setPhotoSource(localStorage.getItem(`wystawiacz-photo-source-${owner}`)==="preview"?"preview":"native");const mode=localStorage.getItem(`wystawiacz-speech-${owner}`);setSpeechMode(mode==="browser"||mode==="local"?mode:null);}catch{}},[owner]);
  useEffect(()=>{const visibility=()=>{setPageVisible(!document.hidden);if(document.hidden)speech.current?.stop();};visibility();document.addEventListener("visibilitychange",visibility);return()=>document.removeEventListener("visibilitychange",visibility);},[]);
  function changeCameraMode(mode:CameraMode){setCameraMode(mode);try{localStorage.setItem(`wystawiacz-camera-${owner}`,mode);}catch{setError("Nie zapisano ustawienia aparatu. Bedzie dzialac tylko w tej karcie.");}}
  function show(value:CaptureDraft){current.current=value;setDraft(value);}
  async function local(value:CaptureDraft){
-  value={...value,updatedAt:Date.now()};
+  value={...value,updatedAt:Date.now(),localVersion:crypto.randomUUID()};
   show(value);if(!db)throw Error("Pamiec telefonu nie jest gotowa.");
   const pending=localWrite.current.catch(()=>{}).then(()=>captureWrite(db,"drafts",value.payload.id,value));localWrite.current=pending;
-  try{await pending;setError("");setMessage(value.dirty?"Zapisano lokalnie. Zsynchronizuj sesje i teksty przed otwarciem na komputerze.":"Sesja i komentarze zapisane na serwerze. Zdjecia pozostaja na telefonie.");}
+  try{await pending;setSessions(items=>[...items.filter(item=>item.id!==value.payload.id),{id:value.payload.id,name:value.payload.name}]);setError("");setMessage(value.dirty?"Zapisano lokalnie. Teksty i powiazania zdjec zsynchronizuja sie automatycznie po polaczeniu z siecia.":"Sesja i komentarze zapisane na serwerze. Zdjecia pozostaja na telefonie.");}
   catch{setError("BLAD ZAPISU LOKALNEGO. Nie zamykaj aplikacji. Zwolnij miejsce i ponow zapis; nie przechodz do kolejnej czesci.");throw Error("Nie zapisano lokalnie.");}
  }
  async function update(payload:CaptureSession){if(!current.current)return;if(payload.parts.length>200||payload.parts.reduce((sum,part)=>sum+part.photos.length,0)>2000)throw Error("Limit sesji: 200 czesci i 2000 zdjec. Utworz nowa sesje.");await local({...current.current,payload,dirty:true});}
@@ -42,20 +43,51 @@ export function MobileCapture(){
  useEffect(()=>{
   mounted.current=true;let database:IDBDatabase|undefined;
   void (async()=>{const identity=await captureIdentity();if(!captureUuid.test(identity.user.id))throw Error("Nieprawidlowe konto.");setOwner(identity.user.id);setAccountLabel(identity.user.email||identity.user.id);database=await openCaptureStore(identity.user.id);if(!mounted.current){database.close();return;}setDb(database);
-   const locals=await captureRead<CaptureDraft[]>(database,"drafts"),latest=locals.sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0))[0];show(latest||{payload:newCaptureSession(),revision:0,dirty:true});setReady(true);setMessage("Zdjecia sa lokalne. Nie czysc danych aplikacji bez pobrania paczek ZIP.");await refreshSessions(database);
+   const locals=await captureRead<CaptureDraft[]>(database,"drafts"),latest=locals.sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0))[0];const initial=latest||{payload:newCaptureSession(),revision:0,dirty:true,updatedAt:Date.now(),localVersion:crypto.randomUUID()};if(!latest)await captureWrite(database,"drafts",initial.payload.id,initial);show(initial);setReady(true);setMessage("Zdjecia sa lokalne. Nie czysc danych aplikacji bez pobrania paczek ZIP.");await refreshSessions(database);
   })().catch(e=>setError(e.message));
   const connection=()=>setOnline(navigator.onLine);connection();window.addEventListener("online",connection);window.addEventListener("offline",connection);
   return()=>{mounted.current=false;window.removeEventListener("online",connection);window.removeEventListener("offline",connection);clearTimeout(stopTimer.current);speech.current?.abort();database?.close();};
  },[]);
  useEffect(()=>{const warn=(event:BeforeUnloadEvent)=>{if(recording||current.current?.dirty){event.preventDefault();event.returnValue="";}};window.addEventListener("beforeunload",warn);return()=>window.removeEventListener("beforeunload",warn);},[recording]);
  useEffect(()=>()=>{if(download)URL.revokeObjectURL(download.url);},[download]);
+ useEffect(()=>{
+  if(!db||!owner||!ready)return;
+  const run=()=>{if(navigator.onLine&&!document.hidden)void synchronize().catch(e=>{if(mounted.current)setError(e.message);});};
+  const visible=()=>{if(!document.hidden)run();},timer=setTimeout(run,1000);
+  window.addEventListener("online",run);window.addEventListener("focus",run);document.addEventListener("visibilitychange",visible);
+  return()=>{clearTimeout(timer);window.removeEventListener("online",run);window.removeEventListener("focus",run);document.removeEventListener("visibilitychange",visible);};
+ },[db,owner,ready,draft?.localVersion]);
  const part=draft?.payload.parts.find(value=>value.id===draft.payload.currentPartId);
  useEffect(()=>{
   let active=true,url="";setAudioUrl("");if(db&&draft&&part?.audio){const payload=draft.payload,selected=part;void (async()=>{let blob=await captureRead<Blob>(db,"files",captureFileKey(payload.id,selected.id,selected.audio!.id));if(!blob&&navigator.onLine){const identity=await captureIdentity();const response=await fetch(`/api/capture/audio?id=${payload.id}&partId=${selected.id}&audioId=${selected.audio!.id}`,{headers:{Authorization:`Bearer ${identity.access_token}`},signal:AbortSignal.timeout(30000)});if(response.ok)blob=await response.blob();}if(blob&&await captureHash(blob)===selected.audio!.sha256&&active){url=URL.createObjectURL(blob);setAudioUrl(url);}})().catch(()=>{});}
   return()=>{active=false;if(url)URL.revokeObjectURL(url);};
  },[db,draft?.payload.id,part?.id,part?.audio?.id]);
  async function task(action:()=>Promise<void>){if(lock.current||recording)return;lock.current=true;setBusy(true);setError("");try{await action();}catch(e){setError((e as Error).message);}finally{lock.current=false;setBusy(false);}}
- async function synchronize(){if(!db||!current.current)throw Error("Sesja nie jest jeszcze gotowa. Poczekaj na zaladowanie aplikacji.");await localWrite.current;const localVersion=await captureRead<CaptureDraft>(db,"drafts",current.current.payload.id);const value={...current.current,revision:Math.max(current.current.revision,localVersion?.revision||0)};await local(value);setMessage("Wysylam sesje i teksty komentarzy (bez zdjec i nagran)...");let saved;try{saved=await syncCapture(db,value,owner,false);}catch(error){const partial=await captureRead<CaptureDraft>(db,"drafts",value.payload.id);if(partial?.revision>value.revision)show({...value,revision:partial.revision,dirty:true});throw error;}show(saved);setMessage("Potwierdzono zapis sesji i tekstow na serwerze. Zdjecia przenies bez zmiany zawartosci lub pobierz ZIP.");await refreshSessions(db);}
+ async function synchronize(){
+  if(!db||!current.current)throw Error("Sesja nie jest jeszcze gotowa. Poczekaj na zaladowanie aplikacji.");
+  if(syncing.current){syncAgain.current=true;return syncing.current;}
+  const pending=(async()=>{
+   const identity=await captureIdentity();if(identity.user.id!==owner)throw Error("Zmieniono konto. Nie przeslano lokalnych danych.");
+   let failure:Error|undefined;
+   do{
+    syncAgain.current=false;await localWrite.current;
+    const locals=await captureRead<CaptureDraft[]>(db,"drafts");
+    for(const value of locals.filter(value=>value.dirty)){
+     if(!navigator.onLine)throw Error("Brak internetu. Lokalne sesje czekaja na synchronizacje.");
+     try{await syncCapture(db,value,owner,false);}catch(error){failure=error as Error;}
+     await localWrite.current;
+     const active=current.current;
+     if(active?.payload.id===value.payload.id){
+      const stored=await captureRead<CaptureDraft>(db,"drafts",value.payload.id);
+      if(current.current===active&&stored)show(active.localVersion===stored.localVersion?stored:{...active,revision:Math.max(active.revision,stored.revision),dirty:true});
+     }
+    }
+   }while(syncAgain.current);
+   if(failure)throw failure;
+   setMessage("Potwierdzono zapis sesji i tekstow na serwerze. Zdjecia pozostaja na telefonie.");
+  })();syncing.current=pending;
+  try{await pending;}finally{syncing.current=undefined;}
+ }
  async function saveNow(){
   if(lock.current||recording){setSaveNotice({state:"error",text:"Najpierw zakoncz dyktowanie lub biezaca operacje."});return;}
   if(!navigator.onLine){setSaveNotice({state:"error",text:"Brak internetu. Sesja pozostaje na telefonie; polacz sie z siecia albo pobierz ZIP."});return;}
@@ -107,7 +139,17 @@ export function MobileCapture(){
  const blocked=busy||recording;
  const selectedPhoto=part?.photos[Math.min(photoIndex,Math.max(0,part.photos.length-1))];
  const closePanel=()=>{setView("camera");setCameraError("");};
- const nextPart=()=>void task(async()=>{await localWrite.current;const next=newCapturePart();await update({...current.current!.payload,parts:[...current.current!.payload.parts,next],currentPartId:next.id});if(navigator.onLine)await synchronize();});
+ const nextPart=()=>void task(async()=>{
+  await localWrite.current;const previous=current.current!,next=advanceCapture(previous.payload);
+  if(next===previous.payload)return;
+  if(next.id===previous.payload.id){await update(next);return;}
+  const existing=previous.nextSessionId?await captureRead<CaptureDraft|undefined>(db!,"drafts",previous.nextSessionId):undefined;
+  if(existing){await local(existing);return;}
+  if(previous.nextSessionId)next.id=previous.nextSessionId;
+  // Persist the old session and link first; a failed second write can safely retry the same ID.
+  await local({...previous,nextSessionId:next.id,dirty:true});
+  await local({payload:next,revision:0,dirty:true});
+ });
  return <main className={`mx-auto w-full max-w-5xl bg-[#0d1117] p-3 text-white [padding-top:max(12px,env(safe-area-inset-top))] [padding-bottom:max(12px,env(safe-area-inset-bottom))] ${view==="settings"?"min-h-dvh space-y-4":"flex h-dvh flex-col gap-2 overflow-hidden"}`}>
   {saveNotice&&<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"><section role="dialog" aria-modal="true" aria-labelledby="save-session-title" className="max-h-[85dvh] w-full max-w-lg overflow-auto rounded-xl border border-white/25 bg-[#162236] p-5"><h2 id="save-session-title" className="text-lg font-bold">{saveNotice.state==="saving"?"Zapisywanie sesji":saveNotice.state==="ok"?"Sesja na serwerze":"Nie zapisano sesji"}</h2><p className="my-4 whitespace-pre-wrap break-words text-sm" role={saveNotice.state==="error"?"alert":"status"}>{saveNotice.text}</p>{saveNotice.state!=="saving"&&<button type="button" className="min-h-11 w-full rounded-lg bg-cyan-800 p-3 font-bold" autoFocus onClick={()=>setSaveNotice(undefined)}>Zamknij komunikat</button>}</section></div>}
   <header className="flex shrink-0 items-center justify-between gap-3">
@@ -127,7 +169,7 @@ export function MobileCapture(){
      <button type="button" aria-label="Zdjecie" className={`${button} flex items-center justify-center gap-2 bg-orange-600 font-bold`} disabled={blocked||(photoSource==="preview"&&!cameraReady)} onClick={()=>void shoot()}><CameraIcon size={26}/>Zdjecie</button>
      <button type="button" aria-label={recording?"Zatrzymaj dyktowanie":"Dyktuj komentarz"} aria-pressed={recording} className={`${button} flex items-center justify-center gap-2 ${recording?"bg-red-700":""}`} disabled={busy} onClick={()=>void toggleRecording()}>{recording?<Square size={22}/>:<Mic size={24}/>}<span>{recording?"Stop":"Dyktuj"}{!recording&&part.comment&&<span className="ml-1 text-cyan-300" aria-label="Komentarz zapisany">*</span>}</span></button>
      <button type="button" aria-label="Usun ostatnie zdjecie" className={`${button} flex items-center justify-center gap-2`} disabled={blocked||!part.photos.length} onClick={()=>void removePhoto(part.photos.at(-1)!.id)}><Trash2 size={20}/><span>Usun ostatnie</span></button>
-     <button type="button" aria-label="Nastepna czesc" className={`${button} flex items-center justify-center gap-2 font-bold`} disabled={blocked||(!part.photos.length&&!part.comment.trim()&&!part.audio)} onClick={nextPart}><span>Nastepna</span><ArrowRight size={22}/></button>
+     <button type="button" aria-label="Nastepna czesc" className={`${button} flex items-center justify-center gap-2 font-bold`} disabled={blocked||(draft.payload.currentPartId===draft.payload.parts.at(-1)?.id&&!part.photos.length&&!part.comment.trim()&&!part.audio)} onClick={nextPart}><span>Nastepna</span><ArrowRight size={22}/></button>
     </footer>
    </div>}
    {view==="camera"&&<label className="shrink-0 text-xs text-white/70">Komentarz<textarea ref={commentInput} aria-label="Komentarz dla AI" rows={2} maxLength={6000} disabled={busy||recording} value={part.comment} placeholder="Nacisnij Dyktuj albo wpisz komentarz" className="mt-1 block w-full resize-none rounded-lg bg-[#162236] p-2 text-base text-white" onChange={event=>void update({...current.current!.payload,parts:current.current!.payload.parts.map(value=>value.id===part.id?{...value,comment:event.target.value}:value)}).catch(()=>{})}/>{dictationPreview&&<span role="status">{dictationPreview}</span>}</label>}

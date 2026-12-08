@@ -1,109 +1,304 @@
 (function () {
+  "use strict";
+  const format = "wystawiacz-allegro-session";
+  const uuid = value => typeof value === "string" && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value);
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const comparable = payload => JSON.stringify({...payload, savedAt:undefined});
+  const node = (tag, text, id) => {
+    const element = document.createElement(tag);
+    if (text) element.textContent = text;
+    if (id) element.id = id;
+    if (tag === "button") element.type = "button";
+    return element;
+  };
+  function openDatabase() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open("wystawiacz-standard-cloud-v1", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("records", {keyPath:"key"});
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(Error("Zamknij inne karty, aby uruchomic kopie lokalne."));
+    });
+  }
+  function storage(db, mode, action) {
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction("records", mode);
+      const result = action(transaction.objectStore("records"));
+      transaction.oncomplete = () => resolve(result?.result);
+      transaction.onerror = transaction.onabort = () => reject(transaction.error || Error("Nie zapisano kopii lokalnej."));
+    });
+  }
   window.CloudSessions = {
-    mount({ snapshot, restore, status }) {
-      let id = crypto.randomUUID(), revision = 0, enabled = false, busy = false, conflict = false, paused = false, previous = "", timer;
-      const preferenceKey = "wystawiacz-cloud-autosave";
-      try { enabled = localStorage.getItem(preferenceKey) === "true"; } catch {}
-      const controls = document.createElement("div");
-      controls.className = "cloud-session-controls session-storage-group";
-      controls.setAttribute("aria-label", "Na serwer");
-      controls.innerHTML = '<strong>Na serwer</strong><small>Sesje na Twoim koncie, bez zdjęć</small><button type="button">Zapisz na koncie</button><button type="button">Otwórz z konta</button><label><input type="checkbox" /> Autozapis (zapamiętany)</label>';
-      document.querySelector(".session-file-controls").after(controls);
-      const checkbox = controls.querySelector("input");
-      checkbox.checked = enabled;
-      const buttons = controls.querySelectorAll("button");
-      const dialog = document.createElement("dialog");
-      dialog.innerHTML = '<h2>Sesje na serwerze</h2><div class="cloud-session-list"></div><button type="button">Zamknij</button>';
-      document.body.append(dialog);
-      dialog.querySelector("button").onclick = () => dialog.close();
+    mount({snapshot, restore, status, canChange = () => true}) {
+      let owner, db, id, revision = 0, previous = "", conflict = false, startupBlocked = false, allowEmpty = false;
+      let initialized = false, restoring = false, edits = 0, pending = 0, queue = Promise.resolve(), savePending, timer, backupTimer;
+      const client = crypto.randomUUID(); // A recovery slot per tab: never delete another tab's work.
+      const message = value => { status.textContent = value; };
+      const validate = raw => window.SessionSafety.validate(clone(raw));
+      const capture = () => validate(snapshot());
+      const name = key => window.SessionSeries?.name(key) || `Sesja ${new Date().toLocaleString("pl-PL")} ${key.slice(0,8)}`;
+      function tokenOwner(value) {
+        try {
+          const part = value.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+          const subject = JSON.parse(atob(part)).sub;
+          if (uuid(subject)) return subject;
+        } catch {}
+        throw Error("Nie rozpoznano konta. Otworz STANDARD z zalogowanego panelu.");
+      }
+      async function token() {
+        const value = await window.getWystawiaczToken();
+        if (tokenOwner(value) !== owner) throw Error("Zmieniono konto. Otworz ponownie STANDARD; nie zapisano danych na innym koncie.");
+        return value;
+      }
       async function request(path, method = "GET", payload) {
-        const token = await window.getWystawiaczToken();
-        const response = await fetch(`/api/workspace${path}`, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: payload ? JSON.stringify(payload) : undefined });
-        const data = await response.json();
-        if (response.status === 409) { const error = new Error("Sesja zmienila sie w innej karcie. Otworz najnowsza wersje albo pobierz swoja do pliku; nie nadpisujemy zmian."); error.conflict = true; throw error; }
-        if (!response.ok) throw new Error(data.message || "Nie udalo sie zapisac sesji.");
-        return data;
-      }
-      async function save() {
-        if (busy || conflict) return;
-        const savingId = id;
-        busy = true;
+        const access = await token(), controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 12000);
         try {
-          const payload = snapshot();
-          const comparable = JSON.stringify({ ...payload, savedAt: undefined });
-          if (revision && comparable === previous) return;
-          const result = await request("/session", "PUT", { id, revision, payload });
-          if (id !== savingId) return;
-          revision = result.revision; previous = comparable;
-          status.textContent = `Zapisano na serwerze: ${new Date().toLocaleTimeString("pl-PL")} (wersja ${revision}). Zdjecia pozostaja lokalne.`;
-          paused = false;
-        } catch (error) {
-          if (id !== savingId) return;
-          conflict = Boolean(error.conflict); paused = true;
-          status.textContent = `Zapis wstrzymany. ${error.message} Ustawienie autozapisu pozostaje zapamietane.${conflict ? "" : " Ponow: Zapisz na koncie."}`;
+          const response = await fetch(`/api/workspace${path}`, {method, signal:controller.signal, cache:"no-store", headers:{Authorization:`Bearer ${access}`, "Content-Type":"application/json"}, body:payload ? JSON.stringify(payload) : undefined});
+          const data = await response.json().catch(() => ({}));
+          if (response.status === 409 || data.conflict || data.latestVersion != null || data.latestversion != null) throw Object.assign(Error("Konflikt wersji. Nie nadpisujemy serwera. Zachowaj kopie jako nowa sesje lub wyeksportuj ja."), {conflict:true});
+          if (!response.ok) throw Error(data.message || "Serwer sesji jest niedostepny.");
+          return data;
+        } finally { clearTimeout(timeout); }
+      }
+      function checkpoint(payload = capture()) {
+        if (!db || !owner || !id) throw Error("Brak trwalej kopii lokalnej. Eksportuj prace do pliku.");
+        const key = `${owner}:backup:${id}:${client}`;
+        const record = {key, owner, id, revision, payload, dirty:conflict || startupBlocked || comparable(payload) !== previous, conflict, updatedAt:new Date().toISOString()};
+        return storage(db, "readwrite", store => {
+          store.put(record);
+          store.put({key:`${owner}:current`, owner, id, revision, backupKey:key});
+        });
+      }
+      function serverPayload(result) {
+        if (!Number.isSafeInteger(result.revision) || result.revision < 1) throw Error("Nieprawidlowa wersja sesji.");
+        return validate(result.payload);
+      }
+      async function initialize() {
+        // app.js mounts before its catalog helpers exist; wait for synchronous setup.
+        const initial = comparable(capture()), epoch = edits;
+        owner = tokenOwner(await window.getWystawiaczToken());
+        db = await openDatabase();
+        const ref = await storage(db, "readonly", store => store.get(`${owner}:current`));
+        if (!ref) {
+          id = crypto.randomUUID(); previous = initial;
+          initialized = true; await checkpoint();
+          return true; // Never PUT the initial empty/default form.
         }
-        finally { busy = false; }
+        if (ref.owner !== owner || !uuid(ref.id) || !Number.isSafeInteger(ref.revision) || ref.revision < 0) throw Error("Nieprawidlowy lokalny identyfikator sesji. Uzyj odzyskiwania.");
+        id = ref.id; revision = ref.revision;
+        const local = await storage(db, "readonly", store => store.get(ref.backupKey));
+        if (local && (local.owner !== owner || local.id !== id || local.revision !== revision)) throw Error("Niezgodna kopia lokalna. Uzyj odzyskiwania.");
+        const localPayload = local ? validate(local.payload) : null;
+        let remote, offline;
+        try { const result = await request(`/session?id=${id}`); serverPayload(result); remote = result; }
+        catch (error) { offline = error; }
+        // Portal defaults can arrive during GET; only editor events signify new local work.
+        if (edits !== epoch) {
+          startupBlocked = true; initialized = true; previous = initial;
+          await checkpoint(); message("Podczas odczytu sesji zmieniono formularz. Zachowano prace lokalnie. Uzyj odzyskiwania jako nowej sesji."); return false;
+        }
+        const payload = local?.dirty || !remote ? localPayload : serverPayload(remote);
+        if (!payload) throw offline || Error("Brak poprawnej kopii sesji.");
+        restoring = true;
+        try { await restore(payload); } finally { restoring = false; }
+        conflict = Boolean(local?.conflict || local?.dirty && remote && remote.revision !== revision);
+        if (!local?.dirty && remote) revision = remote.revision;
+        previous = local?.dirty ? "" : comparable(capture());
+        initialized = true; await checkpoint();
+        message(conflict ? "Konflikt wersji. Odtworzono lokalna prace bez nadpisywania serwera." : offline ? "Odtworzono kopie lokalna. Autozapis ponowi probe po polaczeniu." : "Odtworzono biezaca sesje. Autozapis jest zawsze wlaczony.");
+        return true;
       }
-      checkbox.onchange = () => { enabled = checkbox.checked; try { localStorage.setItem(preferenceKey, String(enabled)); } catch {} if (enabled) { paused = false; autosave(); } };
-      buttons[0].onclick = () => void save();
-      buttons[1].onclick = async () => {
-        const list = dialog.querySelector("div");
-        list.replaceChildren(); dialog.showModal();
-        try {
-          const data = await request("/sessions");
-          if (!data.sessions.length) list.textContent = "Nie masz jeszcze sesji na serwerze.";
-          for (const entry of data.sessions) {
-            const row = document.createElement("div");
-            const open = document.createElement("button");
-            open.textContent = `${entry.name} (${new Date(entry.updated_at).toLocaleString("pl-PL")})`;
-            open.onclick = async () => {
-              if (busy || !window.confirm("Otworzyc sesje? Niezapisana praca zostanie zastapiona. Mozesz najpierw wyeksportowac JSON.")) return;
-              busy = true;
-              try {
-                const result = await request(`/session?id=${entry.id}`);
-                await restore(result.payload);
-                id = entry.id; revision = result.revision; conflict = paused = false; previous = comparable(); dialog.close();
-              } catch (error) { status.textContent = error.message; }
-              finally { busy = false; }
-            };
-            const versions = document.createElement("button"); versions.textContent = "Poprzednie wersje";
-            versions.onclick = async () => {
-              try {
-                const history = await request(`/versions?id=${entry.id}`);
-                row.querySelectorAll(".session-version").forEach(node => node.remove());
-                for (const version of history.versions) {
-                  const button = document.createElement("button"); button.className = "session-version";
-                  button.textContent = `Wersja ${version.revision} - ${new Date(version.created_at).toLocaleString("pl-PL")}`;
-                  button.onclick = async () => {
-                    if (busy || !window.confirm("Przywrocic starsza wersje jako nowa sesje? Najpierw zapisz obecna prace.")) return;
-                    busy = true;
-                    try {
-                      const old = await request(`/session?id=${entry.id}&revision=${version.revision}`);
-                      await restore(old.payload); id = crypto.randomUUID(); revision = 0; conflict = paused = false; previous = ""; dialog.close();
-                    } catch (error) { status.textContent = error.message; }
-                    finally { busy = false; }
-                  };
-                  row.append(button);
-                }
-              } catch (error) { status.textContent = error.message; }
-            };
-            row.append(open, versions); list.append(row);
-          }
-        } catch (error) { list.textContent = error.message; }
-      };
-      function comparable() { return JSON.stringify({ ...snapshot(), savedAt: undefined }); }
-      // Establish the initial blank form after the app finishes mounting; do not create empty sessions on every visit.
-      setTimeout(() => { if (!revision && !busy) previous = comparable(); }, 0);
-      function autosave() { if (enabled && !paused && comparable() !== previous) void save(); }
-      function scheduleAutosave() { clearTimeout(timer); timer = setTimeout(autosave, 2000); }
-      document.addEventListener("input", scheduleAutosave);
-      document.addEventListener("wystawiacz-session-change", scheduleAutosave);
-      setInterval(() => { if (!document.hidden) autosave(); }, 15000);
-      document.addEventListener("visibilitychange", () => { if (document.hidden) autosave(); });
-      window.addEventListener("beforeunload", event => {
-        if (enabled && (busy || JSON.stringify({ ...snapshot(), savedAt: undefined }) !== previous)) { event.preventDefault(); event.returnValue = ""; }
+      const ready = new Promise(resolve => setTimeout(resolve, 0)).then(initialize).catch(error => {
+        startupBlocked = true; message(`Autozapis wstrzymany: ${error.message}`); return false;
       });
-      return { newSession() { id = crypto.randomUUID(); revision = 0; conflict = paused = false; previous = ""; }, save };
+      function exclusive(action) {
+        pending++;
+        const next = queue.then(async () => { await ready; return action(); }).catch(error => { message(error.message); return false; }).finally(() => { pending--; });
+        queue = next.then(() => undefined); return next;
+      }
+      async function flushInternal() {
+        if (!initialized || startupBlocked) return false;
+        // Drain edits arriving during PUT before allowing a session switch.
+        for (let attempt = 0; attempt < 10; attempt++) {
+          const payload = capture(), fingerprint = comparable(payload);
+          await checkpoint(payload);
+          if (conflict) { message("Konflikt wersji. Kopia lokalna zachowana; zmiana sesji jest zablokowana do odzyskania pracy."); return false; }
+          if (fingerprint === previous) {
+            await token();
+            if (comparable(capture()) === fingerprint) return true;
+            continue;
+          }
+          const draft = payload.draft;
+          if (!revision && !allowEmpty && !edits && !payload.products.length && !draft?.title?.trim() && !draft?.enteredPartNumber?.trim() && !draft?.photoNames?.length) {
+            message("Nie wysylamy pustego formularza startowego. Zmiany pozostaja w kopii lokalnej.");
+            return false;
+          }
+          try {
+            const result = await request("/session", "PUT", {id, revision, payload});
+            if (!Number.isSafeInteger(result.revision) || result.revision !== revision + 1) throw Object.assign(Error("Niezgodna wersja odpowiedzi. Nie ponawiamy nadpisywania."), {conflict:true});
+            revision = result.revision; previous = fingerprint;
+            await checkpoint(); message(`Zapisano automatycznie (wersja ${revision}). Zdjecia pozostaja lokalne.`);
+          } catch (error) {
+            conflict = Boolean(error.conflict); await checkpoint();
+            message(`${error.message} Kopia lokalna zachowana. ${conflict ? "Uzyj odzyskiwania." : "Autozapis ponowi probe po polaczeniu."}`); return false;
+          }
+        }
+        message("Poczekaj na zapis aktualnych zmian przed zmiana sesji."); return false;
+      }
+      function save() {
+        if (!savePending) savePending = exclusive(flushInternal).finally(() => { savePending = null; });
+        return savePending;
+      }
+      async function activate(payload, nextId, nextRevision) {
+        const before = capture(), old = {id, revision, previous, conflict, startupBlocked, allowEmpty};
+        if (!await canChange() || comparable(capture()) !== comparable(before)) throw Error("Poczekaj na zakonczenie zmian i biezacej operacji.");
+        clearTimeout(backupTimer); clearTimeout(timer); restoring = true;
+        try {
+          await restore(validate(payload));
+          id = nextId; revision = nextRevision; conflict = startupBlocked = false; allowEmpty = true;
+          previous = nextRevision ? comparable(capture()) : ""; await checkpoint();
+        } catch (error) {
+          ({id, revision, previous, conflict, startupBlocked, allowEmpty} = old);
+          try { await restore(before); }
+          catch (rollbackError) {
+            // Neither the UI nor its identity is trustworthy after a failed rollback.
+            // Do not let a pending backup timer replace the last known-good checkpoint.
+            startupBlocked = true; initialized = false;
+            throw Error(`Odtwarzanie i cofniecie zmian nie powiodly sie. Autozapis zablokowany; wyeksportuj prace. ${rollbackError.message}`);
+          }
+          throw error;
+        } finally { restoring = false; }
+      }
+      function open(sessionId) {
+        return exclusive(async () => {
+          if (!uuid(sessionId) || !await flushInternal()) return false;
+          const result = await request(`/session?id=${sessionId}`), payload = serverPayload(result);
+          if (!await flushInternal()) return false; // Preserve edits made during GET too.
+          await activate(payload, sessionId, result.revision); dialog.close(); return true;
+        });
+      }
+      function rotateSession(payloadDraft, {continuation = false} = {}) {
+        return exclusive(async () => {
+          const supplied = payloadDraft == null ? null : clone(payloadDraft);
+          if (!await flushInternal()) return false;
+          const current = capture(), nextId = crypto.randomUUID();
+          const payload = supplied?.format ? validate(supplied) : validate({format, version:1, name:window.SessionSeries?.nextName(current.name || name(id)) || name(nextId), products:[], vehicles:current.vehicles || [], draft:supplied || undefined, activeProductId:""});
+          if (!supplied) { if (!continuation) payload.name = name(nextId); delete payload.draft; }
+          await activate(payload, nextId, 0); return flushInternal();
+        });
+      }
+      function changed() {
+        if (restoring) return;
+        edits++; clearTimeout(backupTimer); clearTimeout(timer);
+        backupTimer = setTimeout(() => { void ready.then(() => initialized && !restoring && checkpoint()).catch(error => message(`Kopia lokalna niedostepna: ${error.message}`)); }, 150);
+        timer = setTimeout(() => void save(), 1500);
+      }
+      // Move old file controls, preserving all existing nodes/listeners and legacy files.
+      const controls = node("div", "", "standardSessionsControls");
+      controls.className = "cloud-session-controls session-storage-group"; controls.setAttribute("aria-label", "Sesje");
+      const show = node("button", "Sesje", "standardSessionsOpen");
+      controls.append(show, node("small", "Automatyczny zapis na koncie. Kopia offline na tym urzadzeniu."));
+      const files = document.querySelector(".session-file-controls"); files.after(controls);
+      const dialog = node("dialog", "", "standardSessionsDialog"), list = node("div", "", "standardSessionsList");
+      const create = node("button", "+ Nowa sesja", "standardSessionsNew"), refreshButton = node("button", "Odswiez", "standardSessionsRefresh"), close = node("button", "Zamknij");
+      const recovery = node("details", "", "standardSessionsRecovery"), recoveryList = node("div", "", "standardSessionsBackups");
+      const exportButton = node("button", "Eksportuj biezaca kopie JSON"), forkButton = node("button", "Zachowaj biezaca prace jako nowa sesje"), retryButton = node("button", "Ponow zapis");
+      recovery.append(node("summary", "Historia i odzyskiwanie"), files, exportButton, forkButton, retryButton, recoveryList);
+      dialog.append(node("h2", "Sesje"), create, refreshButton, list, recovery, close); document.body.append(dialog);
+      const download = (payload, label = "sesja") => {
+        const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], {type:"application/json"}));
+        const link = node("a"); link.href = url; link.download = `${label}.wystawiacz.json`; link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      };
+      async function refresh() {
+        await ready;
+        try {
+          const rows = new Map(); let offset = 0;
+          for (;;) {
+            const data = await request(`/unified-sessions?limit=100&offset=${offset}`);
+            if (data.owner !== owner || data.complete !== true || !Array.isArray(data.sessions)) throw Error("Niepelny katalog sesji. Pozostawiono poprzednia liste.");
+            for (const entry of data.sessions) {
+              // Keep original STANDARD identities even when a TOOLS copy is preferred.
+              const refs = [...(entry.workspaces || [])];
+              if (entry.format === format) refs.push({workspaceId:entry.workspaceId || entry.id, format});
+              if (entry.legacyWorkspaceId) refs.push({workspaceId:entry.legacyWorkspaceId, format});
+              for (const ref of refs) if (ref.format === format || ref.format == null) {
+                if (!uuid(ref.workspaceId)) throw Error("Nieprawidlowa sesja w katalogu.");
+                rows.set(ref.workspaceId, {...entry, id:ref.workspaceId});
+              }
+            }
+            if (data.nextOffset == null) break;
+            if (!Number.isSafeInteger(data.nextOffset) || data.nextOffset <= offset) throw Error("Nieprawidlowa strona katalogu.");
+            offset = data.nextOffset;
+          }
+          const elements = [];
+          for (const entry of rows.values()) {
+            const date=Number.isFinite(Date.parse(entry.updated_at))?new Date(entry.updated_at).toLocaleString('pl-PL'):'';
+            const row = node("div"), button = node("button", `${entry.name || "Sesja"}${date?' - '+date:''} [${entry.id.slice(0,8)}...${entry.id.slice(-8)}]`);
+            button.title = entry.id; button.dataset.sessionId = entry.id; button.onclick = () => void open(entry.id);
+            const history = node("details"), versions = node("div"); history.append(node("summary", "Historia / eksport"), versions);
+            history.ontoggle = async () => {
+              if (!history.open) return;
+              try {
+                const data = await request(`/versions?id=${entry.id}`); versions.replaceChildren();
+                for (const version of data.versions || []) {
+                  const button = node("button", `Eksport wersji ${version.revision}`);
+                  button.onclick = async () => {
+                    try { const old = await request(`/session?id=${entry.id}&revision=${version.revision}`); download(old.payload, `${entry.id}-v${version.revision}`); }
+                    catch (error) { message(error.message); }
+                  }; versions.append(button);
+                }
+              } catch (error) { message(error.message); }
+            }; row.append(button, history); elements.push(row);
+          }
+          list.replaceChildren(...elements); if (!rows.size) list.textContent = "Nie masz jeszcze zapisanych sesji STANDARD.";
+          return true;
+        } catch (error) { message(error.message); return false; }
+      }
+      async function backups() {
+        await ready; if (!db) return;
+        const records = await storage(db, "readonly", store => store.getAll()); recoveryList.replaceChildren();
+        for (const record of records.filter(row => row.owner === owner && row.payload)) {
+          const row = node("div", `${record.payload.name || "Kopia"} (${record.updatedAt}) `), button = node("button", "Eksportuj kopie lokalna");
+          button.onclick = () => download(record.payload, `${record.id}-recovery`); row.append(button); recoveryList.append(row);
+        }
+      }
+      function recoverAsNew() {
+        return exclusive(async () => {
+          if (!initialized || !await canChange()) return false;
+          await token(); const payload = capture(); await checkpoint(payload);
+          const nextId = crypto.randomUUID(); payload.name = `${(payload.name || "Sesja").slice(0,90)} - odzysk ${nextId.slice(0,8)}`;
+          await activate(payload, nextId, 0); return flushInternal();
+        });
+      }
+      show.onclick = () => { dialog.showModal(); void refresh(); };
+      create.onclick = () => void rotateSession(); refreshButton.onclick = () => void refresh(); close.onclick = () => dialog.close();
+      retryButton.onclick = () => void save(); forkButton.onclick = () => void recoverAsNew();
+      exportButton.onclick = () => { try { download(snapshot()); } catch (error) { message(error.message); } };
+      recovery.ontoggle = () => { if (recovery.open) void backups().catch(error => message(error.message)); };
+      // Run before app.js's old import listener can replace unsaved work.
+      const fileInput = files.querySelector("input[type=file]");
+      if (fileInput) fileInput.addEventListener("change", event => {
+        event.stopImmediatePropagation(); const file = fileInput.files?.[0]; if (!file) return;
+        void exclusive(async () => {
+          const payload = validate(JSON.parse(await file.text()));
+          if (!await flushInternal()) return false;
+          await activate(payload, crypto.randomUUID(), 0); fileInput.value = ""; return flushInternal();
+        });
+      }, true);
+      for (const type of ["input", "change", "wystawiacz-session-change"]) document.addEventListener(type, changed);
+      window.addEventListener("online", () => void save());
+      setInterval(() => { if (!document.hidden) void save(); }, 15000);
+      document.addEventListener("visibilitychange", () => { if (document.hidden) void save(); });
+      window.addEventListener("beforeunload", event => {
+        let dirty = edits > 0;
+        try { dirty = startupBlocked || conflict || (!initialized ? dirty : comparable(capture()) !== previous); } catch { dirty = true; }
+        if (pending || dirty) { event.preventDefault(); event.returnValue = ""; }
+      });
+      // Parent: await ready/flush; at 100 use await continueSession(getFormProduct('draft')).
+      // newSession is now async and protected, never an unconditional identity reset.
+      return {ready, save, flush:save, newSession:rotateSession, rotateSession, continueSession:payload => rotateSession(payload, {continuation:true}), open, refresh, recoverAsNew};
     }
   };
 })();

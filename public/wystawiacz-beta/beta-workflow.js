@@ -50,6 +50,9 @@
   const analysisStarts = [];
   let fieldReviewModel="gpt-6.2-astra";
   let db, existing, ready = false, saving = false, dirty = false, timer, recording = false, pending = false, batch = null, recorder, speech, stream, audioUrl = "", lastId = "", controller, proposal = null, aiAvailable = false, publishingAllowed = false, qrControl;
+  let rolling=false,sessionRecordKey='current',sharedPhotoCache=false;
+  let rollPhase = '';
+  const rolloverSaveToken = Symbol('rollover-save');
   const backgroundQueue = [];
   let backgroundJob = null, backgroundPumping = false;
   const queuedAI = id => backgroundJob?.id === id || backgroundQueue.some(job => job.id === id);
@@ -71,7 +74,7 @@
   }
   function storageStatus(message, error = false) { el("betaStorageStatus").textContent = message; el("betaStorageStatus").classList.toggle("error", error); }
   function editBlockReason() { if (!ready) return existing ? "Masz poprzedni zapis Bety. Wybierz Nowa sesja z telefonu, aby pracowac osobno, albo Przywroc zapis bety, aby kontynuowac tamta liste." : "Pamiec Bety nie jest jeszcze gotowa. Poczekaj na jej otwarcie; nie usuwaj danych przegladarki."; if (recording || pending || batch || qrControl?.busy) return "Zakoncz nagranie lub przetwarzanie przed zmiana aukcji."; return ""; }
-  function writable() { const reason=editBlockReason();if(reason){status(reason,true);return false;}return true; }
+  function writable() { const reason=rolling?'Zapisuje poprzednie 100 aukcji i otwieram kolejna czesc sesji.':editBlockReason();if(reason){status(reason,true);return false;}return true; }
   el("betaModeApp").onclick=()=>{showPhone();const importer=el("betaMobileImport");if(importer){importer.open=true;importer.scrollIntoView({behavior:"smooth",block:"start"});document.dispatchEvent(new Event("wystawiacz-phone-open"));}else alert("Panel sesji telefonu nie zostal zaladowany. Odswiez strone bez czyszczenia danych przegladarki.");};
   function sync() {
     const product = current();
@@ -99,19 +102,19 @@
     el("betaModeStandard").disabled = el("betaModeAI").disabled = el("betaModeAssistant").disabled = recording || pending || Boolean(batch) || Boolean(qrControl?.busy);
     if (el("betaSuggestSelected")) el("betaSuggestSelected").disabled = !aiAvailable || !ready || recording || pending || Boolean(batch) || (!window.BetaRelease&&backgroundPumping) || Boolean(qrControl?.busy) || !state.products.some(p => selectedProductIds.has(p.id));
     if (el("betaCancelBatch")) el("betaCancelBatch").hidden = !batch&&!backgroundPumping;
-    document.querySelectorAll(".details-card,#summaryCard,#photoBrowser,#photoBrowserEmpty,#folderSummary").forEach(node=>{node.inert=Boolean(batch);});
+    document.querySelectorAll(".details-card,#summaryCard,#photoBrowser,#photoBrowserEmpty,#folderSummary").forEach(node=>{node.inert=Boolean(batch)||rolling;});
     document.querySelectorAll("#productList [data-select-product-id]").forEach(input => { input.disabled = Boolean(batch) || batchPublishing || publishingProducts.has(input.dataset.selectProductId); });
     if(batch)document.querySelectorAll("#productList input").forEach(input=>{input.disabled=true;});
     qrControl?.refresh();
     memory.refresh();
-    const publishBlocked=!window.BetaRelease||!publishingAllowed||!ready||recording||pending||Boolean(batch)||Boolean(qrControl?.busy)||batchPublishing;
+    const publishBlocked=!window.BetaRelease||!publishingAllowed||!ready||recording||pending||Boolean(batch)||Boolean(qrControl?.busy)||batchPublishing||rolling;
     document.querySelectorAll("#publishCurrentButton,#publishOvokoCurrentButton,#publishBothCurrentButton,#publishSelectedProducts,[data-publish-product-id],[data-ovoko-target]").forEach(button => {const id=button.dataset.publishProductId||button.dataset.ovokoProductId||activeProductId;button.disabled=publishBlocked||publishingProducts.has(id)||queuedAI(id);button.title=queuedAI(id)?"AI jeszcze analizuje te aukcje. Mozesz pracowac nad inna.":publishBlocked?"Publikacja niedostepna podczas przetwarzania lub bez aktywnego dostepu":"";});
     if (backgroundPumping) { el("betaStatus").textContent = queuedAI(activeProductId) ? backgroundJob?.id === activeProductId ? "AI pracuje w tle..." : "AI: w kolejce." : `AI w tle: ${backgroundQueue.length + (backgroundJob ? 1 : 0)}. Mozesz pracowac dalej.`; }
   }
   const originalEdit = editProduct;
   editProduct = function (id) { if (!writable()) return; if (activeProductId && activeProductId !== id) saveActiveProductDraft(); originalEdit(id); sync(); schedule(); };
   const originalRender = renderProducts;
-  renderProducts = function () { originalRender(); for (const card of productList.querySelectorAll(".product-card")) { const product=state.products.find(p=>p.id===card.dataset.productId);if(product?.betaAIResult){const note=document.createElement("small");note.className="beta-ai-result";note.textContent=product.betaAIResult;card.querySelector("h3").after(note);} } sync(); };
+  renderProducts = function () { originalRender();const byId=new Map(state.products.map(product=>[product.id,product]));for(const card of productList.querySelectorAll('.product-card')){const product=byId.get(card.dataset.productId);let note=card.querySelector('.beta-ai-result');if(product?.betaAIResult){if(!note){note=document.createElement('small');note.className='beta-ai-result';card.querySelector('h3').after(note);}if(note.textContent!==product.betaAIResult)note.textContent=product.betaAIResult;}else note?.remove();}sync(); };
   document.addEventListener("change", event => { if (event.target.matches("[data-select-product-id]")) sync(); });
   const originalTogglePhoto = togglePhoto;
   togglePhoto = function (name) {
@@ -681,13 +684,15 @@
     const prefix = window.BetaDatabasePrefix || "wystawiacz-beta";
     let name=window.BetaPhoneWorkspace?`${prefix}-phone-v1-${window.BetaOwner}-${window.BetaPhoneWorkspace}`:ref?`${prefix}-session-v1-${window.BetaOwner}-${ref.id}`:`${prefix}-v1-${window.BetaOwner}`;
     const cached=ref&&window.BetaStorage.getItem(`session-cache:${ref.id}`);
-    if(cached&&(cached===`${prefix}-v1-${window.BetaOwner}`||cached===`${prefix}-phone-v1-${window.BetaOwner}-${ref.captureId}`||cached===`${prefix}-session-v1-${window.BetaOwner}-${ref.id}`))name=cached;
+    const ownSessionDb=new RegExp(`^${prefix}-(?:phone|session)-v1-${window.BetaOwner}-[a-f\\d-]{36}$`,'i');
+    if(cached&&(cached===`${prefix}-v1-${window.BetaOwner}`||ownSessionDb.test(cached)))name=cached;
+    if(ref&&window.BetaStorage.getItem(`session-record:${ref.id}`)===`current:${ref.id}`)sessionRecordKey=`current:${ref.id}`;
     return new Promise((resolve, reject) => { const req = indexedDB.open(name, 1); req.onupgradeneeded = () => { for (const name of ["session", "photos", "audio"]) req.result.createObjectStore(name); }; req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); });
   }
   async function openSession(ref){
     const valid=value=>/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value||"");
     if(!window.BetaRelease||!valid(ref?.id)||!valid(ref.workspaceId)||ref.captureId&&!valid(ref.captureId))throw Error("Nieprawidlowa sesja.");
-    if(recording||pending||batch||backgroundPumping||saving||batchPublishing||publishingProducts.size||qrControl?.busy)throw Error("Najpierw zakoncz biezaca operacje.");
+    if(rolling||recording||pending||batch||backgroundPumping||saving||batchPublishing||publishingProducts.size||qrControl?.busy)throw Error("Najpierw zakoncz biezaca operacje.");
     if(ready){await save();if(dirty)throw Error("Nie potwierdzono lokalnej kopii. Nie zmieniono sesji.");await window.BetaShared?.flush();}
     if(window.BetaActiveSession?.id===ref.id&&ready){await window.BetaMobile?.refreshActive(true);return false;}
     // Each session keeps its own database. Previous databases and their original photos stay intact.
@@ -707,6 +712,85 @@
     window.BetaStorage.removeItem("active-session-ref");window.BetaStorage.setItem("active-phone-workspace",phone||"");window.BetaStorage.setItem("restore-manual-once",phone?"":"true");window.BetaStorage.setItem("workflow-mode",phone?"phone":"standard");clearTimeout(timer);dirty=false;location.reload();return true;
   }
   el("betaManualWorkspace").onclick=()=>void changeWorkspace("").catch(error=>storageStatus(error.message,true));
+  async function continueSession(draft=null){
+    if(!window.BetaRelease||!ready||rolling)return false;
+    rolling=true;rollPhase='waiting';clearTimeout(timer);sync();
+    let checkpoint,storageBefore,createdKey;
+    function restorePhotoCache(){
+      for(const photo of state.localPhotosByName.values())if(photo.url)URL.revokeObjectURL(photo.url);
+      state.localPhotosByName=new Map(checkpoint.photos.map(([name,photo])=>[name,{...photo,url:URL.createObjectURL(photo.file)}]));
+      renderPhotos();renderProducts();
+    }
+    try{
+      const until=Date.now()+120000;
+      while(recording||pending||batch||batchPublishing||publishingProducts.size||backgroundPumping||saving||qrControl?.busy||categoryLoads.size){if(Date.now()>until)throw Error('Najpierw zakoncz operacje w tle. Dotychczasowa sesja pozostala bez zmian.');await new Promise(resolve=>setTimeout(resolve,100));}
+      rollPhase='old';
+      if(!await save(rolloverSaveToken))throw Error('Nie zapisano poprzedniej sesji. Nie otwarto kolejnej czesci.');
+      if(!window.BetaShared||!await window.BetaShared.flush())throw Error('Nie potwierdzono serwerowego zapisu poprzedniej sesji. Popraw polaczenie i ponow kontynuacje.');
+      // Cloud merging may have updated the old list. Persist that final old snapshot too.
+      if(!await save(rolloverSaveToken))throw Error('Nie zapisano scalonej poprzedniej sesji.');
+      const previous=JSON.parse(JSON.stringify(window.BetaSession.snapshot())),id=crypto.randomUUID();
+      checkpoint={payload:previous,ref:window.BetaActiveSession,phone:window.BetaPhoneWorkspace,key:sessionRecordKey,sharedPhotoCache,lastId,photos:[...state.localPhotosByName].map(([name,photo])=>[name,{...photo}])};
+      rollPhase='transition';
+      const name=window.SessionSeries.nextName(previous.name),ref={id,workspaceId:id,name,new:true,format:'wystawiacz-beta-session'};
+      const payload={...previous,name,products:[],activeProductId:'',draft,unifiedSession:ref};
+      delete payload.phoneSessionId;delete payload.legacySessionId;
+      const key=`current:${id}`;
+      // The candidate is durable before active pointers change; old records are never deleted.
+      await new Promise((resolve,reject)=>{const tx=db.transaction('session','readwrite');tx.objectStore('session').put({savedAt:Date.now(),payload},key);tx.objectStore('session').put(true,'shared-photo-cache');tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||Error('Nie zapisano kolejnej czesci.'));});
+      createdKey=key;
+      const previousId=window.BetaActiveSession?.id||window.BetaPhoneWorkspace||window.BetaStorage.getItem('shared-manual-session-id');
+      const storageKeys=['active-session-ref','active-phone-workspace',`session-cache:${id}`,`session-record:${id}`,...(previousId?[`session-cache:${previousId}`,`session-record:${previousId}`]:[])];
+      storageBefore=new Map(storageKeys.map(key=>[key,window.BetaStorage.getItem(key)]));
+      await window.BetaSession.restore(payload);
+      // Restoring rotations must not replace the old session's cached image bytes.
+      restorePhotoCache();
+      if(draft){const temporary={...draft,id:crypto.randomUUID()};state.products.push(temporary);try{originalEdit(temporary.id);}finally{state.products.pop();activeProductId='';}}
+      if(previousId){window.BetaStorage.setItem(`session-cache:${previousId}`,db.name);if(sessionRecordKey!=='current')window.BetaStorage.setItem(`session-record:${previousId}`,sessionRecordKey);}
+      window.BetaStorage.setItem(`session-cache:${id}`,db.name);window.BetaStorage.setItem(`session-record:${id}`,key);
+      window.BetaStorage.setItem('active-session-ref',JSON.stringify(ref));window.BetaStorage.setItem('active-phone-workspace','');
+      sessionRecordKey=key;sharedPhotoCache=true;window.BetaActiveSession=ref;window.BetaPhoneWorkspace='';
+      lastId='';
+      rollPhase='new';
+      if(!await save(rolloverSaveToken))throw Error('Nie potwierdzono lokalnego zapisu kolejnej czesci.');
+      await window.BetaShared.save();
+      storageStatus(`Kontynuujesz: ${name}. Poprzednia sesja zostala zachowana.`);return true;
+    }catch(error){
+      rollPhase='transition';
+      let rollbackFailed=false;
+      if(checkpoint){
+        sessionRecordKey=checkpoint.key;sharedPhotoCache=checkpoint.sharedPhotoCache;
+        window.BetaActiveSession=checkpoint.ref;window.BetaPhoneWorkspace=checkpoint.phone;
+        try{
+          await originalRestore(checkpoint.payload);
+          qrControl.restore(checkpoint.payload.betaSeparators);
+          restorePhotoCache();reorderPhotos(checkpoint.payload.betaPhotoOrder||[]);
+          if(checkpoint.payload.draft){const temporary={...checkpoint.payload.draft,id:crypto.randomUUID()};state.products.push(temporary);try{originalEdit(temporary.id);}finally{state.products.pop();}}
+          activeProductId=checkpoint.payload.activeProductId||'';lastId=checkpoint.lastId;dirty=false;
+        }catch{rollbackFailed=true;}
+      }
+      if(storageBefore)for(const [key,value] of storageBefore){
+        try{if(window.BetaStorage.getItem(key)!==value){if(value==null)window.BetaStorage.removeItem(key);else window.BetaStorage.setItem(key,value);}}
+        catch{rollbackFailed=true;}
+      }
+      if(createdKey&&!rollbackFailed)try{
+        await new Promise((resolve,reject)=>{const tx=db.transaction('session','readwrite');tx.objectStore('session').delete(createdKey);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||Error('Blad odzyskiwania.'));});
+      }catch{rollbackFailed=true;}
+      if(rollbackFailed){ready=false;dirty=true;clearTimeout(timer);}
+      storageStatus(error.message+(rollbackFailed?' Nie przywrocono calego stanu. Zapis zablokowany; odswiez strone bez usuwania danych.':''),true);return false;
+    }
+    finally{rolling=false;rollPhase='';sync();}
+  }
+  async function appendProducts(products){
+    const remaining=[...products];
+    while(remaining.length){
+      if(window.BetaRelease&&state.products.length>=window.SessionSeries.limit){if(!await continueSession())throw Error('Nie otwarto kolejnej czesci. Pozostale grupy zdjec nadal sa w lokalnym folderze.');}
+      const count=window.BetaRelease?window.SessionSeries.limit-state.products.length:remaining.length;
+      const page=remaining.splice(0,count);state.products.push(...page);renderProducts();
+      if(page[0])originalEdit(page[0].id);schedule();while(saving)await new Promise(resolve=>setTimeout(resolve,25));await save();
+      if(dirty)throw Error('Nie zapisano podzialu. Zachowaj folder zdjec i lokalna kopie.');
+    }
+  }
   async function bootstrapSession(){
     const ref=window.BetaActiveSession;
     if(!ref)return;
@@ -726,9 +810,9 @@
     window.BetaStorage.setItem(`session-cache:${ref.id}`,db.name);
   }
   function getAll(store) { return new Promise((resolve, reject) => { const request = db.transaction(store).objectStore(store).getAll(); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); }); }
-  async function save() {
-    if (!ready || !db) return;
-    dirty = true; if (saving || recording) return;
+  async function save(force) {
+    if (!ready || !db || rolling&&(force!==rolloverSaveToken||!['old','new'].includes(rollPhase))) return false;
+    dirty = true; if (saving || recording) return false;
     saving = true; dirty = false;
     try {
       const payload = window.BetaSession.snapshot();
@@ -737,8 +821,8 @@
       const audio = [...recordings].filter(([id, blob]) => persistedAudio.get(id) !== blob);
       await new Promise((resolve, reject) => {
         const transaction = db.transaction(["session", "photos", "audio"], "readwrite");
-        transaction.objectStore("session").put({ savedAt: Date.now(), payload }, "current");
-        for (const name of removedPhotos) transaction.objectStore("photos").delete(name);
+        transaction.objectStore("session").put({ savedAt: Date.now(), payload }, sessionRecordKey);
+        if(!sharedPhotoCache)for (const name of removedPhotos) transaction.objectStore("photos").delete(name);
         for (const photo of photos) transaction.objectStore("photos").put({ name: photo.name, file: photo.file, ...(photo.betaSeparatorBefore ? { betaSeparatorBefore: photo.betaSeparatorBefore } : {}) }, photo.name);
         for (const [id, blob] of audio) transaction.objectStore("audio").put({ id, blob }, id);
         transaction.oncomplete = resolve; transaction.onabort = transaction.onerror = () => reject(transaction.error || new Error("Blad zapisu"));
@@ -747,9 +831,27 @@
       for (const name of removedPhotos) persistedPhotos.delete(name);
       for (const [id, blob] of audio) persistedAudio.set(id, blob);
       storageStatus(`Zapisano bete lokalnie: ${new Date().toLocaleTimeString("pl-PL")}. Zdjecia i nagrania sa w pamieci tej przegladarki. Nie czysc danych witryny bez kopii.`);
-      void window.BetaShared?.save();
+      if(!rolling)void window.BetaShared?.save();
     } catch { dirty = true; storageStatus("Nie zapisano bety! Mozliwy brak miejsca lub blokada pamieci. Nie zamykaj karty: wyeksportuj sesje JSON i nagrania; zachowaj oryginalny folder zdjec.", true); }
-    finally { saving = false; if (dirty && !recording) { clearTimeout(timer); timer = setTimeout(() => void save(), 5000); } }
+    finally { saving = false; if (dirty && !recording && !rolling) { clearTimeout(timer); timer = setTimeout(() => void save(), 5000); } }
+    return !dirty;
+  }
+  async function savePublication(id){
+    if(!ready||!db||rolling||recording)return false;
+    for(let attempt=0;attempt<4;attempt++){
+      await save();
+      const until=Date.now()+5000;while(saving&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,25));
+      if(saving||!ready||rolling)return false;
+      try{
+        const row=await new Promise((resolve,reject)=>{const request=db.transaction('session').objectStore('session').get(sessionRecordKey);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+        const expected=window.BetaSession.snapshot().products.find(product=>product.id===id);
+        const stored=row?.payload?.products.find(product=>product.id===id);
+        // Edits to the next offer may remain dirty; the frozen queued offer must be durable.
+        if(expected&&stored&&JSON.stringify(stored)===JSON.stringify(expected))return true;
+      }catch{return false;}
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+    return false;
   }
   el("betaSave").onclick = () => { if (writable()) void save(); };
   async function restoreSavedWorkspace(ask=true) {
@@ -765,7 +867,7 @@
   }
   el("betaRestore").onclick=()=>restoreSavedWorkspace();
   document.addEventListener("input", schedule); document.addEventListener("change", schedule); document.addEventListener("wystawiacz-session-change", schedule);
-  window.addEventListener("beforeunload", event => { if (recording || pending || backgroundPumping || saving || dirty) { event.preventDefault(); event.returnValue = ""; } });
+  window.addEventListener("beforeunload", event => { if (rolling||recording || pending || backgroundPumping || saving || dirty) { event.preventDefault(); event.returnValue = ""; } });
   // Duplicate filenames would make photo-to-auction links ambiguous, so reject before the base importer runs.
   relinkFolderInput.addEventListener("change", event => {
     const names = new Set();
@@ -789,7 +891,7 @@
       for (const key of ["shippingRateId", "shippingRateName", "returnPolicyId", "returnPolicyName", "impliedWarrantyId", "impliedWarrantyName", "warrantyId", "warrantyName", "selectedVehicleId", "descriptionVehicleFull", "marketedBeforeGPSRObligation"]) common[key] = settings[key];
       const products = groups.map((names, index) => ({ ...common, id: crypto.randomUUID(), title: `Czesc ${state.products.length + index + 1}`, enteredPartNumber: "", price: "", stock: 1, stockUnit: "UNIT", categoryId: "", category: "", parameterValues: {}, catalogProduct: null, catalogLinkRequested: false,
         photoNames: [...names], descriptionText: "{{TYTUL}}\n\nCzesc uzywana. Stan do sprawdzenia.\n\n{{AUTO}}", descriptionFullLayout: true, betaComment: "" }));
-      state.products.push(...products); renderProducts(); editProduct(products[0].id); schedule();
+      void appendProducts(products).catch(error=>storageStatus(error.message,true));
     }
   });
   applyMode();
@@ -797,10 +899,10 @@
   sessionSnapshot = function () { return { ...originalSnapshot(), ...(window.BetaActiveSession?{unifiedSession:window.BetaActiveSession}:{}), betaSeparators: qrControl.snapshot(), betaPhotoOrder:[...state.localPhotosByName.keys()] }; };
   restoreSessionPayload = async function (payload) { if(backgroundPumping)throw Error("Najpierw zakoncz lub przerwij kolejke AI.");await originalRestore(payload); qrControl.restore(payload.betaSeparators); reorderPhotos(Array.isArray(payload.betaPhotoOrder)?payload.betaPhotoOrder:state.products.filter(p=>p.mobileCaptureSessionId).flatMap(p=>p.photoNames||[]));renderPhotos(); };
   window.BetaSession.snapshot = sessionSnapshot; window.BetaSession.restore = restoreSessionPayload;
-  window.BetaWorkflow = { save, openSession, canEdit: writable, editBlockReason, showPhone, startPhoneWorkspace:changeWorkspace, fillSelected, cancelAI, refresh:sync,
+  window.BetaWorkflow = { save, savePublication, openSession, continueSession,appendProducts,canEdit: writable, editBlockReason, showPhone, startPhoneWorkspace:changeWorkspace, fillSelected, cancelAI, refresh:sync,
     readSyncBaseline(id){if(!db)return;return new Promise((resolve,reject)=>{const request=db.transaction("session").objectStore("session").get(`server-baseline:${id}`);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});},
     writeSyncBaseline(id,value){if(!db)return;return new Promise((resolve,reject)=>{const transaction=db.transaction("session","readwrite");transaction.objectStore("session").put(value,`server-baseline:${id}`);transaction.oncomplete=resolve;transaction.onabort=transaction.onerror=()=>reject(transaction.error||Error("Nie zapisano potwierdzenia synchronizacji."));});},
-    cloudReady: () => ready && !recording && !pending && !batch && !backgroundJob && !qrControl?.busy && !batchPublishing && !publishingProducts.size,
+    cloudReady: () => ready && (!rolling||rollPhase==='old'||rollPhase==='new') && !recording && !pending && !batch && !backgroundJob && !qrControl?.busy && !batchPublishing && !publishingProducts.size,
     applyShared(payload, expected) {
       if (!window.BetaWorkflow.cloudReady()) throw Error("Trwa przetwarzanie. Odswiezenie sesji zostalo odlozone.");
       payload = window.SessionSafety.validate(payload);
@@ -850,7 +952,8 @@
   }).catch(() => { aiStatus.textContent = "Nie odczytano konfiguracji AI. Odswiez karte lub sprawdz dostep do bety. Niczego nie wyslano do AI."; sync(); });
   void openDb().then(async database => {
     db = database;
-    existing = await new Promise((resolve, reject) => { const request = db.transaction("session").objectStore("session").get("current"); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+    sharedPhotoCache=await new Promise((resolve,reject)=>{const request=db.transaction('session').objectStore('session').get('shared-photo-cache');request.onsuccess=()=>resolve(request.result===true);request.onerror=()=>reject(request.error);});
+    existing = await new Promise((resolve, reject) => { const request = db.transaction("session").objectStore("session").get(sessionRecordKey); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
     const returnToManual=window.BetaStorage.getItem("restore-manual-once")==="true";window.BetaStorage.setItem("restore-manual-once","");
     if(existing&&(window.BetaRelease||window.BetaPhoneWorkspace||returnToManual)){await restoreSavedWorkspace(false);}
     else if (existing) { el("betaRestore").hidden = false; storageStatus(`Istnieje lokalny zapis bety z ${new Date(existing.savedAt).toLocaleString("pl-PL")}. Mozesz go przywrocic albo rozpoczac osobna sesje z telefonu. Poprzedni zapis pozostaje chroniony.`); }

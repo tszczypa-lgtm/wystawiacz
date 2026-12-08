@@ -28,6 +28,7 @@ const state = {
   descriptionManuallyEdited: false
 };
 
+window.WorkspaceThumbnails?.mount(name=>state.localPhotosByName.get(name));
 const photoGrid = document.querySelector("#photoGrid");
 const photoCounter = document.querySelector("#photoCounter");
 const folderSummary = document.querySelector("#folderSummary");
@@ -194,7 +195,7 @@ function renderBatchToolbar() {
 }
 
 const titleEditor = window.TitleEditor.mount();
-const cloudSessions = window.CloudSessions.mount({ snapshot: sessionSnapshot, restore: restoreSessionPayload, status: sessionStatus });
+const cloudSessions = window.CloudSessions.mount({ snapshot: sessionSnapshot, restore: restoreSessionPayload, status: sessionStatus, canChange:()=>!publishingProducts.size&&!publicationPumping&&!batchPublishing });
 const descriptionEditor = window.DescriptionEditor.mount({ state, input: descriptionTextInput, vehicleInput: vehicleFullInput, selectedVehicle: () => getSelectedVehicle() || (state.descriptionVehicleFull ? { full: state.descriptionVehicleFull } : null), titleInput, partNumberInput: partNumber, notify: showToast });
 const catalogLink = window.CatalogLink.mount({
   getContext: () => ({ number: partNumber.value.trim(), categoryId: state.categoryId, productId: activeProductId }),
@@ -520,13 +521,16 @@ addButton.addEventListener("click", () => addCurrentProductToList());
 marketedBeforeGpsrInput.addEventListener("change", () => { gpsrDetails.open = !marketedBeforeGpsrInput.checked; });
 publishCurrentButton.addEventListener("click", () => publishCurrentTarget("allegro"));
 async function publishCurrentTarget(target) {
+  const published=state.products.find(item=>item.id===activeProductId);
+  if(window.PublishedForm?.isPublished(published)){await window.PublishedForm.save(published);return;}
   if (publishCurrentButton.disabled) return;
+  if(!activeProductId&&state.products.length>=window.SessionSeries.limit){if(!await continueStandardSession())return;}
   publishCurrentButton.disabled = true;
   addButton.disabled = true;
   for(const id of ["publishOvokoCurrentButton","publishBothCurrentButton"])if(document.getElementById(id))document.getElementById(id).disabled=true;
   try {
     const product = addCurrentProductToList(false);
-    if (product) await publishProduct(product.id, target);
+    if (product) return publishProduct(product.id,target);
   } finally {
     publishCurrentButton.disabled = false;
     addButton.disabled = false;
@@ -534,7 +538,18 @@ async function publishCurrentTarget(target) {
   }
 }
 
+let standardRolling=false;
+async function continueStandardSession(){
+  if(standardRolling)return false;
+  if(publishingProducts.size||publicationPumping||batchPublishing){showToast('Poczekaj na zapis publikacji w tle przed przejsciem do kolejnej czesci sesji.');return false;}
+  standardRolling=true;
+  const main=document.querySelector('main'),wasInert=main?.inert;if(main)main.inert=true;
+  try{return await cloudSessions.continueSession(getFormProduct('draft'));}
+  finally{standardRolling=false;if(main)main.inert=wasInert;}
+}
 function addCurrentProductToList(finishEntry = true) {
+  if(standardRolling)return;
+  if(!activeProductId&&state.products.length>=window.SessionSeries.limit){void continueStandardSession().then(ok=>{if(ok)addCurrentProductToList(finishEntry);});return;}
   if(activeProductId&&state.products.find(item=>item.id===activeProductId)?.ovokoNativeStarted){showToast("Rozpoczety szkic Ovoko ma zapisane dane. Sprawdz wynik lub ponow Ovoko.");return;}
   if (activeProductId && publishingProducts.has(activeProductId)) {
     showToast("Ta aukcja jest w trakcie wystawiania. Poczekaj na wynik.");
@@ -626,6 +641,7 @@ function addCurrentProductToList(finishEntry = true) {
   return product;
 }
 
+const photoTileCache=new Map();
 function renderPhotos() {
   for (const name of state.selectedPhotoNames) {
     const photo = state.localPhotosByName.get(name);
@@ -644,7 +660,7 @@ function renderPhotos() {
   folderDetails.textContent = `${selectedCount} plików dodanych do produktu`;
   if (!state.localPhotosByName.has(previewPhotoName) && folderPhotos.length) previewPhotoName = folderPhotos[0].name;
   const preview = state.localPhotosByName.get(previewPhotoName) || folderPhotos[0];
-  photoPreview.src = preview?.url || "";
+  if(photoPreview.getAttribute('src')!==(preview?.url||''))photoPreview.src = preview?.url || "";
   photoPreviewName.textContent = preview?.name || "";
   rotatePhotoLeftButton.disabled = !preview || Boolean(preview.rotating);
   rotatePhotoRightButton.disabled = !preview || Boolean(preview.rotating);
@@ -656,14 +672,23 @@ function renderPhotos() {
     : "Zaznacz zdjęcie";
   previousPhotoButton.disabled = folderPhotos.length < 2;
   nextPhotoButton.disabled = folderPhotos.length < 2;
-  photoGrid.innerHTML = folderPhotos
+  const tiles = folderPhotos
     .map(({ name, url }) => `
       <button class="photo-choice ${state.selectedPhotoNames.includes(name) ? "selected" : ""} ${state.selectedPhotoNames[0] === name ? "main-photo" : ""}" type="button" data-photo-name="${escapeHtml(name)}" title="${escapeHtml(name)}">
-        <img class="photo-thumb" src="${url}" alt="${escapeHtml(name)}" />
+        <img class="photo-thumb" src="${escapeHtml(window.WorkspaceThumbnails?.url(name)||url)}" data-thumbnail-name="${escapeHtml(name)}" loading="lazy" decoding="async" alt="${escapeHtml(name)}" />
       </button>
     `)
-    .join("");
+    ;
+  const names=new Set(folderPhotos.map(photo=>photo.name));
+  for(const [name,entry]of photoTileCache)if(!names.has(name)){entry.node.remove();photoTileCache.delete(name);}
+  for(let i=0;i<tiles.length;i++){
+    const name=folderPhotos[i].name,html=tiles[i],old=photoTileCache.get(name);let node=old?.node;
+    if(!node||old.html!==html){const template=document.createElement('template');template.innerHTML=html;node=template.content.firstElementChild;if(old?.node.parentNode===photoGrid)old.node.replaceWith(node);photoTileCache.set(name,{html,node});}
+    if(photoGrid.children[i]!==node)photoGrid.insertBefore(node,photoGrid.children[i]||null);
+  }
+  window.WorkspaceThumbnails?.bind(photoGrid);
   photoGrid.querySelectorAll(".photo-choice").forEach((button) => {
+    if(button.dataset.eventsBound)return;button.dataset.eventsBound='true';
     button.addEventListener("click", () => togglePhoto(button.dataset.photoName));
   });
   renderDescriptionPreview();
@@ -685,17 +710,18 @@ function updateSummary() {
   }
 }
 
+const productRenderCache = new Map();
 function renderProducts() {
   window.ListingStatus?.refresh();
   renderBatchToolbar();
   emptyState.classList.toggle("hidden", state.products.length > 0);
-  productList.innerHTML = state.products
+  const cards = state.products
     .map((product, index) => `
       <article class="product-card ${product.id === activeProductId ? "active" : ""}" data-product-id="${escapeHtml(product.id)}">
         <span class="product-number" aria-label="Aukcja numer ${index + 1}">#${index + 1}</span>
         <label class="product-select"><input type="checkbox" data-select-product-id="${escapeHtml(product.id)}" aria-label="Zaznacz aukcje" ${selectedProductIds.has(product.id) ? "checked" : ""} ${publishingProducts.has(product.id) || batchPublishing ? "disabled" : ""} /></label>
         ${findPhotoUrl(product.photoNames?.[0])
-          ? `<img class="product-image" src="${escapeHtml(findPhotoUrl(product.photoNames?.[0]))}" alt="" />`
+          ? `<img class="product-image" src="${escapeHtml(window.WorkspaceThumbnails?.url(product.photoNames?.[0])||findPhotoUrl(product.photoNames?.[0]))}" data-thumbnail-name="${escapeHtml(product.photoNames[0])}" loading="lazy" decoding="async" alt="" />`
           : `<div class="product-image"></div>`}
         <div>
           <h3>${escapeHtml(product.title)}</h3>
@@ -703,40 +729,53 @@ function renderProducts() {
           <p>Wysyłka: ${escapeHtml(product.shippingRateName || "profil do wybrania")}</p>
           <p>Zwrot: ${escapeHtml(product.returnPolicyName || "brak")} · Reklamacja: ${escapeHtml(product.impliedWarrantyName || "brak")}</p>
           ${product.publishError ? `<p class="publish-error">Błąd Allegro: ${escapeHtml(product.publishError)}</p>` : ""}
-          ${product.ovokoListing?.price || product.ovokoListing?.enabled ? `<p class="ovoko-field">Ovoko: ${escapeHtml(product.ovokoListing.price)} PLN. ${escapeHtml(product.ovokoStatus || "")}</p>${product.ovokoError && !(window.ListingStatus?.waiting(product)) ? `<p class="publish-error">${escapeHtml(product.ovokoError)}</p>` : ""}` : ""}
+          ${product.ovokoListing?.price || product.ovokoListing?.enabled ? `<p class="ovoko-field">Ovoko: ${escapeHtml(product.ovokoListing.price)} ${escapeHtml(Object.hasOwn(product.ovokoListing||{},'currency')?product.ovokoListing.currency||'waluta niepotwierdzona':'PLN')}. ${escapeHtml(product.ovokoStatus || "")}</p>${product.ovokoError && !(window.ListingStatus?.waiting(product)) ? `<p class="publish-error">${escapeHtml(product.ovokoError)}</p>` : ""}` : ""}
         </div>
         <div class="product-price">
-          <label>
-            <input class="product-price-input" type="number" min="0" step="0.01" value="${escapeHtml(product.ovokoNativeStarted?product.ovokoListing?.price:product.price)}" data-product-id="${escapeHtml(product.id)}" aria-label="Cena produktu" ${product.allegroOfferId || product.ovokoNativeStarted || publishingProducts.has(product.id) ? "disabled" : ""} />
+          <div class="product-card-tools">
+            ${window.ListingStatus?.refreshButton(product)||""}
+            ${!product.allegroOfferId&&!product.ovokoNativeStarted&&!product.ovokoResult?.done?`<button class="edit-button" type="button" data-product-id="${escapeHtml(product.id)}" aria-label="Popraw szkic" title="Popraw szkic" ${publishingProducts.has(product.id)?"disabled":""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15z"/></svg></button>`:""}
+            <button class="remove-product-button" type="button" data-remove-product-id="${escapeHtml(product.id)}" aria-label="Usuń z listy" title="Usuń tylko z listy Wystawiacza, nie z portali" ${batchPublishing || publishingProducts.has(product.id) ? "disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button>
+          </div>
+          <label>Allegro PLN
+            <input class="product-price-input" type="number" min="0" step="0.01" value="${escapeHtml(product.price)}" data-product-id="${escapeHtml(product.id)}" aria-label="Cena Allegro" ${product.allegroOfferId || product.ovokoNativeStarted || publishingProducts.has(product.id) ? "disabled" : ""} />
+            ${window.ListingStatus?.inline(product,"Allegro")||""}
           </label>
-          ${window.ListingStatus ? window.ListingStatus.html(product) : `<span>${escapeHtml(!product.allegroOfferId&&product.ovokoResult?.done?"WYSTAWIONO OVOKO":product.publishStatus || (product.allegroOfferId ? "WYSTAWIONO" : "GOTOWE"))}</span>`}
+          <label class="product-ovoko-price">Ovoko ${escapeHtml(Object.hasOwn(product.ovokoListing||{},"currency")?product.ovokoListing.currency||"":"PLN")}<input class="product-ovoko-price-input" type="number" min="0.01" step="0.01" placeholder="—" value="${escapeHtml(product.ovokoListing?.price||"")}" data-product-id="${escapeHtml(product.id)}" aria-label="Cena Ovoko" ${product.ovokoNativeStarted||product.ovokoResult?.done||publishingProducts.has(product.id)?"disabled":""}>${window.ListingStatus?.inline(product,"Ovoko")||""}</label>
         </div>
         <div class="product-row-actions">
-          ${product.allegroOfferId?`<button type="button" data-edit-allegro-id="${escapeHtml(product.id)}">Edytuj Allegro</button>`:!product.ovokoNativeStarted?`<button class="publish-button" type="button" data-publish-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Wystaw Allegro</button>`:""}
-          ${product.ovokoResult?.done&&product.ovokoResult?.partId?`<button class="ovoko-button" type="button" data-edit-ovoko-id="${escapeHtml(product.id)}">Edytuj Ovoko</button>`:!product.ovokoResult?.done?`<button class="ovoko-button" type="button" data-ovoko-target="ovoko" data-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>${product.ovokoNativeStarted?"Ponow Ovoko":"Wystaw Ovoko"}</button>`:""}
-          ${!product.allegroOfferId&&!product.ovokoNativeStarted&&!product.ovokoResult?.done?`<button class="ovoko-button" type="button" data-ovoko-target="both" data-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Na obu</button>`:""}
-          ${!product.ovokoResult?.done&&product.ovokoError&&!product.ovokoNativeStarted?`<button class="ovoko-button" type="button" data-edit-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Uzupelnij Ovoko</button>`:""}
-          ${!product.allegroOfferId&&!product.ovokoNativeStarted&&!product.ovokoResult?.done?`<button class="edit-button" type="button" data-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Popraw szkic</button>`:""}
-          <button class="remove-product-button" type="button" data-remove-product-id="${escapeHtml(product.id)}" aria-label="Usuń z listy: ${escapeHtml(product.title)}" title="Usuń tylko z listy Wystawiacza, nie z Allegro" ${batchPublishing || publishingProducts.has(product.id) ? "disabled" : ""}>Usuń</button>
+          ${product.allegroOfferId?`<button type="button" data-edit-allegro-id="${escapeHtml(product.id)}">Edytuj Allegro</button>`:!product.ovokoNativeStarted?`<button class="publish-button" type="button" aria-label="Wystaw Allegro" title="Wystaw Allegro" data-publish-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Allegro</button>`:""}
+          ${!product.allegroOfferId&&!product.ovokoNativeStarted&&!product.ovokoResult?.done?`<button class="publish-both-button" type="button" data-ovoko-target="both" data-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Na obu</button>`:""}
+          ${product.ovokoResult?.done&&product.ovokoResult?.partId?`<button class="ovoko-button" type="button" data-edit-ovoko-id="${escapeHtml(product.id)}">Edytuj Ovoko</button>`:!product.ovokoResult?.done?`<button class="ovoko-button" type="button" aria-label="${product.ovokoNativeStarted?"Ponow Ovoko":"Wystaw Ovoko"}" title="${product.ovokoNativeStarted?"Ponow Ovoko":"Wystaw Ovoko"}" data-ovoko-target="ovoko" data-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>${product.ovokoNativeStarted?"Ponow Ovoko":"Ovoko"}</button>`:""}
+          ${!product.ovokoResult?.done&&product.ovokoError&&!product.ovokoPendingActivation&&!product.ovokoNativeStarted?`<button class="ovoko-button" type="button" data-edit-ovoko-product-id="${escapeHtml(product.id)}" ${publishingProducts.has(product.id)?"disabled":""}>Uzupelnij Ovoko</button>`:""}
         </div>
       </article>
     `)
-    .join("");
-  productList.querySelectorAll(".publish-button").forEach((button) => {
+    ;
+  const ids=new Set(state.products.map(product=>product.id));
+  for(const [id,entry] of productRenderCache)if(!ids.has(id)){entry.node.remove();productRenderCache.delete(id);}
+  for(let index=0;index<cards.length;index++){
+    const id=state.products[index].id,html=cards[index],old=productRenderCache.get(id);
+    let node=old?.node;
+    if(!node||old.html!==html){const template=document.createElement('template');template.innerHTML=html;node=template.content.firstElementChild;if(old?.node.parentNode===productList)old.node.replaceWith(node);productRenderCache.set(id,{html,node});}
+    if(productList.children[index]!==node)productList.insertBefore(node,productList.children[index]||null);
+  }
+  const fresh=selector=>[...productList.querySelectorAll(selector)].filter(node=>!node.closest('.product-card')?.dataset.eventsBound);
+  fresh(".publish-button").forEach((button) => {
     button.addEventListener("click", (event) => {
       event.stopPropagation();
       publishProduct(button.dataset.publishProductId,"allegro");
     });
   });
-  productList.querySelectorAll("[data-edit-ovoko-product-id]").forEach(button => {
+  fresh("[data-edit-ovoko-product-id]").forEach(button => {
     button.addEventListener("click", event => {
       event.stopPropagation();
       const product=state.products.find(item=>item.id===button.dataset.editOvokoProductId);
       if(product&&!publishingProducts.has(product.id))window.ListingOvoko?.editPublished(product,renderProducts);
     });
   });
-  productList.querySelectorAll("[data-ovoko-target]").forEach(button=>button.addEventListener("click",event=>{event.stopPropagation();publishProduct(button.dataset.ovokoProductId,button.dataset.ovokoTarget);}));
-  productList.querySelectorAll("[data-select-product-id]").forEach(input => {
+  fresh("[data-ovoko-target]").forEach(button=>button.addEventListener("click",event=>{event.stopPropagation();publishProduct(button.dataset.ovokoProductId,button.dataset.ovokoTarget);}));
+  fresh("[data-select-product-id]").forEach(input => {
     input.closest("label").addEventListener("click", event => event.stopPropagation());
     input.addEventListener("change", () => {
       if (input.checked) selectedProductIds.add(input.dataset.selectProductId);
@@ -744,33 +783,53 @@ function renderProducts() {
       renderBatchToolbar();
     });
   });
-  productList.querySelectorAll(".edit-button").forEach((button) => {
+  fresh(".edit-button").forEach((button) => {
     button.addEventListener("click", (event) => {
       event.stopPropagation();
       editProduct(button.dataset.productId);
     });
   });
-  productList.querySelectorAll("[data-edit-allegro-id]").forEach(button=>button.addEventListener("click",event=>{event.stopPropagation();openPublishedOffer(state.products.find(item=>item.id===button.dataset.editAllegroId));}));
-  productList.querySelectorAll("[data-edit-ovoko-id]").forEach(button=>button.addEventListener("click",event=>{event.stopPropagation();window.ListingOvoko.openEditor(state.products.find(item=>item.id===button.dataset.editOvokoId));}));
-  productList.querySelectorAll(".remove-product-button").forEach((button) => {
+  fresh("[data-edit-allegro-id]").forEach(button=>button.addEventListener("click",event=>{event.stopPropagation();openPublishedOffer(state.products.find(item=>item.id===button.dataset.editAllegroId));}));
+  fresh("[data-edit-ovoko-id]").forEach(button=>button.addEventListener("click",event=>{event.stopPropagation();window.ListingOvoko.openEditor(state.products.find(item=>item.id===button.dataset.editOvokoId));}));
+  fresh(".remove-product-button").forEach((button) => {
     button.addEventListener("click", (event) => {
       event.stopPropagation();
       removeProduct(button.dataset.removeProductId);
     });
   });
-  productList.querySelectorAll(".product-price-input").forEach((input) => {
+  fresh(".product-price-input").forEach((input) => {
     input.addEventListener("click", (event) => event.stopPropagation());
     input.addEventListener("change", () => {
       const product = state.products.find((item) => item.id === input.dataset.productId);
       if (!product) return;
+      if(publishingProducts.has(product.id))return;
       product.price = input.value;
+      if(activeProductId===product.id){priceInput.value=input.value;window.ListingOvoko?.syncPrice();updateSummary();}
+      if(window.ListingOvoko?.connected?.()&&!product.ovokoNativeStarted&&!product.ovokoResult?.partId&&!product.ovokoResult?.done&&product.ovokoListing?.priceSource==='allegro'&&(!Object.hasOwn(product.ovokoListing,'currency')||product.ovokoListing.currency==='PLN')){
+        product.ovokoListing.price=input.value;
+        const ovokoInput=input.closest('.product-card')?.querySelector('.product-ovoko-price-input');if(ovokoInput)ovokoInput.value=input.value;
+      }
+      document.dispatchEvent(new Event("wystawiacz-session-change"));
       showToast("Cena zapisana w sesji.");
     });
   });
-  productList.querySelectorAll(".product-card").forEach((card) => {
+  fresh(".product-ovoko-price-input").forEach(input=>{
+    input.addEventListener("click",event=>event.stopPropagation());
+    input.addEventListener("change",()=>{
+      const product=state.products.find(item=>item.id===input.dataset.productId);
+      if(!product||product.ovokoNativeStarted||product.ovokoResult?.done||publishingProducts.has(product.id))return;
+      if(input.value!==""&&(!input.validity.valid||!Number.isFinite(Number(input.value))||Number(input.value)<=0)){input.value=product.ovokoListing?.price||"";showToast("Wpisz poprawna cene Ovoko, wieksza od zera.");return;}
+      product.ovokoListing={...(product.ovokoListing||{}),price:input.value,priceSource:'manual'};
+      if(activeProductId===product.id){const field=document.getElementById("listingOvokoPrice");if(field){field.value=input.value;field.dispatchEvent(new Event("input",{bubbles:true}));}}
+      document.dispatchEvent(new Event("wystawiacz-session-change"));showToast("Cena Ovoko zapisana w szkicu.");
+    });
+  });
+  fresh(".product-card").forEach((card) => {
     card.addEventListener("click", () => editProduct(card.dataset.productId));
+    card.dataset.eventsBound='true';
   });
   updateProductNavigation();
+  window.WorkspaceThumbnails?.bind(productList);
   document.dispatchEvent(new Event("wystawiacz-products-rendered"));
 }
 
@@ -1515,7 +1574,8 @@ function renderAfterSalesSelect(input, items, emptyLabel, allowEmpty = false) {
 
 function sessionSnapshot() {
   if (activeProductId) saveActiveProductDraft();
-  const sessionName = sessionNameInput.value.trim() || "sesja-produktow";
+  if(!sessionNameInput.value.trim())sessionNameInput.value=window.SessionSeries.name(crypto.randomUUID());
+  const sessionName = sessionNameInput.value.trim();
   const folderLabel = localStorage.getItem("allegroAssistantPhotoFolder") || "";
   return {
     format: "wystawiacz-allegro-session",
@@ -1573,6 +1633,7 @@ async function restoreSessionPayload(raw) {
     state.vehicles = Array.isArray(payload.vehicles) ? payload.vehicles.map(normalizeVehicle) : [];
     state.products.forEach((product) => {
       if (!product.id) product.id = crypto.randomUUID();
+      recoverInterruptedPublication(product);
     });
     sessionNameInput.value = payload.name || "Sesja";
     renderProducts();
@@ -1581,7 +1642,7 @@ async function restoreSessionPayload(raw) {
     sessionStatus.textContent = folderLabel
       ? `Sesja otwarta. Lokalny folder zdjęć: ${folderLabel}. W razie potrzeby wskaż go ponownie.`
       : "Sesja otwarta. Wskaż folder zdjęć na tym komputerze, aby połączyć miniatury po nazwach.";
-    if (payload.draft && typeof payload.draft.title === "string" && payload.draft.title) {
+    if (payload.draft && typeof payload.draft.title === "string") {
       const draft = { ...payload.draft, id: crypto.randomUUID(), stock: payload.draft.stock || 1, photoNames: payload.draft.photoNames || [] };
       delete draft.allegroOfferId;
       delete draft.ovokoResult;
@@ -2042,13 +2103,59 @@ function openSearch(baseUrl, query) {
 }
 
 const publishingProducts = new Set();
+const publicationQueue=[];
+let publicationPumping=false;
+function publishProduct(id,target){
+  if(publishingProducts.has(id))return Promise.resolve();
+  if(activeProductId===id)saveActiveProductDraft();
+  const product=state.products.find(item=>item.id===id);
+  if(!product)return Promise.resolve();
+  if(product.publicationInterrupted&&!product.allegroOfferId&&!confirm('Poprzednia publikacja zostala przerwana. Oferta mogla juz powstac. Sprawdz Allegro i Ovoko przed ponowieniem. Czy sprawdziles wynik i chcesz ponowic?'))return Promise.resolve();
+  if(window.ListingOvoko?.connected&&!window.ListingOvoko.connected()){
+    if(target==='ovoko'||target==='both'){showToast('Najpierw skonfiguruj polaczenie Ovoko w panelu konta.');return Promise.resolve();}
+    product.ovokoListing={...product.ovokoListing,enabled:false,target:'allegro'};
+  }
+  applyDefaultAfterSalesToProduct(product);
+  const nativeOnly=(target||product.ovokoListing?.target)==='ovoko'&&!product.allegroOfferId;
+  const location=!nativeOnly&&!product.allegroOfferId?getPublishLocation():null;
+  if(!nativeOnly&&!product.allegroOfferId&&!location)return Promise.resolve();
+  delete product.publicationInterrupted;
+  publishingProducts.add(id);product.publicationQueued=true;product.publicationPhase='queued';product.publishError='';
+  if(!product.allegroOfferId)product.publishStatus='W kolejce do wystawienia...';
+  const completion=new Promise(resolve=>publicationQueue.push({id,target,location,resolve}));
+  renderProducts();document.dispatchEvent(new Event('wystawiacz-session-change'));
+  if(activeProductId===id&&!batchPublishing){const index=state.products.findIndex(item=>item.id===id),next=state.products[index+1];if(next)editProduct(next.id);else finishProductEntry(id);}
+  queueMicrotask(()=>void pumpPublications());
+  return completion;
+}
+async function pumpPublications(){
+  if(publicationPumping)return;
+  publicationPumping=true;
+  try{while(publicationQueue.length){const job=publicationQueue.shift(),product=state.products.find(item=>item.id===job.id);
+    try{
+      if(product)product.publicationPhase='running';
+      if(await cloudSessions.save?.()===false)throw Error('Nie potwierdzono zapisu sesji. Oferta nie zostala wyslana; ponow po zapisaniu sesji.');
+      publishingProducts.delete(job.id);if(product)product.publicationQueued=false;
+      await performPublishProduct(job.id,job.target,job.location);
+    }catch(error){if(product){product.publishError=error.message;product.publishStatus='BŁĄD';}showToast(error.message);}
+    finally{publishingProducts.delete(job.id);if(product){delete product.publicationPhase;delete product.publicationQueued;}renderProducts();document.dispatchEvent(new Event('wystawiacz-session-change'));job.resolve();}
+  }}finally{publicationPumping=false;}
+}
+window.addEventListener('beforeunload',event=>{if(publicationPumping||publicationQueue.length||publishingProducts.size){event.preventDefault();event.returnValue='';}});
+function recoverInterruptedPublication(product){
+  if(!product.publicationPhase&&!product.publicationQueued)return;
+  product.publicationInterrupted=true;
+  product.publishStatus='DO SPRAWDZENIA';
+  product.publishError='Zapis zawiera niedokonczona publikacje. Moze nadal trwac w innej karcie lub na drugim komputerze. Sprawdz wynik w Allegro i Ovoko przed ponowieniem. Niczego nie wyslano automatycznie po otwarciu sesji.';
+  delete product.publicationPhase;delete product.publicationQueued;
+}
 function finishPublishedProduct(product, target) {
   if (activeProductId !== product.id || batchPublishing) return;
   const channel = target || product.ovokoListing?.target || (product.ovokoListing?.enabled ? "both" : "allegro");
   const complete = channel === "ovoko" ? product.ovokoResult?.done : channel === "both" ? product.allegroOfferId && product.ovokoResult?.done : product.allegroOfferId;
   if (complete) finishProductEntry(product.id);
 }
-async function publishProduct(id, target) {
+async function performPublishProduct(id, target, queuedLocation) {
   if (publishingProducts.has(id)) return;
   if (activeProductId === id) saveActiveProductDraft();
   const product = state.products.find((item) => item.id === id);
@@ -2057,6 +2164,7 @@ async function publishProduct(id, target) {
   if(target){
     const mode=product.allegroOfferId&&target==="ovoko"?"both":target;
     product.ovokoListing={price:"",stockMode:"shared",categoryId:"",vehicleId:"",vehicleName:"",...product.ovokoListing,enabled:mode!=="allegro",target:mode};
+    if(activeProductId===id)window.ListingOvoko?.restore(product);
   }
   if(!product.allegroOfferId&&product.ovokoListing?.target==="ovoko"){
     if(!product.title||!Number.isInteger(product.stock)||product.stock<1){showToast("Uzupelnij tytul i sztuki.");return;}
@@ -2075,7 +2183,6 @@ async function publishProduct(id, target) {
     showToast("Ta aukcja jest juz wystawiona. Nie wysylamy jej ponownie.");
     return;
   }
-  applyDefaultAfterSalesToProduct(product);
   const validationError = validateProductBeforePublish(product);
   if (validationError) {
     product.publishStatus = "BŁĄD";
@@ -2084,7 +2191,7 @@ async function publishProduct(id, target) {
     showToast(validationError);
     return;
   }
-  const location = getPublishLocation();
+  const location = queuedLocation || getPublishLocation();
   if (!location) return;
 
   publishingProducts.add(id);
@@ -2129,8 +2236,9 @@ async function publishProduct(id, target) {
     product.allegroResponse = result;
     document.dispatchEvent(new Event("wystawiacz-session-change"));
     if (product.ovokoListing?.enabled) await window.ListingOvoko.publish(product, renderProducts);
-    showToast(`Wystawiono aukcję${product.allegroOfferId ? ` ID: ${product.allegroOfferId}` : ""}.`);
+    showToast(product.ovokoListing?.enabled&&!product.ovokoResult?.done?`Allegro: ID ${product.allegroOfferId}. ${product.ovokoStatus||"Ovoko wymaga sprawdzenia."}`:`Wystawiono aukcje${product.allegroOfferId ? ` ID: ${product.allegroOfferId}` : ""}${product.ovokoResult?.done?" takze w Ovoko":""}.`);
   } catch (error) {
+    if(stage==='Tworzenie oferty'&&!product.allegroOfferId)product.publicationInterrupted=true;
     product.publishStatus = "BŁĄD";
     product.publishError = `${stage}: ${error.message}${stage === "Tworzenie oferty" ? " Przed ponowna proba sprawdz Moje oferty w Allegro: przy przerwanym polaczeniu oferta mogla powstac." : ""}`;
     showToast(product.publishError);
@@ -2549,7 +2657,7 @@ function navigateProduct(direction) {
 function saveActiveProductDraft() {
   const product = state.products.find((item) => item.id === activeProductId);
   if (!product) return;
-  if(product.ovokoNativeStarted)return;
+  if(product.ovokoNativeStarted||publishingProducts.has(product.id))return;
   const draft = getFormProduct(product.id);
   window.CatalogNumberOptions?.capture(draft, state.requiredParameters);
   Object.assign(product, draft);

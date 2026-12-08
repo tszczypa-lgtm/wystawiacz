@@ -32,7 +32,7 @@
   function capture(product) {
     const draft=getFormProduct(product.id);
     const html=buildProductDescriptionForPublish(draft,[]).sections.flatMap(row=>row.items).filter(item=>item.type==='TEXT').map(item=>item.content).join('\n');
-    return {title:draft.title,price:draft.price,number:draft.enteredPartNumber,description:plain(html),descriptionMarkup:plain(html,true),ovokoPrice:draft.ovokoListing?.price||'',protected:JSON.stringify([draft.stock,draft.stockUnit,draft.photoNames,draft.categoryId,draft.selectedVehicleId,draft.shippingRateId,draft.returnPolicyId,draft.impliedWarrantyId])};
+    return {title:draft.title,price:draft.price,number:draft.enteredPartNumber,description:plain(html),descriptionMarkup:plain(html,true),ovokoPrice:draft.ovokoListing?.price||'',ovokoCurrency:draft.ovokoListing?.currency,protected:JSON.stringify([draft.stock,draft.stockUnit,draft.photoNames,draft.categoryId,draft.selectedVehicleId,draft.shippingRateId,draft.returnPolicyId,draft.impliedWarrantyId])};
   }
   function canLeave() {
     if(session?.busy){showToast('Poczekaj na odczyt lub zapis oferty.');return false;}
@@ -40,12 +40,14 @@
   }
   async function open(product) {
     reset();const current=version;
-    const targets=[...(product.allegroOfferId?[{id:String(product.allegroOfferId),portal:'Allegro',path:'/api/allegro/edit-offer'}]:[]),...[...new Set(product.ovokoResult?.partIds||[product.ovokoResult?.partId])].filter(Boolean).map(id=>({id:String(id),portal:'Ovoko',path:'/api/ovoko/editor'}))];
+    const ovokoAvailable=window.ListingOvoko?.connected?.()===true;
+    const targets=[...(product.allegroOfferId?[{id:String(product.allegroOfferId),portal:'Allegro',path:'/api/allegro/edit-offer'}]:[]),...(ovokoAvailable?[...new Set(product.ovokoResult?.partIds||[product.ovokoResult?.partId])].filter(Boolean).map(id=>({id:String(id),portal:'Ovoko',path:'/api/ovoko/editor'})):[])];
+    if(!targets.length){message('Brak dostepnej oferty do edycji. Sprawdz polaczenie w panelu konta.');return;}
     session={product,targets,busy:true,baseline:null};
     const loading=[titleInput,priceInput,partNumber,descriptionTextInput,document.getElementById('listingOvokoPrice')].filter(Boolean);loading.forEach(lock);
     const editor=document.getElementById('descriptionVisualEditor');if(editor)editor.inert=true;
     document.body.classList.add('editing-published-offer');addButton.textContent='Zapisz zmiany na portalach';addButton.disabled=true;
-    message('Pobieram aktualna oferte. Edycja: tytul Allegro, ceny, opis i numer Ovoko. Zapas, zdjecia i przypisania pozostaja bez zmian.');
+    message('Pobieram aktualna oferte. Edycja: tytul, ceny i opis'+(ovokoAvailable?' oraz numer Ovoko':'')+'. Zapas, zdjecia i przypisania pozostaja bez zmian.');
     try{
       if(targets.length>201)throw Error('Edycja ponad 200 rekordow Ovoko naraz nie jest obslugiwana.');
       for(const target of targets){
@@ -64,11 +66,15 @@
       state.descriptionFullLayout=true;state.vehicleDescriptionBlock=null;descriptionTextInput.value=state.descriptionText;
       product.descriptionText=state.descriptionText;product.descriptionFullLayout=true;
       if(ovoko.length){
-        const samePrice=ovoko.every(target=>target.current.values.price===ovoko[0].current.values.price);
+        const currency=ovoko[0].current.values.currency||'';
+        const sameCurrency=ovoko.every(target=>(target.current.values.currency||'')===currency);
+        const samePrice=sameCurrency&&ovoko.every(target=>target.current.values.price===ovoko[0].current.values.price);
         const price=samePrice?ovoko[0].current.values.price:'';
-        product.ovokoListing={...product.ovokoListing,price};document.getElementById('listingOvokoPrice').value=price;
+        product.ovokoListing={...product.ovokoListing,price,currency:sameCurrency?currency:'',priceSource:'manual'};
+        window.ListingOvoko?.restore(product);
+        document.getElementById('listingOvokoPrice').value=price;
         if(!allegro)partNumber.value=product.enteredPartNumber=ovoko[0].current.values.number||'';
-        if(ovoko.some(target=>!['PLN','EUR'].includes(target.current.values.currency)))lock(document.getElementById('listingOvokoPrice'));
+        if(!sameCurrency||ovoko.some(target=>!['PLN','EUR'].includes(target.current.values.currency)))lock(document.getElementById('listingOvokoPrice'));
       }
       categoryLocked=true;
       document.querySelectorAll('#stockInput,#stockUnitInput,#categoryInput,#categorySearchInput,#categorySearchButton,#browseCategoriesButton,#openVehicleHistoryButton,#openVehiclesButton,#folderInput,#relinkFolderInput,#shippingRateInput,#returnPolicyInput,#impliedWarrantyInput,#warrantyInput,#togglePhotoButton,#mainPhotoButton,#rotatePhotoLeftButton,#rotatePhotoRightButton,.parameter-field input,.parameter-field select').forEach(lock);
@@ -81,6 +87,8 @@
   async function save(product) {
     if(!session||session.product.id!==product.id||session.busy||!session.baseline)return;
     const current=session,values=capture(product),baseline=current.baseline;
+    const ovoko=current.targets.filter(target=>target.portal==='Ovoko');
+    if(values.ovokoCurrency!==baseline.ovokoCurrency||values.ovokoPrice!==baseline.ovokoPrice&&ovoko.length&&(!['PLN','EUR'].includes(ovoko[0].current.values.currency)||ovoko.some(target=>target.current.values.currency!==ovoko[0].current.values.currency))){message('Nie potwierdzono jednej waluty ceny. Odczytaj oferte ponownie; kwoty pozostaly bez zmian.');return;}
     if(values.protected!==baseline.protected){message('Zmiany zdjec, zapasu, kategorii, auta lub wysylki nie sa obslugiwane w tej edycji. Przywroc je przed zapisem.');return;}
     if(values.title!==baseline.title&&(!values.title||window.TitleEditor.length(values.title)>75)||values.price!==baseline.price&&(!/^\d{1,7}(\.\d{1,2})?$/.test(values.price)||Number(values.price)<=0)||values.ovokoPrice!==baseline.ovokoPrice&&(!/^\d{1,7}(\.\d{1,2})?$/.test(values.ovokoPrice)||Number(values.ovokoPrice)<=0)){message('Wpisz poprawny tytul i dodatnie ceny. Niczego nie zapisano.');return;}
     current.busy=true;addButton.disabled=true;let wrote=false,uncertain=false,needsRefresh=false;const reports=[];

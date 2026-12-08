@@ -41,6 +41,12 @@ try {
     const request = route.request(), url = new URL(request.url());
     if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: fixture });
     requests.push({ method: request.method(), url, headers: request.headers() });
+    if (url.pathname === "/api/workspace/versions") return route.fulfill({ json: { versions: [{ revision: 1, created_at: "2026-11-30T12:00:00Z" }] } });
+    if (url.pathname === "/api/workspace/session") return route.fulfill({ json: {
+      revision: url.searchParams.has("revision") ? 1 : 2,
+      payload: { format: stable, name: "Zdjecia 30.11.2026", products: url.searchParams.has("revision") ? Array.from({ length: 11 }, (_, i) => ({ id: id(i + 10), title: `Zachowana aukcja ${i + 1}`, photoNames: [] })) : [] },
+    } });
+    if (url.pathname === "/api/capture/session") return route.fulfill({ json: { owner: mode === "wrongCopyOwner" ? id(98) : owner, payload: { name: "Telefon", parts: [{ id: id(10), comment: "Zachowany komentarz" }] } } });
     assert.equal(url.pathname, "/api/workspace/unified-sessions");
     assert.equal(url.searchParams.get("limit"), "100");
     if (mode === "503" || mode === "late503" && url.searchParams.get("offset") !== "0") {
@@ -122,6 +128,31 @@ try {
   const convertedRef = await openRow(4);
   assert.equal(convertedRef.workspaceId, id(7));
   assert.equal(convertedRef.legacyWorkspaceId, id(6));
+  await page.evaluate(() => window.UnifiedSessions.open());
+  const copyRow = page.locator("#unifiedSessionsList > li").nth(1);
+  await copyRow.locator("summary").click();
+  await page.waitForFunction(() => document.querySelector(".unified-session-copies").parentNode.parentNode.textContent.includes("Ostatnie zapisane wersje"));
+  assert.match(await copyRow.textContent(), /Obecna wersja 2: Zdjecia 30.11.2026 - 0 aukcji/);
+  await copyRow.getByRole("button", { name: /^Wersja 1 -/ }).click();
+  await page.waitForFunction(() => document.getElementById("unifiedSessionsList").textContent.includes("11 aukcji"));
+  assert.match(await copyRow.textContent(), /Zachowana aukcja 1/);
+  assert.equal(await page.evaluate(() => window.opened.length), 5, "Inspection never opens or restores a session");
+  const downloadEvent = page.waitForEvent("download");
+  await copyRow.getByRole("button", { name: "Pobierz te kopie JSON", exact: true }).last().click();
+  const download = await downloadEvent;
+  const recovered = JSON.parse(await readFile(await download.path(), "utf8"));
+  assert.equal(recovered.products.length, 11);
+  assert.equal(recovered.products[0].title, "Zachowana aukcja 1");
+  assert.equal(await page.evaluate(() => window.opened.length), 5, "Download never mutates the current workspace");
+  await page.evaluate(() => window.UnifiedSessions.open());
+  await page.locator("#unifiedSessionsList > li").first().locator("summary").click();
+  await page.waitForFunction(() => document.getElementById("unifiedSessionsList").textContent.includes("1 czesci z telefonu"));
+  mode = "wrongCopyOwner";
+  await page.evaluate(() => window.UnifiedSessions.open());
+  await page.locator("#unifiedSessionsList > li").first().locator("summary").click();
+  await page.waitForFunction(() => document.getElementById("unifiedSessionsList").textContent.includes("Odpowiedz dotyczy innego konta"));
+  assert.doesNotMatch(await page.locator("#unifiedSessionsList > li").first().textContent(), /Zachowany komentarz/);
+  mode = "ok";
   await page.evaluate(() => window.UnifiedSessions.open());
   await page.locator("#unifiedSessionsNew").click();
   await page.waitForFunction(() => !document.getElementById("betaSessionsDialog").open);
