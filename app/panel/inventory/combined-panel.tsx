@@ -10,12 +10,13 @@ import { BulkInventoryActions } from "./bulk-inventory-actions";
 import { ManualOvokoLauncher } from "./manual-ovoko-launcher";
 import {OvokoEditButton} from "./ovoko-edit-button";
 import {PublishedEditButton} from "./published-edit-button";
+import { BulkPriceActions } from "./bulk-price-actions";
 
 const initial: CombinedFilter = { allegro: true, ovoko: true, coverage: "all", query: "", priceFrom: "", priceTo: "", allStatuses: false, transfer: "all", lifecycle: "available" };
 const field = "h-7 min-w-0 rounded border border-white/15 bg-[#0d1117] px-2 text-xs";
 const button = "rounded border border-white/15 px-2 py-1 text-xs hover:bg-white/10 disabled:opacity-40";
-export function CombinedInventoryPanel({ portal }: { portal?: "ovoko" }) {
-  const [filter, setFilter] = useState({ ...initial, ...(portal ? { allegro: false } : {}) });
+export function CombinedInventoryPanel({ portal, initialQuery = "" }: { portal?: "ovoko"; initialQuery?: string }) {
+  const [filter, setFilter] = useState({ ...initial, query: initialQuery.slice(0, 100), ...(portal ? { allegro: false } : {}) });
   const [snapshot, setSnapshot] = useState<CombinedSnapshot>(emptyCombinedSnapshot);
   const [busy, setBusy] = useState(true), [progress, setProgress] = useState("Pobieram czesci..."), [error, setError] = useState("");
   const [page, setPage] = useState(1), [limit, setLimit] = useState(20), [sort, setSort] = useState("source"), [selected, setSelected] = useState(new Set<string>());
@@ -67,6 +68,7 @@ export function CombinedInventoryPanel({ portal }: { portal?: "ovoko" }) {
       </details>
     </div>
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/65"><span>Widoczne: <b>{rows.length}</b> / wczytane: {parts.length}. Allegro {snapshot.allegro.length}/{snapshot.allegroTotal}, Ovoko {snapshot.ovoko.length}/{snapshot.ovokoTotal}. Zaznaczono: {selected.size}. {!complete && <span className="text-amber-200">Odczyt niepelny; brak rekordu nie oznacza nieobecnosci.</span>}</span>{snapshot.admin && <div className="flex flex-wrap items-center gap-2 [&_button]:!px-2 [&_button]:!py-1 [&_button]:!text-xs"><BulkInventoryActions rows={selectedRows} onFinished={refresh} /><OvokoBulkLauncher offers={selectedOffers} onFinished={refresh} /></div>}</div>
+    <BulkPriceActions rows={selectedRows} onFinished={refresh} />
     <p role="status" className="text-xs text-white/65">{busy ? progress : "Lista moze pochodzic z pamieci (do 5 minut). Odswiez pobiera aktualne stany."} Operacje zawsze sprawdzaja stany na portalach ponownie.</p>
     {(error || filterError) && <p role="alert" className="text-xs text-amber-200">{error || filterError}</p>}
     {snapshot.errors.map(message => <p role="status" className="text-xs text-amber-200" key={message}>{message} Nie uznajemy bledu za pusta liste.</p>)}

@@ -99,9 +99,9 @@
         });
         return paragraphs.join("\n").replace(/\b[A-HJ-NPR-Z0-9]{17}\b/gi, "[VIN pominiety]").slice(0, 2500);
       }
-      async function loadStyle(force = false, externalSignal) {
+      async function loadStyle(force = false, externalSignal, requestedCategory) {
         if (!connected()||!memory.useStyle&&!force) return [];
-        const categoryId=category();
+        const categoryId=requestedCategory === undefined ? category() : requestedCategory;
         if(!/^\d{1,30}$/.test(categoryId)||loading)return [];
         loading = true; refresh();
         try {
@@ -120,7 +120,7 @@
             if (description.trim()) examples.push({ id: offer.id, categoryId, title: text(offer.name, 200).replace(/\b[A-HJ-NPR-Z0-9]{17}\b/gi,"[VIN pominiety]"), description });
           }
           // Save only complete reads; a failed refresh must not replace an existing style.
-          memory.styles=[...memory.styles.filter(group=>group.categoryId!==categoryId),{categoryId,examples}].slice(-20);save();return category()===categoryId?examples:[];
+          memory.styles=[...memory.styles.filter(group=>group.categoryId!==categoryId),{categoryId,examples}].slice(-20);save();return requestedCategory !== undefined || category()===categoryId?examples:[];
         } catch {
           notify("Nie odczytano wzorcow z Allegro. AI uzyje ustalen i biezacego opisu; nie uzyje niezweryfikowanych wzorcow.", true);
           return [];

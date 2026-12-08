@@ -224,6 +224,8 @@ try {
   assert.equal(await layoutPage.locator("#betaReadLabel").count(),0,"OCR has no second visible action");
   assert.equal(await layoutPage.locator("#betaSuggest").textContent(),"Wype\u0142nij AI");
   await layoutPage.locator("#betaSuggest").click();
+  assert.equal(await layoutPage.locator("#betaAIDialog").evaluate(node=>node.open),false,"AI does not automatically open explanations");
+  await layoutPage.locator("#betaOpenAI").click();
   await layoutPage.locator("#betaLabelResult").waitFor({state:"visible"});
   await layoutPage.waitForFunction(()=>!document.getElementById("betaSuggest").disabled);
   assert.equal(await layoutPage.locator("#partNumber").inputValue(),"KEEP-123","OCR never silently changes existing number");
@@ -239,6 +241,7 @@ try {
   assert.equal(await layoutPage.locator("#partNumber").inputValue(),"DV4T-15K866-BJ");
   assert.equal(await layoutPage.evaluate(()=>state.localPhotosByName.get(previewPhotoName).file.size),originalImage,"OCR leaves original image intact");
   assert.ok(await layoutPage.evaluate(()=>state.products.find(p=>p.id===activeProductId).betaLabelOCR.photoName));
+  await layoutPage.locator('#betaAIDialog [data-beta-close]').click();
   await layoutPage.locator("#betaComment").fill("");
   await layoutPage.evaluate(()=>{partNumber.value="";BetaWorkflow.refresh();});
   const cachedOCR=requests.filter(item=>item.path==="/api/beta/ocr").length;
@@ -366,7 +369,7 @@ try {
   await page.getByText(/Przepisano nagranie/).waitFor();
   aiFailure = true;
   await page.locator("#betaSuggest").click();
-  await page.locator("#betaStatus").filter({ hasText: "invalid_api_key" }).waitFor();
+  await page.locator("#betaStatusDetails").filter({ hasText: "invalid_api_key" }).waitFor();
   assert.equal(await page.locator("#partNumber").inputValue(), "", "Provider failure displays safe diagnostics without editing fields");
   assert.equal(await page.locator("#betaComment").inputValue(), "Pompa ABS 1234567 cena 200 zl, regal B3.");
   aiFailure = false;

@@ -44,6 +44,7 @@
   const aiContent = ai.querySelector(".beta-dialog-content");
   const sessionContent = sessions.querySelector(".beta-dialog-content");
   aiContent.append(document.querySelector(".beta-workflow"), document.querySelector(".beta-qr-tools"));
+  aiContent.append(el("betaLabelResult"));
   document.querySelector(".beta-workflow").hidden = false;
   el("betaAIDetails").open = true;
   sessionContent.innerHTML = '<div class="beta-session-tabs" role="tablist" aria-label="Obsluga sesji"><button id="betaSessionsPhone" type="button" role="tab" aria-controls="betaPhonePane" aria-selected="true">Z telefonu</button><button id="betaSessionsCurrent" type="button" role="tab" aria-controls="betaCurrentPane" aria-selected="false">Biezaca praca</button></div><section id="betaPhonePane" role="tabpanel" aria-labelledby="betaSessionsPhone"></section><section id="betaCurrentPane" role="tabpanel" aria-labelledby="betaSessionsCurrent" hidden></section>';
@@ -140,7 +141,7 @@
     for (const other of [ai, sessions]) if (other !== node && other.open) other.close();
     if (!node.open) node.showModal();
   }
-  el("betaOpenAI").onclick = () => open(ai);
+  el("betaOpenAI").onclick = () => { open(ai); document.dispatchEvent(new Event("wystawiacz-ai-details-open")); };
   document.addEventListener("wystawiacz-ai-options",()=>open(ai));
   el("betaOpenSessions").onclick = () => { open(sessions); selectTab(true); };
   el("betaModeApp").onclick = () => { open(sessions); selectTab(true); };

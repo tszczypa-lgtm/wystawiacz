@@ -19,7 +19,9 @@
     if (url.origin === location.origin) {
       if (window.BetaRelease && url.pathname.startsWith("/api/beta/")) {
         url.pathname = url.pathname.replace("/api/beta/", "/api/listing-tools/");
-        return network(new Request(url, request));
+        if (!(input instanceof Request)) return network(url, options);
+        // Keep a buffered body: forwarding Request.body creates an HTTP/2-only streaming POST.
+        return network(url, { method: request.method, headers: request.headers, signal: request.signal, credentials: request.credentials, mode: request.mode, cache: request.cache, redirect: request.redirect, body: ["GET", "HEAD"].includes(request.method) ? undefined : await request.arrayBuffer() });
       }
       if (url.pathname === "/api/workspace/preferences") {
         if (!valid) return Response.json({ message: "Otworz bete przez panel." }, { status: 403 });

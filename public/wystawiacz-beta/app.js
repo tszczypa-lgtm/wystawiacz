@@ -128,7 +128,7 @@ let allegroManufacturerOptions = [];
 const selectedProductIds = new Set();
 const afterProductInputs = [...document.querySelectorAll('input[name="afterProduct"]')];
 let afterProductMode = "clear";
-try { if (window.BetaStorage.getItem("wystawiacz-after-product") === "keep") afterProductMode = "keep"; } catch {}
+try { const saved = window.BetaStorage.getItem("wystawiacz-after-product"); if (["keep", "next"].includes(saved)) afterProductMode = saved; } catch {}
 for (const input of afterProductInputs) {
   input.checked = input.value === afterProductMode;
   input.addEventListener("change", () => {
@@ -539,7 +539,7 @@ async function publishCurrentTarget(target) {
   addButton.disabled = true;
   for(const id of ["publishOvokoCurrentButton","publishBothCurrentButton"])if(document.getElementById(id))document.getElementById(id).disabled=true;
   try {
-    const product = addCurrentProductToList();
+    const product = addCurrentProductToList(false);
     if (product) await publishProduct(product.id,target);
   } finally {
     publishCurrentButton.disabled = false;
@@ -548,7 +548,7 @@ async function publishCurrentTarget(target) {
   }
 }
 
-function addCurrentProductToList() {
+function addCurrentProductToList(finishEntry = true) {
   const published=state.products.find(item=>item.id===activeProductId);
   if(window.PublishedForm?.isPublished(published)){void window.PublishedForm.save(published);return;}
   if(activeProductId&&state.products.find(item=>item.id===activeProductId)?.ovokoNativeStarted){showToast("Rozpoczety szkic Ovoko ma zapisane dane. Sprawdz wynik lub ponow Ovoko.");return;}
@@ -637,7 +637,8 @@ function addCurrentProductToList() {
     showToast("Produkt dodany do listy.");
   }
 
-  finishProductEntry();
+  if (finishEntry) finishProductEntry(product.id);
+  else { activeProductId = product.id; addButton.textContent = "Zapisz zmiany"; }
   renderProducts();
   return product;
 }
@@ -887,8 +888,12 @@ function removeProductsFromList(ids) {
   return true;
 }
 
-function finishProductEntry() {
-  if (afterProductMode === "keep") {
+function finishProductEntry(productId = activeProductId) {
+  if (afterProductMode === "next") {
+    const index = state.products.findIndex(product => product.id === productId), next = index >= 0 ? state.products[index + 1] : null;
+    if (next) editProduct(next.id);
+    else { resetForm(); showToast("To byla ostatnia oferta na liscie. Otworzono czysty formularz."); }
+  } else if (afterProductMode === "keep") {
     activeProductId = "";
     state.appendedPartNumber = partNumber.value.trim() || state.appendedPartNumber;
     partNumber.value = "";
@@ -2132,6 +2137,12 @@ function openSearch(baseUrl, query) {
 }
 
 const publishingProducts = new Set();
+function finishPublishedProduct(product, target) {
+  if (activeProductId !== product.id || batchPublishing) return;
+  const channel = target || product.ovokoListing?.target || (product.ovokoListing?.enabled ? "both" : "allegro");
+  const complete = channel === "ovoko" ? product.ovokoResult?.done : channel === "both" ? product.allegroOfferId && product.ovokoResult?.done : product.allegroOfferId;
+  if (complete) finishProductEntry(product.id);
+}
 async function publishProduct(id, target) {
   if (publishingProducts.has(id)) return;
   if (activeProductId === id) saveActiveProductDraft();
@@ -2147,14 +2158,14 @@ async function publishProduct(id, target) {
     if(!product.title||!Number.isInteger(product.stock)||product.stock<1){showToast("Uzupelnij tytul i sztuki.");return;}
     if(!product.ovokoNativeSource&&(!product.photoNames?.length||product.photoNames.some(name=>!state.localPhotosByName.has(name)))){showToast("Wskaz zdjecia czesci.");return;}
     publishingProducts.add(id);
-    try{await window.ListingOvoko.publishNative(product,renderProducts);}finally{publishingProducts.delete(id);renderProducts();}
+    try{await window.ListingOvoko.publishNative(product,renderProducts);}finally{publishingProducts.delete(id);renderProducts();finishPublishedProduct(product,target);}
     return;
   }
   if (product.allegroOfferId || product.publishStatus === "WYSTAWIONO") {
     if (product.allegroOfferId && product.ovokoListing?.enabled && !product.ovokoResult?.done) {
       publishingProducts.add(id);
       try { await window.ListingOvoko.publish(product, renderProducts); }
-      finally { publishingProducts.delete(id); renderProducts(); document.dispatchEvent(new Event("wystawiacz-session-change")); }
+      finally { publishingProducts.delete(id); renderProducts(); finishPublishedProduct(product,target); document.dispatchEvent(new Event("wystawiacz-session-change")); }
       return;
     }
     showToast("Ta aukcja jest juz wystawiona. Nie wysylamy jej ponownie.");
@@ -2222,6 +2233,7 @@ async function publishProduct(id, target) {
   } finally {
     publishingProducts.delete(id);
     renderProducts();
+    finishPublishedProduct(product,target);
     document.dispatchEvent(new Event("wystawiacz-session-change"));
   }
 }

@@ -12,7 +12,14 @@
       const priceHeading = document.createElement("strong"); priceHeading.textContent = "Juz wystawione na Allegro";
       const edit = document.createElement("button"); edit.type = "button"; edit.textContent = "Otworz Asortyment Allegro"; edit.disabled = true;
       const reload = document.createElement("button"); reload.type = "button"; reload.textContent = "Odswiez";
-      prices.append(priceHeading, message, edit, reload);
+      const inventory = document.createElement("button"); inventory.type = "button"; inventory.textContent = "Otworz asortyment w Wystawiaczu";
+      const updateShortcut = () => { const number = numberInput.value.trim(); inventory.disabled = !number || number.length > 100; };
+      inventory.onclick = () => {
+        const number = numberInput.value.trim();
+        if (!number || number.length > 100) return;
+        window.open(`/panel/inventory?query=${encodeURIComponent(number)}`, "_blank", "noopener,noreferrer");
+      };
+      prices.append(priceHeading, message, inventory, edit, reload);
       edit.onclick = () => {
         const number = numberInput.value.trim();
         if (!number || number !== matchedNumber) return;
@@ -44,6 +51,7 @@
       }
       const key = value => String(value).toUpperCase().replace(/[^A-Z0-9]/g, "");
       function refresh(force = false) {
+        updateShortcut();
         const query = `${connected()}:${numberInput.value.trim()}`;
         if (!force && query === lastQuery) return;
         lastQuery = query;
@@ -88,7 +96,7 @@
       numberInput.addEventListener("input", () => refresh());
       reload.onclick = () => refresh(true);
       refresh();
-      return { refresh, clear() { generation++; lastQuery = ""; matchedNumber = ""; edit.disabled = true; message.textContent = "Wpisz numer czesci."; clearTimeout(timer); panel.replaceChildren(); panel.open = false; panel.classList.add("hidden"); } };
+      return { refresh, clear() { generation++; lastQuery = ""; matchedNumber = ""; edit.disabled = true; updateShortcut(); message.textContent = "Wpisz numer czesci."; clearTimeout(timer); panel.replaceChildren(); panel.open = false; panel.classList.add("hidden"); } };
     }
   };
 })();

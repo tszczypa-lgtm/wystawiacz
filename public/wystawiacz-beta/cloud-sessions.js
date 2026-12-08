@@ -21,7 +21,7 @@ window.CloudSessions = {
       const response = await fetch(`/api/workspace${path}`, { method, cache: "no-store", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: payload ? JSON.stringify(payload) : undefined, signal: AbortSignal.timeout(25000) });
       if (response.status === 404 && method === "GET") return null;
       const data = await response.json();
-      if (response.status === 409) throw Error("Sesja zmienila sie na drugim komputerze. Nie nadpisano zmian; otworz najnowsza z konta.");
+      if (response.status === 409) throw Object.assign(Error("Sesja zmienila sie na drugim komputerze. Nie nadpisano zmian; otworz najnowsza z konta."), { status: 409 });
       if (!response.ok) throw Error(data.message || "Nie odczytano zapisu z konta.");
       return data;
     }
@@ -38,24 +38,36 @@ window.CloudSessions = {
       finally { saving = false; }
     }
     window.addEventListener("beforeunload", event => { if (saving || queued || unsynced) { event.preventDefault(); event.returnValue = ""; } });
-    window.addEventListener("online", () => { if (unsynced) { shared.reset(); void save(); } });
+    window.addEventListener("online", () => { void save(); });
+    const refresh = () => { if (!document.hidden) return save(); };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    setInterval(refresh, 15000);
     window.BetaShared = {
-      connect() { connected = true; void save(); }, save,
+      connect() { connected = true; void save(); }, save, refresh,
       async loadPhone(id) {
         try {
+        const local = JSON.parse(JSON.stringify(window.BetaSession.snapshot()));
         const remote = await shared.phone(id);
         if (!remote) return;
-        const local = window.BetaSession.snapshot();
-        for (const product of remote.products) {
+        let ordinaryConflict = false;
+        const products = remote.products.map(product => {
           const current = local.products.find(value => value.id === product.id);
-          if (current && !window.SharedListingSessions.placeholder(current) && window.SharedListingSessions.content({products:[current]}) !== window.SharedListingSessions.content({products:[product]})) throw Error("Ta sesja ma inne rozpoznane dane na koncie. Nie nadpisano Twojej pracy. Zapisz JSON i otworz wspolna wersje przez Otworz z konta.");
-        }
-        window.BetaWorkflow.applyShared(window.SessionSafety.validate(remote));
+          if (!current || window.SharedListingSessions.placeholder(current)) return product;
+          if (window.SharedListingSessions.ordinaryContent({products:[current]}) !== window.SharedListingSessions.ordinaryContent({products:[product]})) {
+            ordinaryConflict = true;
+            return window.SharedListingSessions.receipts({products:[current]}, {products:[product]}).products[0];
+          }
+          return window.SharedListingSessions.merge({products:[current]}, {products:[current]}, {products:[product]}).products[0];
+        });
+        const vehicles = [...local.vehicles, ...(remote.vehicles || []).filter(vehicle => !local.vehicles.some(value => value.id === vehicle.id))];
+        await window.BetaWorkflow.applyShared(window.SessionSafety.validate({...remote, products, vehicles}), {...local, products:local.products.filter(product => remote.products.some(value => value.id === product.id))});
+        if (ordinaryConflict) throw Error("Ta sesja ma inne rozpoznane dane na koncie. Odczytano potwierdzenia publikacji, ale nie nadpisano Twoich pol. Zapisz JSON i otworz wspolna wersje przez Otworz z konta.");
         notify("Wczytano rozpoznanie AI z konta. Nie trzeba analizowac ponownie.");
         } catch (error) { shared.block(); notify(error.message, true); throw error; }
       }
     };
-    buttons[0].onclick = () => { if (!window.BetaWorkflow?.cloudReady()) { notify("Najpierw przywroc lokalna liste i zakoncz przetwarzanie.", true); return; } shared.reset(); void save(); };
+    buttons[0].onclick = () => { if (!window.BetaWorkflow?.cloudReady()) { notify("Najpierw przywroc lokalna liste i zakoncz przetwarzanie.", true); return; } shared.retry(); void save(); };
     buttons[1].onclick = async () => {
       if (saving || !window.BetaWorkflow?.cloudReady()) { notify("Najpierw przywroc lokalna liste i zakoncz przetwarzanie.", true); return; }
       const dialog = document.createElement("dialog"), heading = document.createElement("h2"), list = document.createElement("div"), close = document.createElement("button");

@@ -16,6 +16,7 @@ const server=createServer(async(req,res)=>{
       const row={revision:data.revision+1,payload:data.payload};db.set(data.id,row);res.end(JSON.stringify({revision:row.revision}));return;
     }
     if(path==="/api/workspace/sessions"){res.end(JSON.stringify({sessions:[...db].map(([id,row])=>({id,name:row.payload.name,updated_at:new Date().toISOString()}))}));return;}
+    if(path.startsWith("/api/publication-status/")){res.end(JSON.stringify({id:path.split('/').at(-1),status:"ACTIVE",errors:[]}));return;}
     if(path.endsWith("/status")){res.end(JSON.stringify({aiEnabled:false,publishing:false}));return;}
     if(path.includes("suggest")||path.includes("label"))ai++;
     if(path.endsWith("/health")){res.end(JSON.stringify({connected:false}));return;}
@@ -52,6 +53,19 @@ try{
   await second.evaluate(async({phone,part})=>{await BetaWorkflow.importCapture(phone,[{id:part,comment:"Modul",photoNames:[],expectedPhotos:["part.jpg"]}]);},{phone,part});
   const loaded=await second.evaluate(()=>state.products[0]);
   assert.equal(loaded.enteredPartNumber,"9819855580");assert.equal(loaded.title,"MODUL BSI");assert.equal(loaded.allegroOfferId,"123456");assert.equal(loaded.betaPhotoCodes["label.jpg"].excluded,true);assert.equal(loaded.parameterValues.oem.values[0],"9819855580");assert.ok(loaded.descriptionText.startsWith("**{{CZESC}}**"));
+  await second.evaluate(async()=>{
+    Object.assign(state.products[0],{allegroPublicationStatus:"ACTIVE",allegroStatusCheckedAt:Date.now(),ovokoResult:{done:true,partId:"234567",partIds:["234567"]},ovokoStatus:"Ovoko: wystawiono / ID 234567"});
+    renderProducts();await BetaWorkflow.save();await BetaShared.save();
+  });
+  await second.waitForFunction(()=>document.querySelector('#sharedListingStatus')?.textContent.startsWith('Zapisano na koncie'));
+  await first.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await first.waitForFunction(()=>state.products[0]?.ovokoResult?.partId==="234567");
+  assert.equal(await first.locator('[data-portal="Ovoko"]').first().textContent(),"Wystawiona","Owner sees colleague's publication without re-analysis");
+  await first.evaluate(()=>BetaWorkflow.save());
+  await first.reload();await first.waitForFunction(()=>window.BetaWorkflow&&document.querySelector('#betaStorageStatus')?.textContent);
+  if(!await first.evaluate(()=>BetaWorkflow.cloudReady()))await first.evaluate(()=>document.querySelector('#betaRestore').onclick());
+  await first.waitForFunction(()=>BetaWorkflow.cloudReady()&&state.products[0]?.ovokoResult?.done);
+  assert.equal(await first.evaluate(()=>state.products[0].ovokoResult.partId),"234567","Shared publication survives owner reload");
   if(!await second.locator('#betaSessionsDialog').evaluate(node=>node.open)) await second.locator('#betaOpenSessions').click();
   await second.getByRole('button',{name:'Otworz z konta',exact:true}).click();await second.getByRole('dialog').getByRole('button',{name:/telefon/}).click();
   await second.locator('dialog').filter({has:second.getByRole('heading',{name:'Wspolne sesje na koncie',exact:true})}).waitFor({state:'detached'});
@@ -60,7 +74,14 @@ try{
   const row=[...db.values()][0];row.revision++;row.payload.products[0].price="100";
   await second.evaluate(async()=>{state.products[0].price="999";await BetaWorkflow.save();});
   await second.getByText(/Nie zsynchronizowano:.*drugim komputerze/).waitFor({state:'attached'});
-  assert.ok(conflicts>0);assert.equal([...db.values()][0].payload.products[0].price,"100");assert.equal(ai,0,"No AI re-analysis or billing");assert.deepEqual(errors,[]);
-  console.log("PASS: two isolated browsers, automatic phone hydration, OEM/description/parameters/exclusions/publication IDs, shared session chooser, conflict protection, zero AI requests.");
+  assert.equal([...db.values()][0].payload.products[0].price,"100");
+  const conflicted=[...db.values()][0];conflicted.revision++;Object.assign(conflicted.payload.products[0],{allegroPublicationStatus:"ENDED",allegroStatusCheckedAt:Date.now()+1000});
+  await second.evaluate(()=>BetaShared.refresh());
+  await second.waitForFunction(()=>state.products[0].allegroPublicationStatus==="ENDED");
+  assert.equal(await second.evaluate(()=>state.products[0].price),"999","Receipt-only refresh preserves conflicting local price");
+  assert.equal([...db.values()][0].payload.products[0].price,"100");
+  assert.match(await second.locator('#sharedListingStatus').textContent(),/Konflikt pol/);
+  assert.equal(ai,0,"No AI re-analysis or billing");assert.deepEqual(errors,[]);
+  console.log("PASS: two isolated browsers, phone hydration, colleague publication on focus + owner reload, shared session chooser, conflict-safe read-only receipts, zero AI requests.");
 }catch(error){for(const context of contexts){for(const page of context.pages())console.error(await page.evaluate(()=>({status:document.querySelector('#betaStorageStatus')?.textContent,cloud:document.querySelector('#sharedListingStatus')?.textContent,ready:window.BetaWorkflow?.cloudReady(),shared:Boolean(window.BetaShared)})).catch(()=>null));}console.error(errors);throw error;}
 finally{for(const context of contexts)await context.close();await new Promise(resolve=>server.close(resolve));}

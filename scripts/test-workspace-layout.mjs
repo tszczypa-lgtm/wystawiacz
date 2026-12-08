@@ -253,7 +253,7 @@ try {
   await page.locator("#publishCurrentButton").click();
   await page.waitForFunction(() => window.sentOffers.length === 1);
   assert.equal(await page.locator("#publishCurrentButton").isDisabled(), true);
-  assert.equal(await page.locator("#marketedBeforeGpsrInput").isChecked(), true, "A fresh form resets the pre-GPSR checkbox to checked");
+  assert.equal(await page.locator("#marketedBeforeGpsrInput").isChecked(), false, "Keep the current form until publication succeeds");
   await page.evaluate(() => document.getElementById("publishCurrentButton").click());
   assert.equal(await page.evaluate(() => state.products.length), 1, "Direct publication adds exactly one product");
   const directOffer = await page.evaluate(() => window.sentOffers[0]);
@@ -266,6 +266,7 @@ try {
   assert.ok(directOffer.description.sections[0].items[1].content.includes("Wlasny opis produktu"));
   await page.evaluate(() => window.finishPublishing());
   await page.waitForFunction(() => state.products[0].publishStatus === "WYSTAWIONO");
+  assert.equal(await page.locator("#marketedBeforeGpsrInput").isChecked(), true, "After success a fresh form resets the pre-GPSR checkbox to checked");
   await page.locator("[data-edit-allegro-id]").click();
   assert.equal(await page.locator("#stockUnitInput").inputValue(), "UNIT", "Published offer never reopens in the local form");
   assert.equal(await page.evaluate(() => window.searchWindows.at(-1)[0]), "https://allegro.pl/offer/12345678901/edit");
@@ -349,6 +350,24 @@ try {
   });
   assert.deepEqual(generated.results,["PRZYCISK VW Golf VII X9","PRZYCISK VW Golf VII X9 1","PRZYCISK VW Golf VII X9 2"]);
   assert.equal(generated.unchanged,generated.results[1],"Editing a saved auction does not renumber it");
+  await page.evaluate(async () => {
+    const base = getFormProduct("next-one");
+    state.products = [{ ...base, id: "next-one", title: "Pierwsza czesc", stock: 1 }, { ...base, id: "next-two", title: "Druga czesc", stock: 1 }];
+    state.allegroConnected = true;
+    editProduct("next-one");
+    document.querySelector('input[name="afterProduct"][value="next"]').click();
+    validateProductBeforePublish = () => ""; getPublishLocation = () => ({});
+    loadCategoryParameterDefinitions = async () => []; validateListingParameters = () => "";
+    uploadProductImages = async () => []; buildAllegroOfferPayload = () => ({});
+    window.ListingOvoko.preflight = async () => {};
+    apiRequest = async () => ({ id: "33333333333", publication: { status: "ACTIVE" } });
+    await publishCurrentTarget("allegro");
+  });
+  assert.equal(await page.evaluate(() => activeProductId), "next-two", "Real publish flow opens next saved offer after success");
+  assert.equal(await page.locator("#titleInput").inputValue(), "Druga czesc");
+  assert.equal(await page.evaluate(() => state.products[0].allegroOfferId), "33333333333");
+  await page.reload();
+  assert.equal(await page.locator('input[name="afterProduct"][value="next"]').isChecked(), true, "Next-offer preference survives reload");
   assert.deepEqual(errors, []);
   console.log("Workspace: actual app scripts, modal add/edit/cancel, selected model/title, photo order/rotation/main, session save/load and responsive layout passed. No live API calls.");
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }

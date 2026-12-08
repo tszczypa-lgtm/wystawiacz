@@ -94,6 +94,17 @@ try {
   assert.equal(assortment.searchParams.get("sellingMode.format"), "BUY_NOW");
   assert.equal(assortment.searchParams.get("context.marketplace"), "allegro-pl");
   assert.equal(await page.locator("#priceInput").inputValue(), "");
+  const internalInventory = page.getByRole("button", { name: "Otworz asortyment w Wystawiaczu", exact: true });
+  await internalInventory.click();
+  opened = await page.evaluate(() => opened);
+  assert.equal(opened.at(-1)[0], "/panel/inventory?query=1234567");
+  assert.equal(opened.at(-1)[2], "noopener,noreferrer");
+  await page.locator("#partNumber").fill("5Q0 959-801 B");
+  await internalInventory.click();
+  opened = await page.evaluate(() => opened);
+  assert.equal(new URL(opened.at(-1)[0], "https://workspace.test").searchParams.get("query"), "5Q0 959-801 B");
+  await page.locator("#partNumber").fill("");
+  assert.ok(await internalInventory.isDisabled());
   assert.ok((await page.evaluate(() => reads)).every(path => path.startsWith("/api/own-offers?number=")));
   await page.locator("#partNumber").fill("7654321");
   assert.ok(await page.getByRole("button", { name: "Otworz Asortyment Allegro", exact: true }).isDisabled());
@@ -121,5 +132,5 @@ try {
   await page.setViewportSize({ width: 700, height: 900 });
   assert.notEqual(await page.locator(".list-section").evaluate(el => getComputedStyle(el).position), "fixed");
   assert.deepEqual(errors, []);
-  console.log("Auction workspace: ten-row scroll, numbering, saved left/bottom layout, search buttons, own exact-number prices and external-only edit links passed. Mocked own-offer reads; no live Allegro writes.");
+  console.log("Auction workspace: compact list, search buttons, exact-number prices, external Allegro link and combined inventory shortcut passed. Mocked reads; no live portal writes.");
 } finally { await browser.close(); }
