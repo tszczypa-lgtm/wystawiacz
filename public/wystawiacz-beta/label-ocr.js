@@ -80,7 +80,9 @@
         numbers.get(key).push(evidence(item,read));
       }
     }
-    return {numbers:[...numbers.entries()].sort((a,b)=>compare(a[0],b[0])).map(([,items])=>summarize(items)),warnings:[...new Set(warnings)],photos:reads.map(read=>({photoName:read.name,fingerprint:read.fingerprint,lines:read.data.lines||[],numbers:read.data.numbers,codes:read.data.codes||[],warnings:read.data.warnings||[],model:read.data.model,tier:read.data.tier}))};
+    const priority=item=>item.legibility!=="clear"?3:item.kind==="oem"?0:item.kind==="supplier"?1:2;
+    const ordered=[...numbers.values()].map(summarize).sort((a,b)=>priority(a)-priority(b)||compare(compact(a.number),compact(b.number)));
+    return {numbers:ordered,warnings:[...new Set(warnings)],photos:reads.map(read=>({photoName:read.name,fingerprint:read.fingerprint,lines:read.data.lines||[],numbers:read.data.numbers,codes:read.data.codes||[],warnings:read.data.warnings||[],model:read.data.model,tier:read.data.tier}))};
   }
   function show(container, data, context) {
     container.replaceChildren(); container.hidden = false;

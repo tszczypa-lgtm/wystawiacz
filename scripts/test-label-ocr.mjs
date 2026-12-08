@@ -66,6 +66,8 @@ assert.equal(pick([photo('two-labels.jpg',['S/N: 900002; OEM: 900003'],[number('
 const variants=[photo('oem.jpg',['OEM: 90 0002'],[number('90 0002')]),photo('unknown.jpg',['900002'],[number('900002','unknown')])];
 assert.equal(combine(variants).numbers.length,1);assert.equal(pick(variants).number,'90 0002');
 const before=JSON.stringify(repeated),data=combine(repeated),dataBefore=JSON.stringify(data);
+const ordered=combine([photo('order.jpg',['900001','900002'],[number('900001','unknown','uncertain'),number('900002','oem','clear',1)])]);
+assert.equal(ordered.numbers[0].number,'900002','Clear OEM appears before uncertain candidates in the manual chooser');
 assert.equal(chooseOEM(data,'MANUAL-123'),null,'Manual entries must never be replaced by automatic selection');
 chooseOEM(data);assert.equal(JSON.stringify(data),dataBefore);assert.equal(JSON.stringify(repeated),before,'Ranking does not mutate cached or manual data');
 console.log('PASS label OCR: multiple clear OEM candidates, deterministic provenance/frequency ties, OEM+unknown recovery, per-photo evidence, supplier/serial veto, uncertain review-only, duplicate fingerprints and manual-number protection. No network calls.');
