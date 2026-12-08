@@ -99,4 +99,17 @@ for (const guard of [{allegroOfferId:"123"}, {ovokoResult:{done:true}}, {ovokoNa
   assert.equal(product.parameterValues.color, "red");
   assert.deepEqual(shared, {}, "Do not mutate parameter objects shared with baseline or other products");
 }
-console.log("BackgroundAI tests passed");
+for(const title of ['Czesc 1 5Q0 907 338 E','CZĘŚĆ 11 5Q0907338E','5Q0-907-338-E']){
+  const product={...base(),title,enteredPartNumber:'5Q0907338E'};
+  const result=safeApply(product,clone(product),{title:'STEROWNIK REFLEKTOROW',description:'Opis z AI'},options);
+  assert.equal(product.title,'STEROWNIK REFLEKTOROW',`Replace automatic placeholder/OEM title: ${title}`);
+  assert.ok(result.appliedKeys.includes('title'));
+}
+{
+  const product={...base(),title:'Czesc 1 5Q0907338E recznie',enteredPartNumber:'5Q0907338E'};
+  const result=safeApply(product,clone(product),{title:'AI',description:'Opis z AI'},options);
+  assert.equal(product.title,'Czesc 1 5Q0907338E recznie');
+  assert.ok(result.skippedKeys.includes('title'));
+  assert.ok(result.appliedKeys.includes('descriptionText'));
+}
+console.log("BackgroundAI tests passed (including OEM placeholders, Polish titles and manual-title protection)");

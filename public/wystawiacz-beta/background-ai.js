@@ -5,6 +5,16 @@
   const text = value => typeof value === "string" ? value.trim() : "";
   const copy = value => JSON.parse(JSON.stringify(value));
   const normalize = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const compact = value => normalize(value).replace(/[^a-z0-9]/g, "");
+  function generatedTitle(product) {
+    const title=text(product?.title), number=compact(product?.enteredPartNumber);
+    if(!title)return true;
+    const numbered=/^(?:czesc|aukcja|produkt)\s*#?\s*\d+(?:\s+(.*))?$/i.exec(normalize(title));
+    if(numbered&&(!numbered[1]||number&&compact(numbered[1])===number))return true;
+    if(number&&compact(title)===number)return true;
+    const previous=text(product?.betaAIApplied?.title);
+    return !!previous&&(normalize(previous)===normalize(title)||number&&compact(title)===compact(previous)+number);
+  }
   const initialDescription = "{{TYTUL}}\n\nCzesc uzywana. Stan do sprawdzenia.\n\n{{AUTO}}";
   const layout = (body, vehicle) => {
     let value = vehicle ? body : body.replace(/\*\*\{\{AUTO\}\}\*\*|\{\{AUTO\}\}/g, "").trim();
@@ -32,8 +42,7 @@
     }
     const previous = product.betaAIApplied || {};
     const title = text(values.title) || [text(values.partName), text(values.side)].filter(Boolean).join(" ");
-    const aiTitle = !empty(previous.title) && previous.title === product.title;
-    if (apply("title", title, /^Czesc \d+$/i.test(product.title || "") || aiTitle)) product.betaAIApplied = {...product.betaAIApplied, title};
+    if (apply("title", title, generatedTitle(product))) product.betaAIApplied = {...product.betaAIApplied, title};
     if (apply("enteredPartNumber", text(values.partNumber))) product.betaAIApplied = {...product.betaAIApplied, number:product.enteredPartNumber};
     const price = String(values.pricePLN ?? "").trim().replace(",", ".");
     apply("price", price, false, /^\d+(?:\.\d{1,2})?$/.test(price) && Number(price) > 0);
@@ -72,5 +81,5 @@
     }
     return result;
   }
-  globalThis.BackgroundAI = { safeApply };
+  globalThis.BackgroundAI = { safeApply, generatedTitle };
 })();

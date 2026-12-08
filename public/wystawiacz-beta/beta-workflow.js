@@ -510,7 +510,7 @@
     if(inputsChanged){product.betaAIResult="AI: dane zmienione - uruchom ponownie.";product.betaAIDetail="Zmieniono komentarz, numer lub zdjecia w trakcie analizy. Nie zastosowano nieaktualnego wyniku.";return;}
     product.betaAIProposal=data.proposal;product.betaAIProposalComment=product.betaComment;product.betaAIEvidence=data.proposal.evidence||[];product.betaAIModel=data.model||"";
     const editingHere=activeProductId===job.id&&document.activeElement?.matches("input,textarea,select,[contenteditable=true]");
-    let applied=[];
+    let applied=[],currentFormUpdated=false,ovokoCategoryWarning='';
     if(job.fill && !editingHere){
       const categories=job.categories.map(category=>({...category,parameters:category.id===payload.context.categoryId?job.parameters:[]}));
       const result=window.BackgroundAI.safeApply(product,job.baseline,data.proposal,{categories,vehicles:job.vehicles,parameterCategoryId:payload.context.categoryId,parameters:job.parameters,isCatalogNumberParameter,buildDescription:window.BetaMemory.descriptionLayout});
@@ -523,11 +523,18 @@
       for(const definition of job.parameters){const name=normalizeText(definition.name);if(!isCatalogNumberParameter(name))continue;const value=isOriginalCatalogNumberParameter(name)?product.enteredPartNumber||"":window.CatalogNumberOptions.value(product.enteredPartNumber||"",product.title||"");if(value!==null)product.parameterValues={...product.parameterValues,[definition.id]:value};}
       window.CatalogNumberOptions?.capture(product,job.parameters);
       product.description=buildProductDescriptionForPublish(product,[]);
+      if(applied.length&&activeProductId===job.id){originalEdit(job.id);sync();currentFormUpdated=true;}
+      if(window.ListingOvoko?.suggestCategory){
+        const categoryResult=await window.ListingOvoko.suggestCategory(product,{expectedTitle:product.title,signal:controller.signal});
+        if(categoryResult.applied)applied.push('ovokoCategoryId');
+        else if(categoryResult.reason==='error'||categoryResult.reason==='no-match')ovokoCategoryWarning='Nie potwierdzono kategorii Ovoko. Wybierz ja recznie lub ponow dopasowanie.';
+      }
     }
     product.betaAIResult=applied.length?"AI: uzupelniono pola - sprawdz wynik.":"AI: propozycje gotowe w Opcjach AI.";
-    product.betaAIDetail="Gotowe. Sprawdz numer, stan i propozycje w Opcjach AI. Niczego nie wystawiono.";
+    product.betaAIDetail="Gotowe. Sprawdz numer, stan i propozycje w Opcjach AI. Niczego nie wystawiono."+(ovokoCategoryWarning?' '+ovokoCategoryWarning:'');
+    if(ovokoCategoryWarning)product.betaAIResult='AI: uzupelniono pola; sprawdz kategorie Ovoko.';
     if(activeProductId===job.id){
-      if(applied.length){originalEdit(job.id);sync();}
+      if(applied.length&&!currentFormUpdated&&!document.activeElement?.matches('input,textarea,select,[contenteditable=true]')){originalEdit(job.id);sync();}
       proposal={id:job.id,values:data.proposal};showProposal();status("AI: gotowe. Sprawdz wynik.");
     }
   }
@@ -621,7 +628,7 @@
   function proposalFields(values) {
     const name = [values.partName, values.side].filter(Boolean).join(" ");
     return [
-      { id: "title", label: "Tytul aukcji", value: values.title||name, current: titleInput.value, empty: !titleInput.value.trim() || /^Czesc \d+(?:\s|$)/i.test(titleInput.value) || current()?.betaAIApplied?.title===titleInput.value },
+      { id: "title", label: "Tytul aukcji", value: values.title||name, current: titleInput.value, empty: window.BackgroundAI.generatedTitle({...current(),title:titleInput.value,enteredPartNumber:partNumber.value}) },
       { id: "number", label: "Numer czesci", value: values.partNumber, current: partNumber.value, empty: !partNumber.value.trim() },
       { id: "price", label: "Twoja cena PLN", value: values.pricePLN, current: priceInput.value, empty: !priceInput.value.trim() },
       { id: "notes", label: "Opis czesci", value: values.description||values.conditionNotes, current: state.descriptionText, empty: !state.descriptionText.trim()||state.descriptionText.trim()==="{{TYTUL}}\n\nCzesc uzywana. Stan do sprawdzenia.\n\n{{AUTO}}"||current()?.betaAIApplied?.description===state.descriptionText },
