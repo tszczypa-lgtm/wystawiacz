@@ -12,6 +12,11 @@
     removeItem(key) { localStorage.removeItem(prefix + key); }
   };
   window.BetaOwner = valid ? owner : "";
+  if(window.BetaRelease)try{
+    const ref=JSON.parse(window.BetaStorage.getItem("active-session-ref")||"null");
+    const isId=value=>/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value||"");
+    if(ref&&isId(ref.id)&&(!ref.captureId||isId(ref.captureId))&&(!ref.workspaceId||isId(ref.workspaceId)))window.BetaActiveSession=ref;
+  }catch{}
   const network = window.fetch.bind(window);
   window.fetch = async function (input, options = {}) {
     const request = new Request(input instanceof Request ? input.clone() : new URL(input, location.href), options);
@@ -34,7 +39,7 @@
         }
       }
       const carLibrary=window.BetaRelease&&(request.method==="GET"&&["/api/workspace/vehicles","/api/workspace/vehicle-history"].includes(url.pathname)||request.method==="PUT"&&url.pathname==="/api/workspace/vehicles");
-      const sharedSessions=window.BetaRelease&&(url.pathname==="/api/workspace/tool-session"&&["GET","PUT"].includes(request.method)||url.pathname==="/api/workspace/sessions"&&request.method==="GET"&&url.searchParams.get("kind")==="tools");
+      const sharedSessions=window.BetaRelease&&(url.pathname==="/api/workspace/tool-session"&&["GET","PUT"].includes(request.method)||request.method==="GET"&&["/api/workspace/session","/api/workspace/versions","/api/workspace/unified-sessions"].includes(url.pathname)||url.pathname==="/api/workspace/sessions"&&request.method==="GET"&&url.searchParams.get("kind")==="tools");
       if (url.pathname.startsWith("/api/workspace/")&&!carLibrary&&!sharedSessions || (!window.BetaRelease && (url.pathname.startsWith("/api/allegro/")||url.pathname.startsWith("/api/ovoko/")) && request.method !== "GET")) {
         return Response.json({ message: "Beta: publikacja, zmiany Allegro i zapis w stabilnych sesjach sa zablokowane." }, { status: 403 });
       }

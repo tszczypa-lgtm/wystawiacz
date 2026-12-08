@@ -89,9 +89,10 @@ try {
   await page.locator("#betaSuggest").click(); await waitCalls(5);
   assert.equal(calls[4].path, "/api/beta/ocr");
   await page.locator("#previousProductButton").click();
-  release({ numbers:[{number:"9876543",kind:"oem",legibility:"clear"}],lines:["9876543"],codes:[],warnings:[] });
+  release({ numbers:[{number:"9876543",lineIndex:0,kind:"oem",legibility:"clear"},{number:"9876544",lineIndex:1,kind:"oem",legibility:"clear"},{number:"SUP1234",lineIndex:2,kind:"supplier",legibility:"clear"}],lines:["9876543","9876544","SUP1234"],codes:[],warnings:[] });
   await waitCalls(6); assert.equal(calls[5].body.context.current.partNumber,"9876543");
-  release(result("TRZECI MODUL", "9876543"));
+  assert.equal(await page.evaluate(()=>state.products[2].enteredPartNumber),"9876543","Several OEM candidates still fill the best clear number before enrichment finishes");
+  release(result("TRZECI MODUL", null));
   await page.waitForFunction(() => state.products[2].enteredPartNumber === "9876543");
   assert.equal(await page.evaluate(() => activeProductId), "two");
   assert.equal(await page.locator("#betaAIDialog").evaluate(node => node.open), false);
@@ -117,8 +118,48 @@ try {
   assert.equal(calls.length,8,"Cancellation drops waiting items without another paid request");
   assert.notEqual(await page.evaluate(()=>state.products[0].enteredPartNumber),"2222222");
   assert.match(await page.evaluate(()=>state.products[1].betaAIResult),/anulowano kolejke/);
+  const batchContext=await browser.newContext(),batchPage=await batchContext.newPage();batchPage.on('pageerror',error=>errors.push(error.message));
+  await batchPage.goto(`http://127.0.0.1:${server.address().port}/wystawiacz-beta/index.html#owner=00000000-0000-0000-0000-000000000001&release=1&mode=phone`);
+  await batchPage.waitForFunction(()=>window.BetaWorkflow?.canEdit());
+  await batchPage.evaluate(()=>{
+    for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
+    const base=getFormProduct('ready');state.products=[
+      {...base,id:'ready',title:'GOTOWA POMPA',price:'900',betaComment:'Gotowa',betaAIResult:'AI: uzupelniono pola - sprawdz wynik.',betaAIProposal:{title:'GOTOWA POMPA'},betaAIProposalComment:'Gotowa'},
+      {...base,id:'batch-two',title:'Czesc 2',price:'',betaComment:'Druga do analizy'},
+      {...base,id:'batch-three',title:'Czesc 3',price:'',betaComment:'Trzecia do analizy'}];
+    for(const product of state.products)selectedProductIds.add(product.id);
+    document.querySelector('#betaConsent').checked=true;editProduct('ready');
+  });
+  await batchPage.locator('#betaSuggestSelected').click();await waitCalls(9);
+  assert.equal(await batchPage.evaluate(()=>activeProductId),'ready','Selected analysis never navigates the editor');
+  assert.equal(await batchPage.evaluate(()=>BetaWorkflow.canEdit()),true);
+  assert.equal(await batchPage.locator('#publishCurrentButton').isDisabled(),false,'Already recognized item stays usable during selected analysis');
+  assert.equal(calls[8].body.comment,'Druga do analizy');
+  await batchPage.locator('#betaSuggestSelected').click();assert.equal(calls.length,9,'Clicking selected analysis again does not duplicate jobs');
+  release(result('DRUGA CZESC','2000001'));await waitCalls(10);assert.equal(calls[9].body.comment,'Trzecia do analizy');
+  release(result('TRZECIA CZESC','3000001'));
+  await batchPage.waitForFunction(()=>state.products[2].enteredPartNumber==='3000001'&&document.querySelector('#betaCancelAI').disabled);
+  assert.equal(await batchPage.evaluate(()=>activeProductId),'ready');assert.equal(await batchPage.locator('#priceInput').inputValue(),'900');
+  assert.equal(await batchPage.locator('#betaAIDialog').evaluate(dialog=>dialog.open),false);
+  await batchPage.evaluate(()=>{
+    const file=new File(['oem fixture'],'oem.jpg',{type:'image/jpeg'});
+    state.localPhotosByName.set('oem.jpg',{name:'oem.jpg',file,url:URL.createObjectURL(file)});
+    state.products=[{...getFormProduct('oem'),id:'oem',title:'Czesc 1',enteredPartNumber:'',photoNames:['oem.jpg'],betaComment:'Sprawny modul'}];
+    LabelOCR.imageData=async()=>'fixture-image';LabelOCR.fingerprint=async()=>'oem-fingerprint';
+    BetaStorage.setItem('label-ocr-all-consent','true');editProduct('oem');
+  });
+  await batchPage.locator('#betaSuggest').click();await waitCalls(11);
+  await batchPage.locator('#titleInput').focus();
+  release({numbers:[{number:'5Q0907530AJ',lineIndex:0,kind:'oem',legibility:'clear'},{number:'5Q0907530AK',lineIndex:1,kind:'oem',legibility:'clear'}],lines:['5Q0907530AJ','5Q0907530AK'],codes:[],warnings:[]});
+  await waitCalls(12);
+  assert.equal(await batchPage.locator('#partNumber').inputValue(),'5Q0907530AJ','Focused title does not prevent filling the empty OEM field');
+  assert.equal(await batchPage.locator('#titleInput').evaluate(node=>document.activeElement===node),true,'OCR fill does not reset the focused editor');
+  const failed=held.shift();failed.statusCode=503;failed.end(JSON.stringify({message:'Fixture enrichment unavailable'}));
+  await batchPage.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
+  assert.equal(await batchPage.locator('#partNumber').inputValue(),'5Q0907530AJ','OCR number remains saved when later AI enrichment fails');
+  await batchContext.close();
   assert.deepEqual(errors, []);
-  console.log("Background AI: serial queue, stable snapshots, pending-job reuse, navigation/publishing other items, safe autofill, manual edits, OCR navigation, quiet explicit-only details, stale-input guard, cancellation and unload warning passed. No live AI/portal calls.");
+  console.log("Background AI: single + selected queues, ready-item skipping, no duplicate jobs, stable snapshots, pending reuse, navigation/publishing other items, safe autofill, OCR, quiet details, stale-input guard, cancellation and unload warning passed. No live AI/portal calls.");
 } catch (error) {
   for(const page of browser.contexts().flatMap(context=>context.pages()))console.error(await page.evaluate(()=>({active:activeProductId,comment:document.querySelector('#betaComment').value,config:document.querySelector('#betaAIStatus').textContent,status:document.querySelector('#betaStatusDetails').textContent,products:state.products,ready:BetaWorkflow.canEdit()})));
   console.error(errors,seen);throw error;

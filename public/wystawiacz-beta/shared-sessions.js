@@ -85,18 +85,22 @@
     const hex = [...bytes].map(value => value.toString(16).padStart(2, "0")).join("");
     return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
   }
-  function create({ request, apply, notify }) {
+  function create({ request, apply, notify, loadBaseline, saveBaseline }) {
     const known = new Map();
     let blocked = false, generation = 0;
+    async function remember(id,row){known.set(id,row);if(saveBaseline)await saveBaseline(id,clone(row));}
     async function read(id) {
+      const currentGeneration = generation;
       const result = await request(`/tool-session?id=${id}`);
-      if (result) known.set(id, { revision: result.revision, payload: clone(result.payload) });
-      else known.set(id, { revision: 0, payload: null });
+      if (generation !== currentGeneration) return null;
+      await remember(id, result ? { revision: result.revision, payload: clone(result.payload) } : { revision: 0, payload: null });
+      if (generation !== currentGeneration) return null;
       return result?.payload || null;
     }
     async function saveOne(id, payload) {
       const currentGeneration = generation;
       for (let attempt = 0; attempt < 3; attempt++) {
+        if(!known.has(id)&&loadBaseline){const saved=await loadBaseline(id);if(saved&&Number.isSafeInteger(saved.revision)&&saved.revision>=0&&saved.payload?.format==="wystawiacz-beta-session"&&Array.isArray(saved.payload.products))known.set(id,clone(saved));}
         const previous = known.get(id);
         const row = await request(`/tool-session?id=${id}`);
         if (generation !== currentGeneration) return;
@@ -112,7 +116,7 @@
           const localById = new Map(payload.products.map(product => [product.id, product]));
           // Only untouched import placeholders may be replaced automatically on first contact.
           if (remote.products.every(product => localById.has(product.id) && (placeholder(localById.get(product.id)) || content({products:[localById.get(product.id)]}) === content({products:[product]})))) {
-            await apply(remote, payload); if (generation !== currentGeneration) return; known.set(id, { revision: row.revision, payload: clone(remote) }); notify("Wczytano rozpoznane aukcje z konta. Nie uruchamiaj AI ponownie."); return;
+            await apply(remote, payload); if (generation !== currentGeneration) return; await remember(id, { revision: row.revision, payload: clone(remote) }); notify("Wczytano rozpoznane aukcje z konta. Nie uruchamiaj AI ponownie."); return;
           }
           if (!remote.products.every(placeholder)) throw conflict();
           }
@@ -128,11 +132,11 @@
         if (content(merged) !== content(payload)) { await apply(merged, payload); payload = merged; }
         if (generation !== currentGeneration) return;
         known.set(id, { revision: row?.revision || 0, payload: remote ? clone(remote) : null });
-        if (remote && content(remote) === content(payload)) return;
+        if (remote && content(remote) === content(payload)) {await remember(id,{revision:row.revision,payload:clone(remote)});return;}
         try {
           const result = await request("/tool-session", "PUT", { id, revision: row?.revision || 0, payload });
           if (generation !== currentGeneration) return;
-          known.set(id, { revision: result.revision, payload: clone(payload) }); return;
+          await remember(id, { revision: result.revision, payload: clone(payload) }); return;
         } catch (error) { if (error.status !== 409 || attempt === 2) throw error; }
       }
     }
@@ -147,11 +151,17 @@
       read, block() { blocked = true; }, retry() { blocked = false; }, reset() { blocked = false; generation++; known.clear(); },
       async phone(id) { return read(await phoneId(id)); },
       async save(payload, manualId) {
-        if (!payload.products.length) return;
+        if (!payload.products.length && !payload.unifiedSession?.new) return;
         payload = clone(payload);
         const currentGeneration = generation;
         try {
           const receiptsOnly = blocked;
+          const ref=payload.unifiedSession;
+          if(ref?.workspaceId){
+            await (receiptsOnly?refreshReceipts:saveOne)(ref.workspaceId,{...payload,...(ref.captureId?{phoneSessionId:ref.captureId}:{}),...(ref.legacyWorkspaceId?{legacySessionId:ref.legacyWorkspaceId}:{})});
+            if(generation!==currentGeneration)return;
+            notify(receiptsOnly?"Statusy odswiezono; konflikt zmian wymaga sprawdzenia.":"Sesja zapisana na serwerze.",receiptsOnly);return;
+          }
           const phones = [...new Set(payload.products.map(product => product.mobileCaptureSessionId).filter(Boolean))];
           for (const phone of phones) {
             const products = payload.products.filter(product => product.mobileCaptureSessionId === phone);

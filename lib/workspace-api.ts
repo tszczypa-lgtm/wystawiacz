@@ -2,6 +2,7 @@ import { accountContext, type AccountEnv } from "./account-api";
 import { searchPriceComparison } from "./price-comparison";
 import {workspaceVehicles} from "./workspace-vehicles";
 import {OvokoError} from "./ovoko-read";
+import { unifiedSessions, UnifiedSessionsError } from "./unified-sessions";
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 
 export async function handleWorkspaceApi(request: Request, env: AccountEnv) {
@@ -11,6 +12,13 @@ export async function handleWorkspaceApi(request: Request, env: AccountEnv) {
     if (context.account.suspended) return reply({ message: "Konto zawieszone." }, 403);
     const url = new URL(request.url);
     const path = url.pathname.slice("/api/workspace".length);
+    if (path === "/unified-sessions" && request.method === "GET") {
+      try { return reply({owner:context.user.id,...await unifiedSessions(context, url.searchParams)}); }
+      catch (error) {
+        if (error instanceof UnifiedSessionsError) return reply({ message: error.message, complete: false, ...(error.source ? { errors: [{ source: error.source, code: "SOURCE_UNAVAILABLE" }] } : {}) }, error.status);
+        throw error;
+      }
+    }
     if(path==="/vehicle-history"&&request.method==="GET"){
       const offset=url.searchParams.get("offset")||"0";
       if(!/^\d{1,7}$/.test(offset))return reply({message:"Nieprawidlowa strona historii."},400);

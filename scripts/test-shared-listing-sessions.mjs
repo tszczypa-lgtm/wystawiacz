@@ -133,3 +133,85 @@ assert.equal(divergentApplied.products[0].allegroPublicationStatus,"ACTIVE","Fur
 assert.equal(divergentApplied.products[0].price,"350");assert.equal(writes.length,beforeDivergent,"Blocked refresh remains read-only");
 assert.ok(divergentNotices.at(-1)[1],"Conflict warning remains visible during receipt refresh");
 console.log("PASS: freshest checked Allegro status wins, real later end status, and blocked sessions continue read-only receipt refresh.");
+
+const persisted = new Map(), reloadNotices = [];
+const sharedSource = await readFile(new URL("../public/wystawiacz-beta/shared-sessions.js", import.meta.url), "utf8");
+let reloadedApplied;
+function reloadedEngine() {
+  const freshContext = { window: {}, crypto, TextEncoder };
+  vm.runInNewContext(sharedSource, freshContext);
+  return freshContext.window.SharedListingSessions.create({
+    request,
+    apply: async value => { reloadedApplied = clone(value); },
+    notify: (...args) => reloadNotices.push(args),
+    loadBaseline: async id => clone(persisted.get(id) || null),
+    saveBaseline: async (id, value) => { persisted.set(id, clone(value)); },
+  });
+}
+const canonicalId = crypto.randomUUID(), ignoredManualId = crypto.randomUUID();
+const canonical = clone(payload);
+canonical.unifiedSession = { id: phone, workspaceId: canonicalId, captureId: phone };
+canonical.products.push({ id: crypto.randomUUID(), title: "Manual part", price: "50" });
+const beforeCanonical = writes.length;
+await reloadedEngine().save(canonical, ignoredManualId);
+assert.equal(writes.length, beforeCanonical + 1, "Canonical session is saved once, without phone/manual splitting");
+assert.equal(writes.at(-1).id, canonicalId);
+assert.equal(db.get(canonicalId).payload.products.length, 2);
+assert.equal(db.get(canonicalId).payload.phoneSessionId, phone);
+assert.equal(db.has(ignoredManualId), false);
+assert.equal(persisted.get(canonicalId).revision, 1);
+assert.deepEqual(persisted.get(canonicalId).payload, db.get(canonicalId).payload);
+
+const pendingPrice = clone(canonical);
+pendingPrice.products[0].price = "425";
+db.get(canonicalId).payload.products[0].title = "Remote title after browser closed";
+db.get(canonicalId).revision++;
+const beforeReload = writes.length;
+await reloadedEngine().save(pendingPrice, ignoredManualId);
+assert.equal(writes.length, beforeReload + 1, "Fresh engine uses the persisted baseline to merge pending edits");
+assert.equal(db.get(canonicalId).payload.products[0].price, "425");
+assert.equal(db.get(canonicalId).payload.products[0].title, "Remote title after browser closed");
+assert.equal(reloadedApplied.products[0].price, "425");
+assert.equal(reloadedApplied.products[0].title, "Remote title after browser closed");
+assert.equal(reloadedApplied.unifiedSession.workspaceId, canonicalId);
+assert.equal(persisted.get(canonicalId).revision, 3);
+assert.equal(pendingPrice.products[0].title, canonical.products[0].title, "Pending local snapshot is not mutated");
+assert.ok(!reloadNotices.some(([, error]) => error));
+
+const readId = crypto.randomUUID();
+db.set(readId, { revision: 7, payload: clone(plain) });
+await reloadedEngine().read(readId);
+assert.equal(persisted.get(readId)?.revision, 7, "Opening a session persists the baseline before any save");
+const pendingAfterRead = clone(plain); pendingAfterRead.products[0].price = "575";
+db.get(readId).payload.products[0].title = "Remote edit after open";
+db.get(readId).revision++;
+await reloadedEngine().save(pendingAfterRead, readId);
+assert.equal(db.get(readId).payload.products[0].price, "575");
+assert.equal(db.get(readId).payload.products[0].title, "Remote edit after open");
+assert.equal(persisted.get(readId).revision, 9);
+
+const empty = { format: "wystawiacz-beta-session", name: "Empty", products: [], vehicles: [] };
+const startupId = crypto.randomUUID();
+db.set(startupId, { revision: 4, payload: clone(plain) });
+const beforeEmpty = writes.length;
+await reloadedEngine().save(empty, startupId);
+await reloadedEngine().save({ ...empty, unifiedSession: { workspaceId: startupId } }, ignoredManualId);
+assert.equal(writes.length, beforeEmpty, "Startup emptiness cannot overwrite a manual or canonical session");
+assert.equal(db.get(startupId).revision, 4);
+assert.deepEqual(db.get(startupId).payload, plain);
+const explicitNewId = crypto.randomUUID();
+await reloadedEngine().save({ ...empty, unifiedSession: { id: explicitNewId, workspaceId: explicitNewId, new: true } }, ignoredManualId);
+assert.equal(writes.length, beforeEmpty + 1, "Explicitly created empty sessions are allowed");
+assert.equal(writes.at(-1).id, explicitNewId);
+assert.deepEqual(db.get(explicitNewId).payload.products, []);
+assert.equal(persisted.get(explicitNewId).revision, 1);
+
+const legacyId = crypto.randomUUID(), aliasId = crypto.randomUUID();
+const legacyPayload = { ...clone(plain), unifiedSession: { id: legacyId, workspaceId: aliasId, legacyWorkspaceId: legacyId } };
+db.set(legacyId, { revision: 6, payload: { ...clone(plain), format: "wystawiacz-allegro-session" } });
+const legacyBefore = clone(db.get(legacyId));
+await reloadedEngine().save(legacyPayload, legacyId);
+assert.equal(writes.at(-1).id, aliasId);
+assert.equal(db.get(aliasId).payload.legacySessionId, legacyId);
+assert.deepEqual(db.get(legacyId), legacyBefore, "Canonical legacy alias never overwrites the original stable session");
+console.log("PASS: fresh-engine persisted baseline reload merges local price with remote title, read persists baseline, canonical single target/legacy alias, explicit new empty and startup-empty protection.");

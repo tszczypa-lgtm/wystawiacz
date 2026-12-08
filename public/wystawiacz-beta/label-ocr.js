@@ -27,24 +27,60 @@
     if(data.numbers.some(item=>item.kind==="unknown"))return 1;
     return 0;
   }
-  function chooseOEM(data) {
-    return data.numbers.filter(item=>item.kind==="oem"&&item.legibility==="clear")
-      .sort((a,b)=>(b.photoNames?.length||1)-(a.photoNames?.length||1))[0]||null;
+  const compare = (a,b) => a<b?-1:a>b?1:0;
+  function evidence(item, read) {
+    const hasLineIndex=item.lineIndex!==undefined;
+    const line=Number.isInteger(item.lineIndex)&&item.lineIndex>=0?read.data.lines?.[item.lineIndex]||"":"",visible=value=>String(value).toUpperCase().replace(/\s/g,"");
+    const number=visible(item.number),source=visible(line),at=source.indexOf(number);
+    const positions=[];for(let i=0;i<line.length;i++)if(!/\s/.test(line[i]))positions.push(i);
+    const grounded=!!number&&at>=0&&!/[A-Z0-9]/i.test(line[positions[at]-1]||"")&&!/[A-Z0-9]/i.test(line[positions[at+number.length-1]+1]||"");
+    const prefix=grounded?source.slice(0,at):"";
+    const serial=item.kind==="serial"||/(?:S\/N|SERIAL(?:NO|NR|NUMBER)?|SER(?:NO|NR)|SERIEN(?:NR|NUMMER))[.:#=/-]*$/.test(prefix);
+    const supplier=item.kind==="supplier"||/(?:SUPPLIER|VENDOR)(?:NO|NR|NUMBER)?[.:#=/-]*$/.test(prefix);
+    const explicitOEM=/(?:OEM|OE)(?:NO|NR|NUMBER)?[.:#=/-]*$/.test(prefix);
+    const legibility=item.legibility==="clear"&&hasLineIndex&&!grounded?"uncertain":item.legibility;
+    return {number:item.number,lineIndex:item.lineIndex,kind:serial?"serial":supplier?"supplier":item.kind,legibility,
+      photoName:read.name||"",fingerprint:read.fingerprint||"",line,grounded,explicitOEM,model:read.data.model,tier:read.data.tier};
+  }
+  const strength = item => item.explicitOEM?3:item.grounded?2:1;
+  function sourceOrder(a,b) {
+    return strength(b)-strength(a)||compare(a.photoName,b.photoName)||compare(a.number,b.number)||(a.lineIndex||0)-(b.lineIndex||0);
+  }
+  function summarize(items) {
+    const oem=items.filter(item=>item.kind==="oem"),supplier=items.some(item=>item.kind==="supplier"),serial=items.some(item=>item.kind==="serial");
+    // Unknown is an absence of classification, not a vote against clear OEM evidence.
+    // Positive supplier/serial evidence is a real conflict and must never autofill.
+    const kind=oem.length?(supplier||serial?"unknown":"oem"):supplier&&!serial?"supplier":"unknown";
+    const supporting=items.filter(item=>item.kind===kind),clear=supporting.filter(item=>item.legibility==="clear");
+    const primary=[...(clear.length?clear:supporting.length?supporting:items)].sort(sourceOrder)[0];
+    return {number:primary.number,lineIndex:primary.lineIndex,kind,legibility:clear.length?"clear":"uncertain",photoName:primary.photoName,
+      photoNames:[...new Set(items.map(item=>item.photoName).filter(Boolean))].sort(compare),evidence:[...items].sort(sourceOrder)};
+  }
+  function chooseOEM(data, currentNumber="") {
+    if(String(currentNumber||"").trim())return null;
+    // Reconstruct old saved aggregates from their original per-photo labels as well.
+    const candidates=Array.isArray(data.photos)?combine(data.photos.map(photo=>({name:photo.photoName,fingerprint:photo.fingerprint,data:photo}))).numbers:
+      (data.numbers||[]).map(item=>summarize(item.evidence?.length?item.evidence:[evidence(item,{name:item.photoName,data})]));
+    const ranked=candidates.filter(item=>item.kind==="oem"&&item.legibility==="clear").map(item=>{
+      const clear=item.evidence.filter(value=>value.kind==="oem"&&value.legibility==="clear");
+      const frequency=new Set(clear.map(value=>value.fingerprint||value.photoName||"single-photo")).size;
+      return {item,quality:Math.max(...clear.map(strength)),frequency};
+    });
+    ranked.sort((a,b)=>b.quality-a.quality||b.frequency-a.frequency||compare(compact(a.item.number),compact(b.item.number)));
+    return ranked[0]?.item||null;
   }
   function combine(reads) {
     const numbers=new Map(),warnings=[];
     for(const read of reads){
       for(const warning of read.data.warnings||[])warnings.push(`${read.name}: ${warning}`);
       for(const item of read.data.numbers||[]){
-        const key=compact(item.number),previous=numbers.get(key);
-        if(!previous){numbers.set(key,{...item,photoName:read.name,photoNames:[read.name]});continue;}
-        if(!previous.photoNames.includes(read.name))previous.photoNames.push(read.name);
-        const kind=previous.kind===item.kind?item.kind:"unknown";
-        if(previous.legibility!=="clear"&&item.legibility==="clear")Object.assign(previous,{...item,photoName:read.name});
-        previous.kind=kind;
+        const key=compact(item.number);
+        if(!key)continue;
+        if(!numbers.has(key))numbers.set(key,[]);
+        numbers.get(key).push(evidence(item,read));
       }
     }
-    return {numbers:[...numbers.values()],warnings:[...new Set(warnings)],photos:reads.map(read=>({photoName:read.name,fingerprint:read.fingerprint,lines:read.data.lines||[],numbers:read.data.numbers,codes:read.data.codes||[],warnings:read.data.warnings||[],model:read.data.model,tier:read.data.tier}))};
+    return {numbers:[...numbers.entries()].sort((a,b)=>compare(a[0],b[0])).map(([,items])=>summarize(items)),warnings:[...new Set(warnings)],photos:reads.map(read=>({photoName:read.name,fingerprint:read.fingerprint,lines:read.data.lines||[],numbers:read.data.numbers,codes:read.data.codes||[],warnings:read.data.warnings||[],model:read.data.model,tier:read.data.tier}))};
   }
   function show(container, data, context) {
     container.replaceChildren(); container.hidden = false;

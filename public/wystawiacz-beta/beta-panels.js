@@ -110,7 +110,7 @@
     el("betaPhonePhotos").hidden = !active;
     el("betaMobileNewWorkspace").hidden = active;
     opened.hidden = !active;
-    el("betaWorkspaceLabel").textContent = window.BetaPhoneWorkspace ? "Sesja z telefonu" : "Lista reczna";
+    el("betaWorkspaceLabel").textContent = window.BetaRelease ? (window.BetaActiveSession?.name || "Sesja") : window.BetaPhoneWorkspace ? "Sesja z telefonu" : "Lista reczna";
   }
   new MutationObserver(phoneSteps).observe(el("betaMobileSession"), {childList:true});
   el("betaMobileSession").addEventListener("change", phoneSteps);

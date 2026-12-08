@@ -26,9 +26,9 @@ window.CloudSessions = {
       return data;
     }
     let connected = false, saving = false, queued = false;
-    let manualId = window.BetaStorage.getItem("shared-manual-session-id") || crypto.randomUUID();
-    window.BetaStorage.setItem("shared-manual-session-id", manualId);
-    const shared = window.SharedListingSessions.create({ request, apply: (payload, expected) => window.BetaWorkflow.applyShared(payload, expected), notify });
+    let manualId = window.BetaActiveSession?.workspaceId || window.BetaStorage.getItem("shared-manual-session-id") || crypto.randomUUID();
+    if(!window.BetaActiveSession)window.BetaStorage.setItem("shared-manual-session-id", manualId);
+    const shared = window.SharedListingSessions.create({ request, apply: (payload, expected) => window.BetaWorkflow.applyShared(payload, expected), notify,loadBaseline:id=>window.BetaWorkflow.readSyncBaseline?.(id),saveBaseline:(id,value)=>window.BetaWorkflow.writeSyncBaseline?.(id,value) });
     async function save() {
       if (!connected || !window.BetaWorkflow?.cloudReady()) return;
       if (saving) { queued = true; return; }
@@ -44,7 +44,8 @@ window.CloudSessions = {
     document.addEventListener("visibilitychange", refresh);
     setInterval(refresh, 15000);
     window.BetaShared = {
-      connect() { connected = true; void save(); }, save, refresh,
+      connect() { connected = true; return save(); }, save, refresh,
+      async flush() { await save();const until=Date.now()+30000;while((saving||queued)&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,25));return !saving&&!queued&&!unsynced; },
       async loadPhone(id) {
         try {
         const local = JSON.parse(JSON.stringify(window.BetaSession.snapshot()));
@@ -69,6 +70,7 @@ window.CloudSessions = {
     };
     buttons[0].onclick = () => { if (!window.BetaWorkflow?.cloudReady()) { notify("Najpierw przywroc lokalna liste i zakoncz przetwarzanie.", true); return; } shared.retry(); void save(); };
     buttons[1].onclick = async () => {
+      if(window.UnifiedSessions){window.UnifiedSessions.open();return;}
       if (saving || !window.BetaWorkflow?.cloudReady()) { notify("Najpierw przywroc lokalna liste i zakoncz przetwarzanie.", true); return; }
       const dialog = document.createElement("dialog"), heading = document.createElement("h2"), list = document.createElement("div"), close = document.createElement("button");
       heading.textContent = "Wspolne sesje na koncie"; close.textContent = "Zamknij"; close.onclick = () => { dialog.close(); dialog.remove(); }; dialog.append(heading, list, close); document.body.append(dialog); dialog.showModal();

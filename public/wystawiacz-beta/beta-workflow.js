@@ -97,8 +97,8 @@
     el("betaCancelAI").disabled = !pending && !batch && !backgroundPumping;
     el("betaUseWeb").disabled = el("betaFillEmpty").disabled = el("betaConsent").disabled = el("betaSkipCodePhotos").disabled = pending || Boolean(batch);
     el("betaModeStandard").disabled = el("betaModeAI").disabled = el("betaModeAssistant").disabled = recording || pending || Boolean(batch) || Boolean(qrControl?.busy);
-    if (el("betaSuggestSelected")) el("betaSuggestSelected").disabled = !aiAvailable || !ready || recording || pending || Boolean(batch) || backgroundPumping || Boolean(qrControl?.busy) || !state.products.some(p => selectedProductIds.has(p.id));
-    if (el("betaCancelBatch")) el("betaCancelBatch").hidden = !batch;
+    if (el("betaSuggestSelected")) el("betaSuggestSelected").disabled = !aiAvailable || !ready || recording || pending || Boolean(batch) || (!window.BetaRelease&&backgroundPumping) || Boolean(qrControl?.busy) || !state.products.some(p => selectedProductIds.has(p.id));
+    if (el("betaCancelBatch")) el("betaCancelBatch").hidden = !batch&&!backgroundPumping;
     document.querySelectorAll(".details-card,#summaryCard,#photoBrowser,#photoBrowserEmpty,#folderSummary").forEach(node=>{node.inert=Boolean(batch);});
     document.querySelectorAll("#productList [data-select-product-id]").forEach(input => { input.disabled = Boolean(batch) || batchPublishing || publishingProducts.has(input.dataset.selectProductId); });
     if(batch)document.querySelectorAll("#productList input").forEach(input=>{input.disabled=true;});
@@ -415,29 +415,28 @@
     finally { pending = false; window.BetaAIFilling = false; controller = null; renderProducts(); }
   }
   el("betaTranscribe").onclick = () => void process(true);
-  function enqueueBackgroundAI() {
+  function enqueueBackgroundAI(product=current(),options={}) {
     if(!writable() || !aiAvailable)return;
-    const product=current();
     if(!product || queuedAI(product.id) || product.allegroOfferId || product.ovokoResult?.done || product.ovokoNativeStarted)return;
     if(!el("betaConsent").checked){status("Zaznacz zgode w Opcjach AI.",true);document.dispatchEvent(new Event("wystawiacz-ai-options"));return;}
-    if(backgroundQueue.length>=30){status("Kolejka AI ma juz 30 aukcji. Poczekaj na jej skrocenie.",true);return;}
-    saveActiveProductDraft();
+    if(backgroundQueue.length>=200){status("Kolejka AI ma juz 200 aukcji. Poczekaj na jej skrocenie.",true);return;}
+    if(activeProductId===product.id&&!options.defer)saveActiveProductDraft();
     const copy=value=>JSON.parse(JSON.stringify(value));
-    const baseline=copy(product),vehicles=copy(state.vehicles),selected=getSelectedVehicle();
-    let imagesAllowed=window.BetaStorage.getItem("label-ocr-all-consent")==="true";
-    if(!imagesAllowed && baseline.photoNames?.some(name=>state.localPhotosByName.get(name)?.file)){
+    const baseline=copy(product),vehicles=copy(state.vehicles),selected=product.vehicleSnapshot||vehicles.find(vehicle=>vehicle.id===product.selectedVehicleId);
+    let imagesAllowed=typeof options.imagesAllowed==="boolean"?options.imagesAllowed:window.BetaStorage.getItem("label-ocr-all-consent")==="true";
+    if(typeof options.imagesAllowed!=="boolean"&&!imagesAllowed && baseline.photoNames?.some(name=>state.localPhotosByName.get(name)?.file)){
       imagesAllowed=confirm("AI sprawdzi zdjecia przypisane do tej aukcji. To platne API. Inne aukcje i oryginaly zdjec pozostana bez zmian. Zezwolic?");
       if(imagesAllowed)window.BetaStorage.setItem("label-ocr-all-consent","true");
     }
     const memoryContext=copy(memory.context());
     memoryContext.sessionExamples=window.BetaMemory.sessionExamples(state.products,product.id,{rules:[memoryContext.permanent,memoryContext.today,product.betaComment||""].join("\n"),categoryId:baseline.categoryId});
     memoryContext.currentOrdinal=state.products.indexOf(product)+1;
-    const parameters=copy(state.requiredParameters);
-    const categories=[...categoryInput.options].filter(option=>/^\d+$/.test(option.value)).slice(0,100).map(option=>({id:option.value,name:option.textContent}));
+    const parameters=activeProductId===product.id?copy(state.requiredParameters):[];
+    const categories=activeProductId===product.id?[...categoryInput.options].filter(option=>/^\d+$/.test(option.value)).slice(0,100).map(option=>({id:option.value,name:option.textContent})):baseline.categoryId?[{id:baseline.categoryId,name:baseline.category||"Kategoria"}]:[];
     const payload={comment:product.betaComment?.trim()||"Sprawdz dane czesci po zatwierdzonym numerze z pola formularza. Brak komentarza o stanie i cenie.",useWeb:el("betaUseWeb").checked,context:{memory:memoryContext,fixedRules:{catalogMode:el("catalogNumberFullTitle").checked?"title":el("catalogNumberWithSuffix").checked?"number":"off",catalogSuffix:el("catalogNumberSuffix").value,lockedParameterIds:parameters.filter(p=>isCatalogNumberParameter(normalizeText(p.name))).map(p=>p.id)},selectedVehicleId:selected?.id||"",vehicles:[...(selected?[copy(selected)]:[]),...vehicles.filter(vehicle=>vehicle.id!==selected?.id)].slice(0,100).map(vehicle=>({id:vehicle.id,manufacturer:vehicle.manufacturer,short:vehicle.short,full:vehicle.full})),categoryId:baseline.categoryId,categories,parameters:parameters.slice(0,80).map(p=>({id:p.id,name:p.name,type:p.type,multiple:p.restrictions?.multipleChoices===true,dictionary:p.dictionary?.slice(0,300)})),current:{title:baseline.title,partNumber:baseline.enteredPartNumber,pricePLN:baseline.price,description:baseline.descriptionText}}};
     backgroundQueue.push({id:product.id,baseline,payload,vehicles,parameters,categories,imagesAllowed,uppercase:el("titleUppercase")?.checked===true,photos:(baseline.photoNames||[]).map(name=>({name,file:state.localPhotosByName.get(name)?.file})),skipCodes:el("betaSkipCodePhotos").checked,fill:el("betaFillEmpty").checked,connected:state.allegroConnected});
-    product.betaAIResult="AI: w kolejce.";renderProducts();schedule();
-    void pumpBackgroundAI();
+    product.betaAIResult="AI: w kolejce.";
+    if(!options.defer){renderProducts();schedule();void pumpBackgroundAI();}
   }
   async function runBackgroundAI(job) {
     const product=state.products.find(item=>item.id===job.id);
@@ -448,7 +447,25 @@
     if(job.photos.some(photo=>state.localPhotosByName.get(photo.name)?.file!==photo.file))throw Error("Zdjecia tej aukcji zmienily sie po dodaniu do kolejki. Uruchom AI ponownie.");
     product.betaAIResult="AI: analizuje w tle...";renderProducts();
     const payload=JSON.parse(JSON.stringify(job.payload));
+    if(!job.parameters.length&&job.baseline.categoryId&&job.connected){
+      const definitions=await apiRequest(`/api/category-parameters/${encodeURIComponent(job.baseline.categoryId)}`,{signal:controller.signal});
+      job.parameters=definitions.parameters||[];
+      payload.context.parameters=job.parameters.slice(0,80).map(p=>({id:p.id,name:p.name,type:p.type,multiple:p.restrictions?.multipleChoices===true,dictionary:p.dictionary?.slice(0,300)}));
+      payload.context.fixedRules.lockedParameterIds=job.parameters.filter(p=>isCatalogNumberParameter(normalizeText(p.name))).map(p=>p.id);
+    }
     const label=await checkLabel(product,job);
+    // A clear photo number is independent of the later enrichment request.
+    // Update its baseline too, so our own fill is not mistaken for a manual edit.
+    if(job.fill&&label.number&&!job.baseline.enteredPartNumber){
+      if(activeProductId===job.id)saveActiveProductDraft();
+      const unchanged=!product.enteredPartNumber&&(product.betaComment||"")===(job.baseline.betaComment||"")&&JSON.stringify(product.photoNames||[])===JSON.stringify(job.baseline.photoNames||[])&&job.photos.every(photo=>state.localPhotosByName.get(photo.name)?.file===photo.file);
+      if(unchanged&&!product.allegroOfferId&&!product.ovokoResult?.done&&!product.ovokoNativeStarted&&!(activeProductId===job.id&&document.activeElement===partNumber)){
+        product.enteredPartNumber=label.number;product.betaAIApplied={...product.betaAIApplied,number:label.number};
+        job.baseline.enteredPartNumber=label.number;job.ocrNumber=label.number;
+        if(activeProductId===job.id)partNumber.value=label.number;
+        renderProducts();schedule();await save();
+      }
+    }
     payload.context.current.partNumber=label.number;
     payload.context.labelNumbers=(label.numbers||[]).slice(0,64);
     payload.context.memory.styleExamples=await memory.loadStyle(false,controller.signal,job.baseline.categoryId);
@@ -481,7 +498,8 @@
       }catch(error){if(error.name==="AbortError")throw error;data.proposal.warnings=[...(data.proposal.warnings||[]),"Nie odczytano kategorii lub parametrow. Sprawdz kategorie recznie."];}
     }
     if(label.warning)data.proposal.warnings=[...(data.proposal.warnings||[]),label.warning];
-    if(!data.proposal.partNumber&&label.number&&!job.baseline.enteredPartNumber)data.proposal.partNumber=label.number;
+    if(job.ocrNumber)data.proposal.partNumber=job.ocrNumber;
+    else if(!data.proposal.partNumber&&label.number&&!job.baseline.enteredPartNumber)data.proposal.partNumber=label.number;
     if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
     if(activeProductId===job.id)saveActiveProductDraft();
     if(!state.products.includes(product) || product.allegroOfferId || product.ovokoResult?.done || product.ovokoNativeStarted)return;
@@ -550,6 +568,23 @@
     });
   });
   async function fillSelected() {
+    if(window.BetaRelease){
+      if(!writable()||!aiAvailable)return;
+      if(!el("betaConsent").checked){status("Zaznacz zgode w Opcjach AI.",true);document.dispatchEvent(new Event("wystawiacz-ai-options"));return;}
+      if(activeProductId)saveActiveProductDraft();
+      const selected=state.products.filter(product=>selectedProductIds.has(product.id));
+      let imagesAllowed=window.BetaStorage.getItem("label-ocr-all-consent")==="true";
+      if(!imagesAllowed&&selected.some(product=>product.photoNames?.some(name=>state.localPhotosByName.get(name)?.file))){imagesAllowed=confirm("AI sprawdzi zdjecia przypisane do zaznaczonych aukcji. To platne API. Gotowe i juz wystawione aukcje zostana pominiete. Zezwolic na zdjecia?");if(imagesAllowed)window.BetaStorage.setItem("label-ocr-all-consent","true");}
+      let done=0,skipped=0,added=0;
+      for(const product of selected){
+        if(product.allegroOfferId||product.ovokoResult?.done||product.ovokoNativeStarted||publishingProducts.has(product.id)||queuedAI(product.id)){skipped++;continue;}
+        if(product.betaAIProposal&&product.betaAIProposalComment===product.betaComment&&!product.betaAIJob&&/gotowe|uzupelniono/.test(product.betaAIResult||"")&&!/^Czesc \d+/i.test(product.title||"")){done++;continue;}
+        if(!product.betaComment?.trim()&&!product.enteredPartNumber&&!product.photoNames?.some(name=>state.localPhotosByName.get(name)?.file)){skipped++;continue;}
+        const before=backgroundQueue.length;enqueueBackgroundAI(product,{defer:true,imagesAllowed});if(backgroundQueue.length>before)added++;else skipped++;
+      }
+      if(el("betaBatchStatus"))el("betaBatchStatus").textContent=`Dodano do kolejki: ${added}. Gotowe pominiete: ${done}. Pozostale pominiete: ${skipped}. Mozesz pracowac dalej.`;
+      renderProducts();schedule();void pumpBackgroundAI();return;
+    }
     if (!writable() || !aiAvailable || backgroundPumping) return;
     if(!el("betaConsent").checked){document.dispatchEvent(new Event("wystawiacz-ai-options"));status("Zaznacz zgode w Opcjach AI, potem uruchom uzupelnianie zaznaczonych.",true);return;}
     const ids=state.products.filter(p=>selectedProductIds.has(p.id)).map(p=>p.id);if(!ids.length)return;
@@ -640,21 +675,56 @@
   function schedule() { dirty = true; if (!ready) return; clearTimeout(timer); timer = setTimeout(() => void save(), 900); }
   async function openDb() {
     if (!window.BetaOwner) throw new Error("Otworz bete przez panel konta.");
-    const phone=window.BetaStorage.getItem("active-phone-workspace");window.BetaPhoneWorkspace=/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(phone||"")?phone:"";
+    const ref=window.BetaActiveSession;
+    const phone=ref?ref.captureId||"":window.BetaStorage.getItem("active-phone-workspace");window.BetaPhoneWorkspace=/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(phone||"")?phone:"";
     el("betaManualWorkspace").hidden=!window.BetaPhoneWorkspace;
     const prefix = window.BetaDatabasePrefix || "wystawiacz-beta";
-    const name=window.BetaPhoneWorkspace?`${prefix}-phone-v1-${window.BetaOwner}-${window.BetaPhoneWorkspace}`:`${prefix}-v1-${window.BetaOwner}`;
+    let name=window.BetaPhoneWorkspace?`${prefix}-phone-v1-${window.BetaOwner}-${window.BetaPhoneWorkspace}`:ref?`${prefix}-session-v1-${window.BetaOwner}-${ref.id}`:`${prefix}-v1-${window.BetaOwner}`;
+    const cached=ref&&window.BetaStorage.getItem(`session-cache:${ref.id}`);
+    if(cached&&(cached===`${prefix}-v1-${window.BetaOwner}`||cached===`${prefix}-phone-v1-${window.BetaOwner}-${ref.captureId}`||cached===`${prefix}-session-v1-${window.BetaOwner}-${ref.id}`))name=cached;
     return new Promise((resolve, reject) => { const req = indexedDB.open(name, 1); req.onupgradeneeded = () => { for (const name of ["session", "photos", "audio"]) req.result.createObjectStore(name); }; req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); });
   }
+  async function openSession(ref){
+    const valid=value=>/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value||"");
+    if(!window.BetaRelease||!valid(ref?.id)||!valid(ref.workspaceId)||ref.captureId&&!valid(ref.captureId))throw Error("Nieprawidlowa sesja.");
+    if(recording||pending||batch||backgroundPumping||saving||batchPublishing||publishingProducts.size||qrControl?.busy)throw Error("Najpierw zakoncz biezaca operacje.");
+    if(ready){await save();if(dirty)throw Error("Nie potwierdzono lokalnej kopii. Nie zmieniono sesji.");await window.BetaShared?.flush();}
+    if(window.BetaActiveSession?.id===ref.id&&ready){await window.BetaMobile?.refreshActive(true);return false;}
+    // Each session keeps its own database. Previous databases and their original photos stay intact.
+    if(!window.BetaActiveSession&&ref.workspaceId===window.BetaStorage.getItem("shared-manual-session-id"))window.BetaStorage.setItem(`session-cache:${ref.id}`,db.name);
+    window.BetaStorage.setItem("active-session-ref",JSON.stringify(ref));
+    window.BetaStorage.setItem("active-phone-workspace",ref.captureId||"");
+    window.BetaStorage.setItem("workflow-mode",ref.captureId?"phone":"assistant");
+    clearTimeout(timer);dirty=false;location.reload();return true;
+  }
   async function changeWorkspace(phone){
+    if(window.BetaRelease&&phone)return openSession({id:phone,captureId:phone,workspaceId:await window.SharedListingSessions.phoneId(phone),name:document.getElementById("betaMobileSession")?.selectedOptions?.[0]?.textContent||"Sesja",format:"wystawiacz-beta-session"});
     if(!db||recording||pending||batch||backgroundPumping||saving||qrControl?.busy)throw Error("Poczekaj na zakonczenie biezacej operacji.");
     if(phone&&!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(phone))throw Error("Wybierz sesje telefonu z listy.");
     if(phone===window.BetaPhoneWorkspace&&ready)return false;
     // Save an active workspace, but never restore or overwrite an unopened manual list.
     if(ready){await save();if(dirty)throw Error("Nie potwierdzono zapisu biezacej listy. Nie przelaczono sesji.");}
-    window.BetaStorage.setItem("active-phone-workspace",phone||"");window.BetaStorage.setItem("restore-manual-once",phone?"":"true");window.BetaStorage.setItem("workflow-mode",phone?"phone":"standard");clearTimeout(timer);dirty=false;location.reload();return true;
+    window.BetaStorage.removeItem("active-session-ref");window.BetaStorage.setItem("active-phone-workspace",phone||"");window.BetaStorage.setItem("restore-manual-once",phone?"":"true");window.BetaStorage.setItem("workflow-mode",phone?"phone":"standard");clearTimeout(timer);dirty=false;location.reload();return true;
   }
   el("betaManualWorkspace").onclick=()=>void changeWorkspace("").catch(error=>storageStatus(error.message,true));
+  async function bootstrapSession(){
+    const ref=window.BetaActiveSession;
+    if(!ref)return;
+    const token=await window.getWystawiaczToken();
+    async function read(id,tool){
+      const response=await fetch(`/api/workspace/${tool?"tool-session":"session"}?id=${encodeURIComponent(id)}`,{headers:{Authorization:`Bearer ${token}`},cache:"no-store",signal:AbortSignal.timeout(30000)});
+      if(response.status===404)return null;
+      const value=await response.json();if(!response.ok)throw Error(value.message||"Nie odczytano sesji z serwera.");return value.payload;
+    }
+    let payload=await read(ref.workspaceId,true);
+    if(!payload&&ref.legacyWorkspaceId)payload=await read(ref.legacyWorkspaceId,false);
+    if(payload){
+      payload={...payload,format:"wystawiacz-beta-session",unifiedSession:ref,...(ref.legacyWorkspaceId?{legacySessionId:ref.legacyWorkspaceId}:{})};
+      ready=true;await window.BetaSession.restore(window.SessionSafety.validate(payload));
+    }else if(!ref.captureId&&!ref.new)throw Error("Nie znaleziono zapisanej sesji na serwerze. Nie zmieniono innych zapisow.");
+    ready=true;if(!payload&&ref.name)sessionNameInput.value=ref.name;
+    window.BetaStorage.setItem(`session-cache:${ref.id}`,db.name);
+  }
   function getAll(store) { return new Promise((resolve, reject) => { const request = db.transaction(store).objectStore(store).getAll(); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); }); }
   async function save() {
     if (!ready || !db) return;
@@ -724,10 +794,12 @@
   });
   applyMode();
   const originalSnapshot = sessionSnapshot, originalRestore = restoreSessionPayload;
-  sessionSnapshot = function () { return { ...originalSnapshot(), betaSeparators: qrControl.snapshot(), betaPhotoOrder:[...state.localPhotosByName.keys()] }; };
+  sessionSnapshot = function () { return { ...originalSnapshot(), ...(window.BetaActiveSession?{unifiedSession:window.BetaActiveSession}:{}), betaSeparators: qrControl.snapshot(), betaPhotoOrder:[...state.localPhotosByName.keys()] }; };
   restoreSessionPayload = async function (payload) { if(backgroundPumping)throw Error("Najpierw zakoncz lub przerwij kolejke AI.");await originalRestore(payload); qrControl.restore(payload.betaSeparators); reorderPhotos(Array.isArray(payload.betaPhotoOrder)?payload.betaPhotoOrder:state.products.filter(p=>p.mobileCaptureSessionId).flatMap(p=>p.photoNames||[]));renderPhotos(); };
   window.BetaSession.snapshot = sessionSnapshot; window.BetaSession.restore = restoreSessionPayload;
-  window.BetaWorkflow = { save, canEdit: writable, editBlockReason, showPhone, startPhoneWorkspace:changeWorkspace, fillSelected, cancelAI, refresh:sync,
+  window.BetaWorkflow = { save, openSession, canEdit: writable, editBlockReason, showPhone, startPhoneWorkspace:changeWorkspace, fillSelected, cancelAI, refresh:sync,
+    readSyncBaseline(id){if(!db)return;return new Promise((resolve,reject)=>{const request=db.transaction("session").objectStore("session").get(`server-baseline:${id}`);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});},
+    writeSyncBaseline(id,value){if(!db)return;return new Promise((resolve,reject)=>{const transaction=db.transaction("session","readwrite");transaction.objectStore("session").put(value,`server-baseline:${id}`);transaction.oncomplete=resolve;transaction.onabort=transaction.onerror=()=>reject(transaction.error||Error("Nie zapisano potwierdzenia synchronizacji."));});},
     cloudReady: () => ready && !recording && !pending && !batch && !backgroundJob && !qrControl?.busy && !batchPublishing && !publishingProducts.size,
     applyShared(payload, expected) {
       if (!window.BetaWorkflow.cloudReady()) throw Error("Trwa przetwarzanie. Odswiezenie sesji zostalo odlozone.");
@@ -754,19 +826,19 @@
       if (ordinaryActiveChanged) originalEdit(activeProductId);
       lastId = activeProductId; sync(); schedule();
     },
-    async importCapture(sessionId,items){
+    async importCapture(sessionId,items,options={}){
       if(!writable())throw Error("Najpierw przywroc zapis Bety lub zakoncz przetwarzanie.");
-      await window.BetaShared?.loadPhone(sessionId);
+      if(!options.background)await window.BetaShared?.loadPhone(sessionId);
       if(state.products.length+items.filter(item=>!state.products.some(product=>product.id===item.id)).length>2000)throw Error("Lista Bety przekroczylaby 2000 pozycji.");
       for(const item of items){const existing=state.products.find(product=>product.id===item.id);if(existing&&existing.mobileCaptureSessionId!==sessionId)throw Error("Konflikt identyfikatora czesci. Niczego nie nadpisano.");for(const name of item.photoNames)if(state.products.some(product=>product.id!==item.id&&product.photoNames?.includes(name)))throw Error("Zdjecie jest juz przypisane do innej aukcji.");}
-      if(activeProductId)saveActiveProductDraft();
+      if(activeProductId)saveActiveProductDraft();const previousActive=activeProductId;
       const settings=getFormProduct("defaults"),common={};for(const key of ["shippingRateId","shippingRateName","returnPolicyId","returnPolicyName","impliedWarrantyId","impliedWarrantyName","warrantyId","warrantyName","selectedVehicleId","descriptionVehicleFull","marketedBeforeGPSRObligation"])common[key]=settings[key];
       for(const item of items){let product=state.products.find(value=>value.id===item.id);if(!product){product={...common,id:item.id,title:`Czesc ${state.products.length+1}`,enteredPartNumber:"",price:"",stock:1,stockUnit:"UNIT",categoryId:"",category:"",parameterValues:{},catalogProduct:null,catalogLinkRequested:false,photoNames:[],descriptionText:"{{TYTUL}}\n\nCzesc uzywana. Stan do sprawdzenia.\n\n{{AUTO}}",descriptionFullLayout:true,betaComment:item.comment,mobileImportedComment:item.comment,mobileCaptureSessionId:sessionId};state.products.push(product);}else{if(!product.betaComment||typeof product.mobileImportedComment==="string"&&product.betaComment===product.mobileImportedComment)product.betaComment=item.comment;product.mobileImportedComment=item.comment;}product.photoNames=[...new Set([...product.photoNames,...item.photoNames])];product.mobileExpectedPhotos=item.expectedPhotos;if(item.audioBlob&&!recordings.has(product.id))recordings.set(product.id,item.audioBlob);}
       for(const item of items){const product=state.products.find(p=>p.id===item.id);product.photoNames=[...item.photoNames,...product.photoNames.filter(name=>!item.photoNames.includes(name))];}
       const imported=new Set(items.map(item=>item.id)),ordered=items.map(item=>state.products.find(p=>p.id===item.id));let position=0;
       state.products=state.products.map(product=>imported.has(product.id)?ordered[position++]:product);
       reorderPhotos(items.flatMap(item=>item.photoNames));
-      renderPhotos();renderProducts();if(items[0])editProduct(items[0].id);lastId="";sync();schedule();while(saving)await new Promise(resolve=>setTimeout(resolve,25));await save();if(dirty)throw Error("Dane telefonu sa w pamieci, ale nie potwierdzono zapisu Bety. Nie zamykaj karty; sprawdz pamiec przegladarki i wyeksportuj sesje.");showPhone();
+      renderPhotos();renderProducts();if(options.background&&previousActive&&state.products.some(product=>product.id===previousActive)){lastId="";sync();}else if(items[0]){editProduct(items[0].id);lastId="";sync();}schedule();while(saving)await new Promise(resolve=>setTimeout(resolve,25));await save();if(dirty)throw Error("Dane telefonu sa w pamieci, ale nie potwierdzono zapisu Bety. Nie zamykaj karty; sprawdz pamiec przegladarki i wyeksportuj sesje.");if(!options.background)showPhone();
     }
   };
   void window.getWystawiaczToken().then(token => fetch("/api/beta/status", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" })).then(async response => {
@@ -780,11 +852,13 @@
     db = database;
     existing = await new Promise((resolve, reject) => { const request = db.transaction("session").objectStore("session").get("current"); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
     const returnToManual=window.BetaStorage.getItem("restore-manual-once")==="true";window.BetaStorage.setItem("restore-manual-once","");
-    if(existing&&(window.BetaPhoneWorkspace||returnToManual)){await restoreSavedWorkspace(false);}
+    if(existing&&(window.BetaRelease||window.BetaPhoneWorkspace||returnToManual)){await restoreSavedWorkspace(false);}
     else if (existing) { el("betaRestore").hidden = false; storageStatus(`Istnieje lokalny zapis bety z ${new Date(existing.savedAt).toLocaleString("pl-PL")}. Mozesz go przywrocic albo rozpoczac osobna sesje z telefonu. Poprzedni zapis pozostaje chroniony.`); }
+    else if(window.BetaRelease&&window.BetaActiveSession){ready=false;storageStatus("Otwieram sesje z serwera...");await bootstrapSession();}
     else { ready = true; storageStatus("Beta gotowa. Autozapis lokalny aktywny. Zacznij od wskazania folderu zdjec."); }
     sync();
-    window.BetaShared?.connect();
-  }).catch(() => storageStatus("Pamiec bety niedostepna. Nie rozpoczynaj pracy bez zapisu. Sprawdz uprawnienia przegladarki.", true));
+    await window.BetaShared?.connect();
+    if(window.BetaRelease){document.dispatchEvent(new Event("wystawiacz-session-ready"));if(window.BetaMobile)await window.BetaMobile.refreshActive(true);}
+  }).catch(error => storageStatus(`Nie udalo sie otworzyc sesji: ${error?.message || "Nieznany blad odczytu."} Sprawdz polaczenie i odswiez karte, aby ponowic odczyt. Nie usuwaj danych przegladarki ani lokalnych kopii.`, true));
   sync();
 })();
