@@ -66,6 +66,16 @@
   loadAllegroCategory = trackCategoryLoad(loadAllegroCategory);
   const memory = window.BetaMemory.mount({ container: panel, blocked: () => !ready || recording || pending || Boolean(batch) || Boolean(qrControl?.busy), request: apiRequest, connected: () => state.allegroConnected, category: () => state.categoryId, notify: status });
   const current = () => state.products.find(product => product.id === activeProductId);
+  const diagnosticText = value => String(value || '').replace(/Bearer\s+\S+/gi,'Bearer [ukryto]').replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization)\s*[=:]\s*)[^\s,;]+/gi,'$1[ukryto]').slice(0,4000);
+  function recordAIError(product,error) {
+    product.betaAIError={time:new Date().toISOString(),message:diagnosticText(error.message||'Nieznany blad AI.'),http:Number(error.http)||null,code:diagnosticText(error.code),endpoint:diagnosticText(error.endpoint),requestId:diagnosticText(error.requestId),cancelled:error.name==='AbortError'};
+    product.betaAIDetail=product.betaAIError.message;
+    document.dispatchEvent(new Event('wystawiacz-ai-diagnostics'));
+  }
+  function aiDiagnostics() {
+    const product=current(),error=product?.betaAIError;
+    return {auction:product?`${state.products.indexOf(product)+1}. ${product.title||'Bez tytulu'}`:'Nie wybrano aukcji',status:diagnosticText(product?.betaAIResult||el('betaStatus').textContent||'Brak analizy AI.'),detail:diagnosticText(product?.betaAIDetail||statusDetails.textContent),error:error?{...error,message:diagnosticText(error.message),code:diagnosticText(error.code),endpoint:diagnosticText(error.endpoint),requestId:diagnosticText(error.requestId)}:null,warnings:(product?.betaAIProposal?.warnings||[]).filter(value=>typeof value==='string').slice(0,20).map(diagnosticText)};
+  }
   function status(message, error = false) {
     statusDetails.textContent = message.length > 100 ? message : "";
     el("betaStatus").title = message;
@@ -194,8 +204,14 @@
   async function ai(path, body, type) {
     if (!el("betaConsent").checked) throw new Error("Najpierw zaznacz zgode na wyslanie wybranego komentarza do AI.");
     const token = await window.getWystawiaczToken();
-    const response = await fetch(`/api/beta/${path}`, { method: "POST", signal: controller.signal, headers: { Authorization: `Bearer ${token}`, ...(type ? { "Content-Type": type } : {}) }, body });
-    const data = await response.json(); if (!response.ok) throw new Error(data.message || "Blad AI."); return data;
+    let response;
+    try { response = await fetch(`/api/beta/${path}`, { method: "POST", signal: controller.signal, headers: { Authorization: `Bearer ${token}`, ...(type ? { "Content-Type": type } : {}) }, body }); }
+    catch(error){error.endpoint=path;throw error;}
+    let data;
+    try { data=await response.json(); }
+    catch { const error=new Error(`Serwer nie zwrocil poprawnej odpowiedzi JSON (HTTP ${response.status}).`);error.http=response.status;error.endpoint=path;throw error; }
+    if (!response.ok) {const error=new Error(data.message || `Blad AI (HTTP ${response.status}).`);error.http=response.status;error.code=data.code;error.endpoint=path;error.requestId=response.headers.get('x-request-id')||data.requestId;throw error;}
+    return data;
   }
   const labelCache = new WeakMap();
   const resetPhotoRead=document.createElement("button");resetPhotoRead.type="button";resetPhotoRead.textContent="Ponowny odczyt zdjec";resetPhotoRead.title="Usuwa zapis OCR i odnawia limit mocniejszej weryfikacji biezacej aukcji. Nastepne Wypelnij AI moze ponownie naliczyc koszt odczytu zdjec i analizy danych.";
@@ -414,7 +430,7 @@
         schedule();status(`AI przeanalizowalo komentarz, zdjecie (jesli dostepne), auta i dostepne zrodla. ${el("betaFillEmpty").checked?"Uzupelniono dostepne puste pola. ":""}${label.warning?label.warning+" ":""}Sprawdz wynik i ostrzezenia w Opcjach AI. Niczego nie wystawiono.`);
       }
       return true;
-    } catch (error) { product.betaAIResult=error.name === "AbortError" ? "AI: przerwano oczekiwanie." : `AI: ${error.message}`;status(error.name === "AbortError" ? "Anulowano oczekiwanie. Pola pozostaly bez zmian." : error.message, true);schedule();return false; }
+    } catch (error) { recordAIError(product,error);product.betaAIResult=error.name === "AbortError" ? "AI: przerwano oczekiwanie." : 'AI: blad - otworz Szczegoly AI.';status(error.name === "AbortError" ? "Anulowano oczekiwanie. Pola pozostaly bez zmian." : product.betaAIResult, true);schedule();return false; }
     finally { pending = false; window.BetaAIFilling = false; controller = null; renderProducts(); }
   }
   el("betaTranscribe").onclick = () => void process(true);
@@ -545,7 +561,7 @@
       while(backgroundQueue.length){
         backgroundJob=backgroundQueue.shift();controller=new AbortController();sync();
         try{await runBackgroundAI(backgroundJob);}
-        catch(error){const product=state.products.find(item=>item.id===backgroundJob.id);if(product){product.betaAIResult=error.name==="AbortError"?"AI: przerwano oczekiwanie.":"AI: blad - sprawdz Opcje AI.";product.betaAIDetail=error.message;} }
+        catch(error){const product=state.products.find(item=>item.id===backgroundJob.id);if(product){recordAIError(product,error);product.betaAIResult=error.name==="AbortError"?"AI: przerwano oczekiwanie.":"AI: blad - otworz Szczegoly AI.";} }
         finally{backgroundJob=null;controller=null;renderProducts();schedule();await save();await window.BetaShared?.save();}
       }
     }finally{backgroundPumping=false;renderProducts();status(current()?.betaAIResult||"");statusDetails.textContent=current()?.betaAIDetail||"";schedule();}
@@ -906,7 +922,7 @@
   sessionSnapshot = function () { return { ...originalSnapshot(), ...(window.BetaActiveSession?{unifiedSession:window.BetaActiveSession}:{}), betaSeparators: qrControl.snapshot(), betaPhotoOrder:[...state.localPhotosByName.keys()] }; };
   restoreSessionPayload = async function (payload) { if(backgroundPumping)throw Error("Najpierw zakoncz lub przerwij kolejke AI.");await originalRestore(payload); qrControl.restore(payload.betaSeparators); reorderPhotos(Array.isArray(payload.betaPhotoOrder)?payload.betaPhotoOrder:state.products.filter(p=>p.mobileCaptureSessionId).flatMap(p=>p.photoNames||[]));renderPhotos(); };
   window.BetaSession.snapshot = sessionSnapshot; window.BetaSession.restore = restoreSessionPayload;
-  window.BetaWorkflow = { save, savePublication, openSession, continueSession,appendProducts,canEdit: writable, editBlockReason, showPhone, startPhoneWorkspace:changeWorkspace, fillSelected, cancelAI, refresh:sync,
+  window.BetaWorkflow = { save, savePublication, openSession, continueSession,appendProducts,aiDiagnostics,canEdit: writable, editBlockReason, showPhone, startPhoneWorkspace:changeWorkspace, fillSelected, cancelAI, refresh:sync,
     readSyncBaseline(id){if(!db)return;return new Promise((resolve,reject)=>{const request=db.transaction("session").objectStore("session").get(`server-baseline:${id}`);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});},
     writeSyncBaseline(id,value){if(!db)return;return new Promise((resolve,reject)=>{const transaction=db.transaction("session","readwrite");transaction.objectStore("session").put(value,`server-baseline:${id}`);transaction.oncomplete=resolve;transaction.onabort=transaction.onerror=()=>reject(transaction.error||Error("Nie zapisano potwierdzenia synchronizacji."));});},
     cloudReady: () => ready && (!rolling||rollPhase==='old'||rollPhase==='new') && !recording && !pending && !batch && !backgroundJob && !qrControl?.busy && !batchPublishing && !publishingProducts.size,

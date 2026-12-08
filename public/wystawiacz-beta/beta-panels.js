@@ -41,6 +41,25 @@
   }
   const ai = dialog("betaAIDialog", "Opcje AI");
   const sessions = dialog("betaSessionsDialog", "Sesje");
+  const diagnostics=dialog('betaAIDiagnosticsDialog','Szczegoly AI');
+  const diagnosticsContent=diagnostics.querySelector('.beta-dialog-content');
+  const report=document.createElement('textarea');report.id='betaAIDiagnosticReport';report.readOnly=true;report.rows=15;report.setAttribute('aria-label','Raport diagnostyczny AI');report.style.cssText='box-sizing:border-box;width:100%;resize:vertical;white-space:pre-wrap';
+  const copyReport=document.createElement('button');copyReport.type='button';copyReport.textContent='Kopiuj raport';
+  const copyStatus=document.createElement('p');copyStatus.setAttribute('role','status');
+  const diagnosticNote=document.createElement('p');diagnosticNote.textContent='Szczegoly dotycza wybranej aukcji. Ostatni blad pozostaje dostepny takze po ponowieniu. Otwarcie okna nie uruchamia AI.';
+  diagnosticsContent.append(diagnosticNote,report,copyReport,copyStatus);
+  function refreshDiagnostics(){
+    const data=window.BetaWorkflow.aiDiagnostics(),error=data.error;
+    const advice=error?.http===401||error?.http===403?'Sprawdz logowanie i dostep do AI.':error?.http===429?'Sprawdz limit AI lub srodki. Nie ponawiaj wielokrotnie.':error?.http>=500?'Blad serwera lub dostawcy AI. Zachowaj raport i ponow pozniej.':error?'Przekaz raport do sprawdzenia. Dane aukcji pozostaja zapisane.':'';
+    report.value=[`Aukcja: ${data.auction}`,`Status: ${data.status}`,data.detail?`Informacja: ${data.detail}`:'',error?'\nOstatni blad:':'',error?.time?`Czas: ${error.time}`:'',error?.message?`Komunikat: ${error.message}`:'',error?.http?`HTTP: ${error.http}`:'',error?.code?`Kod: ${error.code}`:'',error?.endpoint?`Etap / API: ${error.endpoint}`:'',error?.requestId?`Identyfikator zadania: ${error.requestId}`:'',!error?'Brak zapisanego raportu technicznego. Starsze bledy moga miec tylko powyzszy komunikat.':'',advice,data.warnings.length?'\nOstrzezenia:\n'+data.warnings.join('\n'):''].filter(Boolean).join('\n');
+    copyStatus.textContent='';
+  }
+  copyReport.onclick=async()=>{try{await navigator.clipboard.writeText(report.value);copyStatus.textContent='Skopiowano raport.';}catch{report.focus();report.select();copyStatus.textContent='Zaznaczono raport. Skopiuj go Ctrl+C.';}};
+  const diagnosticButton=document.createElement('button');diagnosticButton.type='button';diagnosticButton.id='betaOpenAIDiagnostics';diagnosticButton.textContent='Szczegoly AI';diagnosticButton.setAttribute('aria-haspopup','dialog');
+  el('betaStatus').after(diagnosticButton);
+  const optionsDiagnosticButton=diagnosticButton.cloneNode(true);optionsDiagnosticButton.id='betaOptionsAIDiagnostics';ai.querySelector('.beta-dialog-content').append(optionsDiagnosticButton);
+  for(const button of [diagnosticButton,optionsDiagnosticButton])button.onclick=()=>{refreshDiagnostics();open(diagnostics);};
+  document.addEventListener('wystawiacz-ai-diagnostics',()=>{if(diagnostics.open)refreshDiagnostics();});
   const aiContent = ai.querySelector(".beta-dialog-content");
   const sessionContent = sessions.querySelector(".beta-dialog-content");
   aiContent.append(document.querySelector(".beta-workflow"));
@@ -140,7 +159,7 @@
   });
 
   function open(node) {
-    for (const other of [ai, sessions]) if (other !== node && other.open) other.close();
+    for (const other of [ai, sessions, diagnostics]) if (other !== node && other.open) other.close();
     if (!node.open) node.showModal();
   }
   el("betaOpenAI").onclick = () => { open(ai); document.dispatchEvent(new Event("wystawiacz-ai-details-open")); };
