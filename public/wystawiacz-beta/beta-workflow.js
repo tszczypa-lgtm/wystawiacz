@@ -526,6 +526,7 @@
       for (const name of removedPhotos) persistedPhotos.delete(name);
       for (const [id, blob] of audio) persistedAudio.set(id, blob);
       storageStatus(`Zapisano bete lokalnie: ${new Date().toLocaleTimeString("pl-PL")}. Zdjecia i nagrania sa w pamieci tej przegladarki. Nie czysc danych witryny bez kopii.`);
+      void window.BetaShared?.save();
     } catch { dirty = true; storageStatus("Nie zapisano bety! Mozliwy brak miejsca lub blokada pamieci. Nie zamykaj karty: wyeksportuj sesje JSON i nagrania; zachowaj oryginalny folder zdjec.", true); }
     finally { saving = false; if (dirty && !recording) { clearTimeout(timer); timer = setTimeout(() => void save(), 5000); } }
   }
@@ -576,8 +577,22 @@
   restoreSessionPayload = async function (payload) { await originalRestore(payload); qrControl.restore(payload.betaSeparators); reorderPhotos(Array.isArray(payload.betaPhotoOrder)?payload.betaPhotoOrder:state.products.filter(p=>p.mobileCaptureSessionId).flatMap(p=>p.photoNames||[]));renderPhotos(); };
   window.BetaSession.snapshot = sessionSnapshot; window.BetaSession.restore = restoreSessionPayload;
   window.BetaWorkflow = { save, canEdit: writable, editBlockReason, showPhone, startPhoneWorkspace:changeWorkspace, fillSelected, cancelAI, refresh:sync,
+    cloudReady: () => ready && !recording && !pending && !batch && !qrControl?.busy && !batchPublishing && !publishingProducts.size,
+    applyShared(payload, expected) {
+      payload = window.SessionSafety.validate(payload);
+      if (expected) {
+        const current = new Map(window.BetaSession.snapshot().products.map(product => [product.id, product]));
+        if (expected.products.some(product => window.SharedListingSessions.content({products:[current.get(product.id) || null]}) !== window.SharedListingSessions.content({products:[product]}))) throw Error("Zmieniono pola podczas odczytu z konta. Nie nadpisano zmian; ponow zapis po zakonczeniu edycji.");
+      }
+      const incoming = new Map(payload.products.map(product => [product.id, product]));
+      state.products = state.products.map(product => incoming.get(product.id) || product);
+      for (const product of payload.products) if (!state.products.some(value => value.id === product.id)) state.products.push(product);
+      for (const vehicle of payload.vehicles || []) if (!state.vehicles.some(value => value.id === vehicle.id)) state.vehicles.push(vehicle);
+      renderProducts(); renderVehicles(); if (activeProductId && incoming.has(activeProductId)) originalEdit(activeProductId); lastId = ""; sync(); schedule();
+    },
     async importCapture(sessionId,items){
       if(!writable())throw Error("Najpierw przywroc zapis Bety lub zakoncz przetwarzanie.");
+      await window.BetaShared?.loadPhone(sessionId);
       if(state.products.length+items.filter(item=>!state.products.some(product=>product.id===item.id)).length>2000)throw Error("Lista Bety przekroczylaby 2000 pozycji.");
       for(const item of items){const existing=state.products.find(product=>product.id===item.id);if(existing&&existing.mobileCaptureSessionId!==sessionId)throw Error("Konflikt identyfikatora czesci. Niczego nie nadpisano.");for(const name of item.photoNames)if(state.products.some(product=>product.id!==item.id&&product.photoNames?.includes(name)))throw Error("Zdjecie jest juz przypisane do innej aukcji.");}
       if(activeProductId)saveActiveProductDraft();
@@ -605,6 +620,7 @@
     else if (existing) { el("betaRestore").hidden = false; storageStatus(`Istnieje lokalny zapis bety z ${new Date(existing.savedAt).toLocaleString("pl-PL")}. Mozesz go przywrocic albo rozpoczac osobna sesje z telefonu. Poprzedni zapis pozostaje chroniony.`); }
     else { ready = true; storageStatus("Beta gotowa. Autozapis lokalny aktywny. Zacznij od wskazania folderu zdjec."); }
     sync();
+    window.BetaShared?.connect();
   }).catch(() => storageStatus("Pamiec bety niedostepna. Nie rozpoczynaj pracy bez zapisu. Sprawdz uprawnienia przegladarki.", true));
   sync();
 })();

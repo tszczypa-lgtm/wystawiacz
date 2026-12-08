@@ -32,7 +32,8 @@
         }
       }
       const carLibrary=window.BetaRelease&&(request.method==="GET"&&["/api/workspace/vehicles","/api/workspace/vehicle-history"].includes(url.pathname)||request.method==="PUT"&&url.pathname==="/api/workspace/vehicles");
-      if (url.pathname.startsWith("/api/workspace/")&&!carLibrary || (!window.BetaRelease && (url.pathname.startsWith("/api/allegro/")||url.pathname.startsWith("/api/ovoko/")) && request.method !== "GET")) {
+      const sharedSessions=window.BetaRelease&&(url.pathname==="/api/workspace/tool-session"&&["GET","PUT"].includes(request.method)||url.pathname==="/api/workspace/sessions"&&request.method==="GET"&&url.searchParams.get("kind")==="tools");
+      if (url.pathname.startsWith("/api/workspace/")&&!carLibrary&&!sharedSessions || (!window.BetaRelease && (url.pathname.startsWith("/api/allegro/")||url.pathname.startsWith("/api/ovoko/")) && request.method !== "GET")) {
         return Response.json({ message: "Beta: publikacja, zmiany Allegro i zapis w stabilnych sesjach sa zablokowane." }, { status: 403 });
       }
     }

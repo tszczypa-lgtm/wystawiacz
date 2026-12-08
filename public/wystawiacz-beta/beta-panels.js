@@ -6,6 +6,7 @@
   toolbar.className = "beta-toolbar";
   toolbar.innerHTML = '<div class="beta-toolbar-actions"><button id="betaOpenAI" type="button" aria-haspopup="dialog">Opcje AI</button><button id="betaOpenSessions" type="button" aria-haspopup="dialog">Sesje</button><small id="betaWorkspaceLabel"></small></div>';
   document.querySelector(".creation-heading").after(toolbar);
+  if (window.BetaShared) { const badge = document.createElement("small"); badge.id = "sharedListingBadge"; badge.textContent = "Wspolny zapis na koncie"; toolbar.querySelector(".beta-toolbar-actions").append(badge); }
   document.getElementById("accountNavigation").prepend(document.querySelector(".beta-mode-switch"));
   const comment = document.createElement("section");
   comment.className = "beta-comment-panel";
@@ -48,7 +49,8 @@
   sessionContent.innerHTML = '<div class="beta-session-tabs" role="tablist" aria-label="Obsluga sesji"><button id="betaSessionsPhone" type="button" role="tab" aria-controls="betaPhonePane" aria-selected="true">Z telefonu</button><button id="betaSessionsCurrent" type="button" role="tab" aria-controls="betaCurrentPane" aria-selected="false">Biezaca praca</button></div><section id="betaPhonePane" role="tabpanel" aria-labelledby="betaSessionsPhone"></section><section id="betaCurrentPane" role="tabpanel" aria-labelledby="betaSessionsCurrent" hidden></section>';
   const phonePane = el("betaPhonePane"), currentPane = el("betaCurrentPane");
   currentPane.append(document.querySelector(".session-card"));
-  document.querySelector(".session-card h2").textContent = "Zapis na tym komputerze";
+  document.querySelector(".session-card h2").textContent = window.BetaRelease ? "Wspolna praca i kopia lokalna" : "Zapis na tym komputerze";
+  if (el("sharedListingControls")) sessionContent.prepend(el("sharedListingControls"));
   el("sessionNameInput").setAttribute("placeholder", "Nazwa biezacej pracy");
   const nameLabel = document.createElement("label");
   nameLabel.className = "beta-session-name-label";

@@ -1,0 +1,37 @@
+# Wspolne rozpoznanie aukcji
+
+Tryb produkcyjny z aplikacji / separatorow zapisuje dane listy i wyniki AI
+w `workspace_sessions`, na uwierzytelnionym koncie Wystawiacza. Zdjecia
+i nagrania nadal sa lokalne. Zamknieta Beta pozostaje odizolowana.
+Nie potrzeba nowej migracji: wykorzystujemy tabele i wersjonowane RPC z 004.
+
+- Po wdrozeniu otworz na pierwszym komputerze poprzednia lokalna prace
+  (Sesje / Biezaca praca / Wznow poprzednia prace). Nie czysc danych witryny.
+- Autozapis przesle rozpoznane pola bez ponownego wywolywania AI.
+- Na drugim komputerze otworz te sama sesje telefonu i jej folder zdjec.
+  Import pobierze uzupelnienia z konta przed tworzeniem pustych pozycji.
+- Inne listy mozna otworzyc przez Sesje / Otworz z konta.
+- Oba komputery musza korzystac z tego samego konta firmy. Inne konta nie
+  otrzymuja dostepu do listy, nawet znajac jej identyfikator.
+- Przy konflikcie wersji zapis zostaje zatrzymany. Zachowaj lokalny JSON
+  przed otwarciem wspolnej wersji. Nie ma automatycznego nadpisywania
+  roznych recznych poprawek. To nie jest edytor czasu rzeczywistego.
+
+Sesja telefonu ma deterministyczny UUID SHA-256 z osobna przestrzenia nazw.
+Zapis obejmuje wszystkie pola produktu (rowniez OEM, opis, propozycje AI,
+oznaczenia zdjec i identyfikatory publikacji), ale bez obiektu `image`.
+Nowe endpointy `/api/workspace/tool-session` akceptuja format Bety;
+stabilny format i listy pozostaja osobne. Zapis korzysta z istniejacego
+CAS `revision`, limitu 5 MB i historii poprzednich wersji.
+
+Testy:
+
+```text
+node scripts/test-shared-listing-sessions.mjs
+node scripts/test-shared-listing-api.mjs
+node scripts/test-shared-listing-browser.mjs
+node scripts/test-beta-browser.mjs
+```
+
+Testy przegladarki wymagaja `PLAYWRIGHT_MODULE` wskazujacego modul Playwright.
+Korzystaja z lokalnych atrap API, bez platnych wywolan AI i bez publikacji.

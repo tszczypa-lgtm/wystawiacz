@@ -63,8 +63,11 @@ export async function handleWorkspaceApi(request: Request, env: AccountEnv) {
       await context.db("workspace_preferences?on_conflict=owner_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify({ owner_id: context.user.id, description_template: input.descriptionTemplate }) });
       return reply({ ok: true });
     }
-    if (request.method === "GET" && path === "/sessions") return reply({ sessions: await context.db(`workspace_sessions?owner_id=eq.${context.user.id}&select=id,name,revision,updated_at&order=updated_at.desc&limit=100`) });
-    if (request.method === "GET" && path === "/session") {
+    if (request.method === "GET" && path === "/sessions") {
+      const filter = url.searchParams.get("kind") === "tools" ? "&payload->>format=eq.wystawiacz-beta-session" : "&payload->>format=eq.wystawiacz-allegro-session";
+      return reply({ sessions: await context.db(`workspace_sessions?owner_id=eq.${context.user.id}${filter}&select=id,name,revision,updated_at&order=updated_at.desc&limit=100`) });
+    }
+    if (request.method === "GET" && (path === "/session" || path === "/tool-session")) {
       const id = url.searchParams.get("id") || "";
       if (!uuid.test(id)) return reply({ message: "Nieprawidlowa sesja." }, 400);
       const revision = url.searchParams.get("revision");
@@ -73,6 +76,7 @@ export async function handleWorkspaceApi(request: Request, env: AccountEnv) {
         ? `workspace_session_versions?owner_id=eq.${context.user.id}&session_id=eq.${id}&revision=eq.${revision}&select=payload,revision`
         : `workspace_sessions?owner_id=eq.${context.user.id}&id=eq.${id}&select=payload,revision`) as { payload: unknown; revision: number }[];
       if (!rows[0]) return reply({ message: "Nie znaleziono sesji." }, 404);
+      if (path === "/tool-session" && (rows[0].payload as {format?: string})?.format !== "wystawiacz-beta-session") return reply({ message: "To nie jest sesja z aplikacji lub separatorow." }, 409);
       return reply(rows[0]);
     }
     if (request.method === "GET" && path === "/versions") {
@@ -80,13 +84,14 @@ export async function handleWorkspaceApi(request: Request, env: AccountEnv) {
       if (!uuid.test(id)) return reply({ message: "Nieprawidlowa sesja." }, 400);
       return reply({ versions: await context.db(`workspace_session_versions?owner_id=eq.${context.user.id}&session_id=eq.${id}&select=revision,created_at&order=revision.desc&limit=20`) });
     }
-    if (request.method === "PUT" && path === "/session") {
+    if (request.method === "PUT" && (path === "/session" || path === "/tool-session")) {
       if (request.headers.get("Origin") !== url.origin) return reply({ message: "Nieprawidlowe zrodlo." }, 403);
       if (Number(request.headers.get("Content-Length")) > 5 * 1024 * 1024) return reply({ message: "Sesja przekracza 5 MB." }, 413);
       const raw = await request.text();
       if (new TextEncoder().encode(raw).length > 5 * 1024 * 1024) return reply({ message: "Sesja przekracza 5 MB." }, 413);
       const input = JSON.parse(raw);
-      if (typeof input.id !== "string" || !uuid.test(input.id) || !Number.isInteger(input.revision) || input.revision < 0 || input.payload?.format !== "wystawiacz-allegro-session" || !Array.isArray(input.payload.products) || input.payload.products.length > 2000) return reply({ message: "Nieprawidlowa sesja." }, 400);
+      const format = path === "/tool-session" ? "wystawiacz-beta-session" : "wystawiacz-allegro-session";
+      if (typeof input.id !== "string" || !uuid.test(input.id) || !Number.isInteger(input.revision) || input.revision < 0 || input.payload?.format !== format || !Array.isArray(input.payload.products) || input.payload.products.length > 2000) return reply({ message: "Nieprawidlowa sesja." }, 400);
       // Images remain on the user's computer; only listing data enters the database.
       for (const product of input.payload.products) {
         if (!product || typeof product !== "object" || !Array.isArray(product.photoNames)) return reply({ message: "Nieprawidlowa pozycja." }, 400);
