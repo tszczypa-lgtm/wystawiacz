@@ -63,8 +63,6 @@
   const aiContent = ai.querySelector(".beta-dialog-content");
   const sessionContent = sessions.querySelector(".beta-dialog-content");
   aiContent.append(document.querySelector(".beta-workflow"));
-  const qrTools=document.querySelector('.beta-qr-tools');
-  if(qrTools){document.querySelector('.photos-card .card-heading').after(qrTools);qrTools.after(comment);}
   aiContent.append(el("betaLabelResult"));
   document.querySelector(".beta-workflow").hidden = false;
   el("betaAIDetails").open = true;

@@ -83,6 +83,10 @@
 .beta-workflow button:disabled, .beta-qr-tools button:disabled { cursor: not-allowed; opacity: .5; }
 .beta-qr-tools #betaSplitAI { background: #ff5a00; border-color: #ff5a00; color: white; font-weight: 700; }
 .beta-qr-tools small { flex-basis: 100%; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.beta-qr-tools { gap: 5px; margin: 8px 0 0; }
+.beta-qr-tools button { padding: 6px 8px; }
+.beta-qr-tools small:empty { display: none; }
+.beta-qr-tools + .photo-grid { margin-top: 6px; }
 .beta-comment-row { display: flex; align-items: stretch; gap: 6px; margin-top: 5px; }
 .beta-comment-row textarea { flex: 1; min-width: 0; width: 100%; min-height: 52px; padding: 8px; border: 1px solid #cbd5e1; border-radius: 8px; background: white; margin: 0; resize: vertical; font: inherit; font-size: 13px; }
 .beta-comment-row .beta-mic { flex: 0 0 38px; display: grid; place-items: center; padding: 6px; }

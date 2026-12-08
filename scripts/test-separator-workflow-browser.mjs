@@ -47,6 +47,12 @@ try{
   }
   previewPhotoName='IMG_3.jpg';renderPhotos();
  });
+ for(const width of [1500,390]){
+  await page.setViewportSize({width,height:1000});
+  const layout=await page.evaluate(()=>{const strip=document.querySelector('.beta-qr-tools'),grid=document.getElementById('photoGrid');return {adjacent:strip.nextElementSibling===grid,gap:grid.getBoundingClientRect().top-strip.getBoundingClientRect().bottom,width:strip.getBoundingClientRect().width,scroll:strip.scrollWidth,button:document.getElementById('betaManualQR').textContent};});
+  assert.equal(layout.adjacent,true,'QR strip sits directly at the thumbnail list');assert.ok(layout.gap>=0&&layout.gap<=12,'No intervening preview or comment to scroll past');assert.ok(layout.scroll<=layout.width+1,'Compact strip fits desktop and phone');assert.equal(layout.button,'Wstaw QR');
+ }
+ await page.setViewportSize({width:1500,height:1000});
  await page.locator('#betaManualQR').click();
  const order=await page.evaluate(()=>[...state.localPhotosByName.keys()]);
  assert.equal(order.length,4,'Manual action inserts a real QR image');

@@ -26,8 +26,9 @@
     const manual = new Set(), manualAfter = new Set(), cache = new WeakMap(), recognized = new Set();
     let scanning = false, cancelled = false, preview = null, revision = 0;
     const toolbar = document.createElement("div"); toolbar.className = "beta-qr-tools";
-    toolbar.innerHTML = '<button id="betaMakeQR" type="button">QR do wydruku</button><button id="betaManualQR" type="button" title="Wstaw prawdziwe zdjecie QR przed wybranym zdjeciem">Wstaw QR miedzy zdjecia</button><button id="betaSplitAI" type="button" title="Lokalny podzial calego folderu po QR i recznych separatorach. Bez wysylania zdjec do AI.">Podziel na aukcje</button><button id="betaCancelSplit" type="button" hidden>Anuluj skanowanie</button><small id="betaQrStatus" role="status"></small>';
-    document.querySelector(".photos-card .card-heading").after(toolbar);
+    toolbar.setAttribute('role','group');toolbar.setAttribute('aria-label','Separatory przy liscie zdjec');
+    toolbar.innerHTML = '<button id="betaManualQR" type="button" title="Wstaw prawdziwe zdjecie QR przed wybrana miniatura">Wstaw QR</button><button id="betaSplitAI" type="button" title="Lokalny podzial calego folderu po QR i recznych separatorach. Bez wysylania zdjec do AI.">Podziel na aukcje</button><button id="betaMakeQR" type="button">QR do wydruku</button><button id="betaCancelSplit" type="button" hidden>Anuluj skanowanie</button><small id="betaQrStatus" role="status"></small>';
+    document.getElementById('photoGrid').before(toolbar);
     const el = id => document.getElementById(id);
     const report = (message, error = false) => { el("betaQrStatus").textContent = message; el("betaQrStatus").classList.toggle("error", error); };
     const qrDialog = document.createElement("dialog"); qrDialog.id = "betaQrDialog";
@@ -68,6 +69,8 @@
       });
     }
     function refresh() {
+      const anchor=document.getElementById(options.state.localPhotosByName.size?'photoGrid':'photoBrowserEmpty');
+      if(anchor&&toolbar.nextElementSibling!==anchor)anchor.before(toolbar);
       const locked = options.blocked();
       el("betaSplitAI").disabled = scanning || locked || !options.state.localPhotosByName.size;
       el("betaMakeQR").disabled = scanning || locked;
