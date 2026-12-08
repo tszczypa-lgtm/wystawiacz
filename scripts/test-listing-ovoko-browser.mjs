@@ -5,7 +5,7 @@ import {pathToFileURL,fileURLToPath} from "node:url";
 const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const root=new URL("../public/wystawiacz/",import.meta.url),library=new Map();
 let carCreates=0,allegroWrites=0,partWrites=0,nativeWrites=0,failPart=true,connected=false,requests=[],editWrites=0;
-let activationWaits=2,activationForever=false,activationReads=0,accessDenied=false;
+let activationWaits=2,activationForever=false,activationReads=0,accessDenied=false,directDraft=false;
 const oldCar={id:"old-session-car",manufacturer:"BMW",short:"BMW F40",full:"BMW F40 2020",buttonLabel:"Stare BMW"};
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,"http://fixture.test"),path=url.pathname;
@@ -30,7 +30,11 @@ const server=createServer(async(req,res)=>{
    }else data=url.searchParams.has("id")?{vehicle:library.get(url.searchParams.get("id"))}:{vehicles:[...library.values()].slice(Number(url.searchParams.get("offset")||0),Number(url.searchParams.get("offset")||0)+100)};
   }
   if(path==="/api/workspace/vehicle-history")data={sessions:Array.from({length:101},(_,i)=>({id:String(i),vehicles:i===100?[oldCar]:[]})).slice(Number(url.searchParams.get("offset")||0),Number(url.searchParams.get("offset")||0)+100)};
-  if(path==="/api/ovoko/workspace-category")data={category:{id:"3",name:"Pompy"}};
+  if(path==="/api/ovoko/workspace-category"){
+   if(body.query==="sterownik")await new Promise(resolve=>setTimeout(resolve,650));
+   const rows=[{id:"3",name:"Pompy ABS",path:"Hamulce / ABS / Pompy ABS"},{id:"4",name:"Sterownik silnika",path:"Elektronika / Sterowniki / Sterownik silnika"}];
+   data={category:rows[0],suggestions:body.query?rows.filter(row=>row.name.toLowerCase().includes(body.query.toLowerCase())):rows};
+  }
   if(path==="/api/ovoko/read")data={rows:body.operation==="brands"?[{id:"1",name:"Volkswagen"}]:body.operation==="models"?[{id:"164",name:"Golf VII",years:"2012 - 2020"}]:[{id:"3",name:"Pompy",level:"3"}]};
   if(path==="/api/ovoko/test")data={brands:[{id:"1",name:"Volkswagen"}]};
   if(path==="/api/ovoko/workspace-vehicle"){if(body.create)carCreates++;data={ok:true,carId:"101"};}
@@ -38,7 +42,7 @@ const server=createServer(async(req,res)=>{
   if(path==="/api/ovoko/workspace-listing"){
    if(accessDenied){res.statusCode=403;res.end(JSON.stringify({message:"Allegro odmowilo dostepu do tej oferty",code:"allegro_offer_access_denied"}));return;}
    assert.ok(library.has(body.vehicleId));assert.equal(body.price,"120.00");
-   if(body.operation==="prepare"){activationReads++;data=activationForever||activationWaits-->0?{activationPending:true,allegroStatus:'ACTIVATING',retryAfter:1}:{ok:true,allegroStatus:'ACTIVE',prepared:{donorId:"101"},expectedSource:{price:"100.00",stock:1}};}
+   if(body.operation==="prepare"){activationReads++;data=!directDraft&&(activationForever||activationWaits-->0)?{activationPending:true,allegroStatus:'ACTIVATING',retryAfter:1}:{ok:true,allegroStatus:directDraft?'INACTIVE':'ACTIVE',prepared:{donorId:"101"},expectedSource:{price:"100.00",stock:1}};}
    else{partWrites++;if(failPart){res.statusCode=502;data={message:"Testowy blad Ovoko"};}else data={ok:true,partId:"222"};}
   }
   if(path==="/api/ovoko/workspace-native"){
@@ -85,6 +89,29 @@ try{
  assert.equal(await page.evaluate(()=>state.vehicles.length),0);
  assert.equal(await page.evaluate(()=>getSelectedVehicle().libraryId),id);
  await page.waitForFunction(()=>document.querySelector("#listingOvokoCategory").options[0].textContent.includes("Auto:"));
+ await page.evaluate(()=>document.querySelector("#summaryCard").classList.remove("hidden"));
+ const categorySearch=page.locator('#listingOvokoCategorySearch');
+ const dialogsBefore=await page.locator('dialog').count();
+ await categorySearch.fill('sterownik');
+ for(let i=0;i<30&&!requests.some(row=>row.path==='/api/ovoko/workspace-category'&&row.body.query==='sterownik');i++)await new Promise(resolve=>setTimeout(resolve,30));
+ await categorySearch.fill('pompy');
+ await page.getByRole('option',{name:/Pompy ABS/}).waitFor();await new Promise(resolve=>setTimeout(resolve,750));
+ assert.equal(await page.getByRole('option',{name:/Sterownik silnika/}).count(),0,'An old search response cannot replace the latest query');
+ await categorySearch.press('ArrowDown');await categorySearch.press('Enter');
+ assert.equal(await page.locator('#listingOvokoCategory').inputValue(),'3');
+ assert.equal(await page.locator('#listingOvokoCategoryResults').isHidden(),true);
+ assert.equal((await page.evaluate(()=>ListingOvoko.capture(getSelectedVehicle()))).categoryName,'Pompy ABS');
+ await page.locator('#titleInput').fill('STEROWNIK SILNIKA ECU VW');await new Promise(resolve=>setTimeout(resolve,1300));
+ assert.equal(await page.locator('#listingOvokoCategory').inputValue(),'3','Changing title cannot overwrite a manual category');
+ await categorySearch.fill('brak-takiej-kategorii');await page.locator('#listingOvokoCategoryResults').filter({hasText:'Brak wynikow'}).waitFor();await categorySearch.press('Escape');
+ assert.equal(await categorySearch.inputValue(),'Pompy ABS','Typing alone does not silently change a selected category');
+ assert.equal(await page.locator('dialog').count(),dialogsBefore,'Category search never opens a large dialog');
+ await page.setViewportSize({width:390,height:850});await categorySearch.fill('pompy');await page.getByRole('option',{name:/Pompy ABS/}).waitFor();
+ assert.ok((await page.locator('#listingOvokoCategoryResults').boundingBox()).height<=232,'Dropdown stays small and scrolls inside the field');
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'Compact category search fits a phone');
+ await mkdir(new URL('../outputs/checks/',import.meta.url),{recursive:true});await categorySearch.scrollIntoViewIfNeeded();await page.screenshot({path:fileURLToPath(new URL('../outputs/checks/ovoko-category-search-mobile.png',import.meta.url))});
+ await page.locator('#listingOvokoCategoryAuto').click();assert.equal(await page.locator('#listingOvokoCategory').inputValue(),'');
+ await page.setViewportSize({width:1500,height:1050});
  await page.evaluate(()=>document.querySelector("#summaryCard").classList.remove("hidden"));
  const info=page.locator('.summary-actions .info-help > button');
  await info.hover();assert.equal(await page.locator('.summary-actions [role=tooltip]').isVisible(),true);
@@ -229,5 +256,12 @@ try{
  assert.equal(partWrites,beforeDenied);assert.equal(await page.evaluate(()=>state.products.find(p=>p.id==='denied').ovokoPendingActivation),false,'Real access denial clears stale activation state');
  assert.equal(await page.evaluate(()=>state.products.find(p=>p.id==='denied').ovokoErrorCode),'allegro_offer_access_denied');
  assert.equal(await page.evaluate(()=>state.products.find(p=>p.id==='denied').allegroOfferId),'557','An access error must never erase the existing Allegro ID');
+ accessDenied=false;directDraft=true;
+ await page.evaluate(id=>{state.products.push({id:'draft-now',title:'Sterownik',allegroOfferId:'558',stock:1,ovokoPendingActivation:true,ovokoListing:{enabled:true,target:'both',price:'120.00',stockMode:'shared',categoryId:'',vehicleId:id,vehicleName:''}});},id);
+ const beforeDraft=partWrites,readsBeforeDraft=activationReads;await page.evaluate(()=>publishProduct('draft-now','ovoko'));
+ assert.equal(partWrites,beforeDraft+1);assert.equal(activationReads,readsBeforeDraft+1,'A readable draft proceeds on the first preparation, no activation poll');
+ assert.equal(await page.evaluate(()=>state.products.find(p=>p.id==='draft-now').allegroPublicationStatus),'INACTIVE');
+ assert.equal(await page.evaluate(()=>state.products.find(p=>p.id==='draft-now').ovokoResult.done),true,'Inactive Allegro and published Ovoko are independent statuses');
+ assert.equal(await page.evaluate(()=>state.products.find(p=>p.id==='draft-now').ovokoPendingActivation),false);
  console.log("Listing Ovoko browser: compact fields, dual-channel activation wait, bounded pending reads, no duplicate Allegro creation, native stock progress and portal retry passed. No live publications.");
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

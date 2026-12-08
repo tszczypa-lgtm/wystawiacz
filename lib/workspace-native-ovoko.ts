@@ -6,7 +6,7 @@ import {bulkOvokoPart} from "./ovoko-bulk";
 import type {OvokoPublishEnv} from "./ovoko-publish";
 import {additionalOvokoCodes,type OvokoSourcePreview} from "./ovoko-preparation";
 import {OvokoError,parseOvokoRead,ovokoPageData} from "./ovoko-read";
-import {suggestOvokoCategories} from "./ovoko-suggestions";
+import {suggestOvokoCategories,searchOvokoCategories} from "./ovoko-suggestions";
 import {ovokoWriteClient,ovokoWriteDigest} from "./ovoko-write-client";
 import {workspaceVehicleId} from "./workspace-vehicles";
 import {workspaceVehicleOvoko} from "./workspace-vehicle-ovoko";
@@ -28,12 +28,21 @@ export function nativeOvokoSource(value:unknown):OvokoSourcePreview{
  });
  return {id:"0",title:row.title.trim(),description:row.notes,images:[...new Set(images)],stock:Number(row.stock),condition:row.condition as OvokoSourcePreview["condition"],price:row.price,currency:String(row.currency),parameters:row.number?[{id:"",name:"Numer katalogowy czesci",values:[row.number]}]:[],skippedImages:0,rejectedImages:0,duplicateImages:0,status:"ACTIVE",categoryId:"",shippingRateId:"",externalId:"",suggestedCode:row.number,bundle:false,...(stockUnit?{stockUnit:String(stockUnit)}:{})};
 }
+const categoryCache=new Map<string,{until:number;rows:Promise<ReturnType<typeof parseOvokoRead>["rows"]>}>();
 export async function workspaceOvokoCategory(env:OvokoPublishEnv,context:Context,input:Record<string,unknown>){
- if(Object.keys(input).some(k=>k!=="title")||typeof input.title!=="string"||input.title.length>500)throw new OvokoError(400,"Nieprawidlowy tytul.");
+ if(Object.keys(input).some(k=>!["title","query"].includes(k))||typeof input.title!=="string"||input.title.length>500||input.query!==undefined&&(typeof input.query!=="string"||input.query.length>120))throw new OvokoError(400,"Nieprawidlowy tytul lub wyszukiwanie kategorii.");
  const credentials=await loadOvokoConnection(context,await ovokoConnectionKey(env));
- const rows=parseOvokoRead("categories",await ovokoWriteClient(credentials)("/get/categories")).rows;
+ const key=`${context.user.id}:${await ovokoWriteDigest(JSON.stringify(credentials))}`,now=Date.now();
+ let cached=categoryCache.get(key);
+ if(!cached||cached.until<now){
+  if(categoryCache.size>=100)categoryCache.delete(categoryCache.keys().next().value!);
+  cached={until:now+300000,rows:ovokoWriteClient(credentials)("/get/categories").then(data=>parseOvokoRead("categories",data).rows)};
+  categoryCache.set(key,cached);
+ }
+ let rows:Awaited<typeof cached.rows>;try{rows=await cached.rows;}catch(error){if(categoryCache.get(key)===cached)categoryCache.delete(key);throw error;}
  const suggested=suggestOvokoCategories(input.title,rows).find(row=>rows.some(item=>item.id===row.id&&item.level==="3"));
- return {category:suggested?{id:suggested.id,name:rows.find(row=>row.id===suggested.id)!.name}:null};
+ const suggestions=typeof input.query==="string"?searchOvokoCategories(input.query,rows):suggestOvokoCategories(input.title,rows).map(row=>({id:row.id,name:rows.find(item=>item.id===row.id)!.name,path:row.path}));
+ return {category:suggested?{id:suggested.id,name:rows.find(row=>row.id===suggested.id)!.name,path:suggested.path}:null,suggestions};
 }
 export async function workspaceNativeOvoko(request:Request,env:OvokoPublishEnv,context:Context,input:Record<string,unknown>){
  try{return await nativeDraft(request,env,context,input);}catch(error){if(error instanceof OvokoError&&!error.code)error.code="native_not_sent";throw error;}

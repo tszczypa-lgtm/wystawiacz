@@ -1,7 +1,7 @@
 import { accountContext, type AccountEnv } from "./account-api";
 import { handleAllegroApi } from "./allegro-api";
 import { loadOvokoConnection, ovokoConnectionKey, type OvokoKeyEnv } from "./ovoko-connection";
-import { ovokoSourcePreview, additionalOvokoCodes, validOvokoCode } from "./ovoko-preparation";
+import { ovokoSourcePreview, additionalOvokoCodes, validOvokoCode, ovokoSourcePublishable } from "./ovoko-preparation";
 import { ovokoAutomaticFields } from "./ovoko-suggestions";
 import { OvokoError, parseOvokoRead, ovokoPageData } from "./ovoko-read";
 import { ovokoWriteClient, ovokoWriteDigest as digest, ovokoRemoteDiagnosis } from "./ovoko-write-client";
@@ -18,7 +18,7 @@ function text(input: Record<string, unknown>, key: string, pattern: RegExp, max 
   if (typeof value !== "string" || !value || value.length > max || !pattern.test(value)) throw new OvokoError(400, `Sprawdz pole ${key}.`);
   return value;
 }
-export async function publishOvokoPart(request: Request, env: OvokoPublishEnv, context: Context, input: Record<string, unknown>, binding?: { sellerId: string; fingerprint: string }) {
+export async function publishOvokoPart(request: Request, env: OvokoPublishEnv, context: Context, input: Record<string, unknown>, binding?: { sellerId: string; fingerprint: string }, allowDraft = false) {
   if (env.OVOKO_PUBLISH_ENABLED !== "true") throw new OvokoError(503, "Publikacja pojedyncza jest wylaczona. Wykonaj migracje 012 i ustaw OVOKO_PUBLISH_ENABLED=true w Cloudflare.");
   if (input.confirmSingle !== true) throw new OvokoError(400, "Uruchom pojedyncza wysylke przyciskiem Wystaw.");
   if (Object.keys(input).some(key => !["offerId", "brandId", "modelId", "donorId", "categoryId", "qualityId", "statusId", "manufacturerCode", "additionalCodes", "price", "currency", "notes", "confirmSingle", "shippingConfirmed", "donorConfirmed", "expectedSource", "stockMode", "binding", "wheel"].includes(key))) throw new OvokoError(400, "Nieobslugiwane pole publikacji.");
@@ -53,10 +53,11 @@ export async function publishOvokoPart(request: Request, env: OvokoPublishEnv, c
   if (writtenCode !== code && !optionalCodes.includes(writtenCode)) optionalCodes.unshift(writtenCode);
   if (optionalCodes.includes(code)) optionalCodes.splice(optionalCodes.indexOf(code), 1);
   if (optionalCodes.length > 20) throw new OvokoError(400, "Maksymalnie 20 numerow dodatkowych.");
-  if (source.status !== "ACTIVE" || !Number.isInteger(source.stock) || source.stock! < 1 || source.stock! > 10000 || source.bundle) throw new OvokoError(409, "Wymagana aktywna oferta z 1-10000 sztuk, bez zestawu. Nie wyslano czesci.");
+  if (!ovokoSourcePublishable(source.status,allowDraft) || !Number.isInteger(source.stock) || source.stock! < 1 || source.stock! > 10000 || source.bundle) throw new OvokoError(409, allowDraft ? "Wymagana dostepna oferta lub szkic z 1-10000 sztuk, bez zestawu." : "Wymagana aktywna oferta z 1-10000 sztuk, bez zestawu. Nie wyslano czesci.");
   const expected = input.expectedSource as Record<string, unknown> | null;
   if(expected?.stockUnit!==undefined&&expected.stockUnit!==source.stockUnit)throw new OvokoError(409,"Zmienila sie jednostka sprzedazy Allegro. Odswiez dane.");
-  if (!expected || !sameOvokoMoney(expected.price, source.price) || ["title", "currency", "stock", "status", "condition"].some(key => expected[key] !== source[key as keyof typeof source]) || JSON.stringify(expected.images) !== JSON.stringify(source.images)) throw new OvokoError(409, "Oferta Allegro zmienila sie od otwarcia podgladu. Odswiez dane i sprawdz ponownie.");
+  const statusMatches=expected&&(expected.status===source.status||allowDraft&&ovokoSourcePublishable(expected.status,true)&&ovokoSourcePublishable(source.status,true));
+  if (!expected || !statusMatches || !sameOvokoMoney(expected.price, source.price) || ["title", "currency", "stock", "condition"].some(key => expected[key] !== source[key as keyof typeof source]) || JSON.stringify(expected.images) !== JSON.stringify(source.images)) throw new OvokoError(409, "Oferta Allegro zmienila sie od otwarcia podgladu. Odswiez dane i sprawdz ponownie.");
   if (!source.images.length || source.rejectedImages) throw new OvokoError(400, "Zdjecia sa niepelne lub zawieraja nieobslugiwane adresy. Sprawdz oferte przed pierwsza proba.");
   const credentials = await loadOvokoConnection(context, await ovokoConnectionKey(env));
   const fingerprint = await digest(JSON.stringify(credentials));
@@ -111,7 +112,7 @@ export async function publishOvokoPart(request: Request, env: OvokoPublishEnv, c
     const latest = await latestResponse.json() as typeof owned;
     const fresh = ovokoSourcePreview(latest.offer, offerId, () => "");
     if(fresh.stockUnit!==source.stockUnit)throw new OvokoError(409,"Zmienila sie jednostka sprzedazy przed wysylka. Nie wyslano czesci.");
-    if (latest.sellerId !== seller || fresh.status !== "ACTIVE" || fresh.stock !== source.stock || fresh.bundle || JSON.stringify(fresh.images) !== JSON.stringify(source.images) || fresh.rejectedImages || !sameOvokoMoney(fresh.price, source.price) || ["title", "currency", "condition"].some(key => fresh[key as keyof typeof fresh] !== source[key as keyof typeof source])) throw new OvokoError(409, "Oferta lub konto Allegro zmienily sie podczas sprawdzania. Nie wyslano czesci.", multi ? "stock_changed" : undefined);
+    if (latest.sellerId !== seller || !ovokoSourcePublishable(fresh.status,allowDraft) || fresh.stock !== source.stock || fresh.bundle || JSON.stringify(fresh.images) !== JSON.stringify(source.images) || fresh.rejectedImages || !sameOvokoMoney(fresh.price, source.price) || ["title", "currency", "condition"].some(key => fresh[key as keyof typeof fresh] !== source[key as keyof typeof source])) throw new OvokoError(409, "Oferta lub konto Allegro zmienily sie podczas sprawdzania. Nie wyslano czesci.", multi ? "stock_changed" : undefined);
     const permission = await accountContext(request, env);
     requireOvokoAccess(permission, env);
     if (permission.user.id !== context.user.id) throw new OvokoError(403, "Konto zmienilo sie podczas sprawdzania. Nie wyslano czesci.");

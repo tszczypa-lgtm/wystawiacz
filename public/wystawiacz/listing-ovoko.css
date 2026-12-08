@@ -3,7 +3,17 @@
 .ovoko-field input::placeholder { color: #adbed7; }
 .ovoko-field .suffix-input b { color: #d9e7ff; }
 .ovoko-field > span { color: #d9e7ff !important; }
-.ovoko-category { display: grid; gap: 4px; margin-top: 7px; font-size: 12px; }
+.ovoko-category { position: relative; display: grid; gap: 4px; margin-top: 7px; font-size: 12px; }
+.ovoko-category [hidden] { display: none !important; }
+.ovoko-category-search { display: flex; gap: 6px; min-width: 0; }
+.ovoko-category-search input { width: 100%; min-width: 0; padding: 7px 9px; font-size: 13px; }
+.ovoko-category-search button { flex: 0 0 auto; padding: 4px 8px; border: 1px solid #46678f; border-radius: 6px; background: #172f52; color: #edf4ff; font-size: 12px; }
+#listingOvokoCategoryResults { position: absolute; z-index: 20; top: calc(100% - 2px); left: 0; right: 0; max-height: 230px; overflow-y: auto; overscroll-behavior: contain; padding: 5px; background: #102649; border: 1px solid #46678f; border-radius: 0 0 8px 8px; box-shadow: 0 8px 16px #10264926; }
+#listingOvokoCategoryResults button { display: block; width: 100%; padding: 7px 8px; border: 0; border-radius: 4px; text-align: left; background: transparent; color: #edf4ff; white-space: normal; }
+#listingOvokoCategoryResults button:hover, #listingOvokoCategoryResults button[aria-selected=true] { background: #28496d; }
+#listingOvokoCategoryResults strong, #listingOvokoCategoryResults small { display: block; overflow-wrap: anywhere; }
+#listingOvokoCategoryResults strong { font-size: 12px; }
+#listingOvokoCategoryResults small { color: #adbed7; font-size: 10px; margin-top: 2px; }
 .ovoko-category select { width: 100%; min-width: 0; padding: 6px; }
 .pricing-final-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
 .pricing-final-row > .field { flex: 1 1 180px; }

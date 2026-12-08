@@ -1,7 +1,7 @@
 import type { OvokoReadRow } from "./ovoko-read";
 import type { OvokoSourcePreview, OvokoPreparationDraft } from "./ovoko-preparation";
 
-export function ovokoAutomaticFields(source: OvokoSourcePreview, dictionaries: Record<string, OvokoReadRow[]>): Partial<OvokoPreparationDraft> {
+export function ovokoAutomaticFields(source: OvokoSourcePreview, dictionaries: Record<string, OvokoReadRow[]>, allowDraft = false): Partial<OvokoPreparationDraft> {
   const fields: Partial<OvokoPreparationDraft> = {};
   const numbers = suggestPartNumbers(source.title, source.parameters).filter(candidate => candidate.number.length !== 17);
   const written = (candidate: NumberSuggestion) => candidate.evidence.map(item => item.raw.toUpperCase().replace(/[ .]/g, "")).find(raw => /^[A-Z0-9]+(?:-[A-Z0-9]+)+$/.test(raw) && normalizeNumber(raw) === candidate.number) || candidate.number;
@@ -16,7 +16,7 @@ export function ovokoAutomaticFields(source: OvokoSourcePreview, dictionaries: R
   const qualityNames: Record<string, string[]> = { used: ["uzywany", "used"], new: ["nowy", "new"], damaged: ["uszkodzony", "with defects"], restored: ["regenerowany", "restored"] };
   const qualities = (dictionaries.qualities || []).filter(row => (qualityNames[source.condition] || []).includes(fold(row.name).trim()));
   if (qualities.length === 1) fields.qualityId = qualities[0].id;
-  if (source.status === "ACTIVE" && source.stock !== null && source.stock > 0 && !source.bundle) {
+  if ((source.status === "ACTIVE" || allowDraft && ["INACTIVE", "ACTIVATING"].includes(source.status)) && source.stock !== null && source.stock > 0 && !source.bundle) {
     const statuses = (dictionaries.statuses || []).filter(row => ["na stanie", "in stock"].includes(fold(row.name).trim()));
     if (statuses.length === 1) fields.statusId = statuses[0].id;
   }
@@ -179,7 +179,7 @@ const words: Record<string, string> = {
   sterownik: "sterownik", sterowniki: "sterownik", sterownika: "sterownik", sterownikow: "sterownik",
   modul: "modul", moduly: "modul", modulu: "modul", modulow: "modul",
   zamek: "zamek", zamka: "zamek", zamki: "zamek", zamkow: "zamek",
-  drzwi: "drzwi", drzwiowy: "drzwi", drzwiowe: "drzwi", drzwiowych: "drzwi",
+  drzwi: "drzwi", drzwiowy: "drzwi", drzwiowe: "drzwi", drzwiowych: "drzwi", drzwiami: "drzwi",
   przekladnia: "przekladnia", przekladnie: "przekladnia", przekladni: "przekladnia", maglownica: "maglownica", maglownice: "maglownica",
   kierownicza: "kierowniczy", kierowniczej: "kierowniczy", kierowniczy: "kierowniczy", kierownicze: "kierowniczy",
   silnika: "silnik", silnik: "silnik", silnikow: "silnik", silniki: "silnik",
@@ -188,18 +188,49 @@ const words: Record<string, string> = {
   nawigacji: "nawigacja", nawigacje: "nawigacja", multimedialny: "multimedia", multimedialna: "multimedia", multimedialne: "multimedia",
   mapy: "mapa", map: "mapa", mapami: "mapa", sterujaca: "sterownik", sterujacy: "sterownik",
   paliwa: "paliwo", paliwowa: "paliwo", paliwowy: "paliwo", klimatyzacji: "klimatyzacja", poduszek: "airbag",
+  silnikowy: "silnik", silnikowe: "silnik", engine: "silnik", door: "drzwi", doors: "drzwi",
+  unit: "sterownik", controller: "sterownik", control: "sterownik", module: "modul", modules: "modul",
+  fuel: "paliwo", pump: "pompa", pumps: "pompa", sensor: "czujnik", czujniki: "czujnik", czujnika: "czujnik",
+  reflektorow: "reflektor", reflektorami: "reflektor", headlight: "reflektor", headlights: "reflektor",
+  swiatel: "oswietlenie", swiatla: "oswietlenie", lighting: "oswietlenie",
+  komfortu: "komfort", comfort: "komfort", nadwozia: "nadwozie", body: "nadwozie",
+  parkowania: "parkowanie", parking: "parkowanie", skrzyni: "skrzynia", skrzyn: "skrzynia",
+  biegow: "biegi", gearbox: "skrzynia", transmission: "skrzynia", bezpiecznikow: "bezpiecznik", bezpieczniki: "bezpiecznik",
 };
 const stop = new Set(["czesc", "czesci", "samochod", "samochodu", "samochodowe", "nowy", "nowa", "uzywany", "uzywana", "oryginal", "oryginalny", "przod", "tyl", "lewy", "prawy", "lewa", "prawa", "komplet", "szt"]);
-function terms(value: string) { return [...new Set((fold(value).match(/[a-z0-9]+/g) || []).filter(word => word.length >= 3 && !stop.has(word) && !/\d/.test(word)).map(word => words[word] || word))]; }
+function terms(value: string) { return [...new Set((fold(value).match(/[a-z0-9]+/g) || []).filter(word => word.length >= 3 && !stop.has(word) && !/\d/.test(word)).map(word => Object.hasOwn(words,word) ? words[word] : word))]; }
 const genericCategoryTerms = new Set(["modul", "sterownik", "jednostka", "panel", "pompa", "zestaw", "element", "czujnik"]);
-const categorySystems = new Set(["abs", "airbag", "klimatyzacja", "paliwo", "silnik", "drzwi", "radio", "zamek", "pdc", "skrzynia", "wspomaganie"]);
+const categorySystems = new Set(["abs", "airbag", "klimatyzacja", "paliwo", "silnik", "drzwi", "radio", "zamek", "pdc", "skrzynia", "wspomaganie", "komfort", "nadwozie", "reflektor", "oswietlenie", "parkowanie", "bezpiecznik"]);
+function categoryTerms(value: string) {
+  const found = new Set(terms(value));
+  if (found.has("ecu")) { found.add("sterownik"); found.add("silnik"); }
+  if (found.has("bsi") || found.has("bcm") || found.has("cem")) { found.add("modul"); found.add("komfort"); found.add("nadwozie"); }
+  if (found.has("pdc")) found.add("parkowanie");
+  if (found.has("reflektor")) found.add("oswietlenie");
+  return [...found];
+}
+function categoryPath(row: OvokoReadRow, byId: Map<string, OvokoReadRow>) {
+  const names = [row.name], seen = new Set([row.id]); let parent = row.parentId;
+  while (parent && parent !== "0" && !seen.has(parent) && seen.size < 10) { seen.add(parent); const item = byId.get(parent); if (!item) break; names.unshift(item.name); parent = item.parentId; }
+  return names;
+}
+export function searchOvokoCategories(query: string, categories: OvokoReadRow[]) {
+  const tokens = (fold(query).match(/[a-z0-9]+/g) || []).flatMap(word => word === "ecu" ? ["sterownik", "silnik"] : word === "pdc" ? ["parkowanie"] : [Object.hasOwn(words,word) ? words[word] : word]);
+  if (!tokens.length) return [];
+  const byId = new Map(categories.map(row => [row.id, row]));
+  return categories.filter(row => row.level === "3").flatMap(row => {
+    const path = categoryPath(row, byId).join(" / "), leaf = categoryTerms(row.name), all = categoryTerms(path);
+    if (row.id !== query.trim() && !tokens.every(token => all.some(word => word.startsWith(token)) || fold(path).includes(token))) return [];
+    const score = row.id === query.trim() ? 100 : tokens.reduce((sum, token) => sum + (leaf.includes(token) ? 5 : leaf.some(word => word.startsWith(token)) ? 3 : 1), 0);
+    return [{ id: row.id, name: row.name, path, score }];
+  }).sort((a,b) => b.score - a.score || a.path.localeCompare(b.path,"pl")).slice(0,12);
+}
 export function suggestOvokoCategories(title: string, categories: OvokoReadRow[]): CategorySuggestion[] {
-  const source = new Set(terms(title)), byId = new Map(categories.map(row => [row.id, row]));
+  const source = new Set(categoryTerms(title)), byId = new Map(categories.map(row => [row.id, row]));
   if (source.has("multimedia") || /\b(?:NAC\s+WAVE\d*|RCC)\b/i.test(title)) source.add("radio");
   return categories.filter(row => row.level === "3").flatMap(row => {
-    const names = [row.name], seen = new Set([row.id]); let parent = row.parentId;
-    while (parent && parent !== "0" && !seen.has(parent) && seen.size < 3) { seen.add(parent); const item = byId.get(parent); if (!item) break; names.unshift(item.name); parent = item.parentId; }
-    const leaf = terms(row.name), matches = leaf.filter(term => source.has(term));
+    const names = categoryPath(row, byId);
+    const leaf = categoryTerms(row.name), matches = leaf.filter(term => source.has(term));
     if (!matches.length) return [];
     // Navigation hardware is not map media; a generic unit/module is not evidence of AdBlue.
     if (leaf.some(term => ["mapa", "adblue"].includes(term) && !source.has(term))) return [];

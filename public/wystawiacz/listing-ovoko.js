@@ -3,6 +3,7 @@ window.ListingOvoko = (() => {
   const $ = id => document.getElementById(id);
   const esc = value => { const el=document.createElement("span"); el.textContent=String(value??""); return el.innerHTML.replace(/"/g,"&quot;").replace(/'/g,"&#39;"); };
   let hooks, library=[], loading=false, modelsRun=0, pendingVehicleId="", restoredVehicle=null, listingTarget="allegro", stockMode="shared", categoryTimer, categoryTitle="", categoryRun=0;
+  let categorySearchTimer,categorySearchRun=0,categoryMatches=[],categoryIndex=-1;
   const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
   const carKeys=["brandId","modelId","year","vin","engineCode","capacity","power","mileage","color","place"];
   const wheelKeys=["quantity","width","height","treadDepth","fixingPoints","spacing","centralDiameter"];
@@ -69,17 +70,28 @@ window.ListingOvoko = (() => {
     const price=document.createElement("label");price.className="field ovoko-field";
     price.innerHTML='<span>Cena Ovoko</span><div class="suffix-input"><input id="listingOvokoPrice" type="number" min="0.01" step="0.01" placeholder="0,00"><b>PLN</b></div>';
     $("priceInput").closest(".pricing-final-row").append(price);
-    const category=document.createElement("label");category.className="ovoko-field ovoko-category";
-    category.innerHTML='<span>Kategoria Ovoko</span><select id="listingOvokoCategory" aria-label="Kategoria Ovoko"><option value="">Automatycznie</option></select>';
+    const category=document.createElement("div");category.className="ovoko-field ovoko-category";
+    category.innerHTML='<span>Kategoria Ovoko</span><div class="ovoko-category-search"><input id="listingOvokoCategorySearch" type="search" role="combobox" autocomplete="off" maxlength="120" aria-label="Szukaj kategorii Ovoko" aria-autocomplete="list" aria-expanded="false" aria-controls="listingOvokoCategoryResults" placeholder="Auto - wpisz, aby zmienic"><button id="listingOvokoCategoryAuto" type="button" title="Wroc do automatycznego doboru kategorii">Auto</button></div><div id="listingOvokoCategoryResults" role="listbox" aria-label="Podpowiedzi kategorii Ovoko" hidden></div><select id="listingOvokoCategory" aria-label="Kategoria Ovoko" hidden tabindex="-1"><option value="">Automatycznie</option></select>';
     $("categoryInput").after(category);
     const wheels=document.createElement("details");wheels.id="listingWheelFields";wheels.className="workspace-ovoko-panel";wheels.hidden=true;
     wheels.innerHTML='<summary>Opony / felgi - uzupelnienie</summary><div class="workspace-ovoko-grid">'+[["quantity","Sztuk w komplecie (nie zapas)"],["width","Szerokosc opony, np. 205"],["height","Profil opony, np. 55"],["treadDepth","Bieznik mm"],["fixingPoints","Liczba otworow, np. 5"],["spacing","Rozstaw srub, np. 112"],["centralDiameter","Otwor centralny mm"]].map(([key,label])=>`<label>${label}<input id="listingWheel_${key}" type="text" maxlength="32" placeholder="Automatycznie"></label>`).join("")+"</div>";
     category.after(wheels);
-    $("listingOvokoCategory").onfocus=async()=>{
-      if($("listingOvokoCategory").dataset.loaded)return;
-      try{const value=$("listingOvokoCategory").dataset.manual||"";options($("listingOvokoCategory"),(await read("categories")).filter(row=>row.level==="3"),"Automatycznie",value);$("listingOvokoCategory").dataset.loaded="true";}catch(error){hooks.toast(error.message);}
+    $("listingOvokoCategory").onchange=()=>{$("listingOvokoCategory").dataset.manual=$("listingOvokoCategory").value;refreshWheels();if(!$("listingOvokoCategory").value){categoryTitle="";scheduleCategory();}document.dispatchEvent(new Event("wystawiacz-session-change"));};
+    const search=$("listingOvokoCategorySearch");
+    search.onfocus=()=>{search.select();void searchCategories(/^Kategoria \d+$/.test(search.value)?$("listingOvokoCategory").value:search.value);};
+    search.oninput=()=>{clearTimeout(categorySearchTimer);categorySearchRun++;categoryMatches=[];categoryIndex=-1;search.removeAttribute("aria-activedescendant");search.setAttribute("aria-expanded","true");$("listingOvokoCategoryResults").hidden=false;$("listingOvokoCategoryResults").textContent="Szukam...";categorySearchTimer=setTimeout(()=>void searchCategories(search.value),250);};
+    search.onkeydown=event=>{
+      if(event.key==="Escape"){event.preventDefault();closeCategorySearch();return;}
+      if(event.key==="Enter"){event.preventDefault();if(categoryIndex>=0&&categoryMatches[categoryIndex])chooseCategory(categoryMatches[categoryIndex]);return;}
+      if(["ArrowDown","ArrowUp"].includes(event.key)){
+        event.preventDefault();if($("listingOvokoCategoryResults").hidden){void searchCategories(search.value);return;}
+        if(!categoryMatches.length)return;
+        categoryIndex=Math.max(0,Math.min(categoryMatches.length-1,categoryIndex+(event.key==="ArrowDown"?1:-1)));highlightCategory();
+      }
+      if(event.key==="Tab")closeCategorySearch();
     };
-    $("listingOvokoCategory").onchange=()=>{$("listingOvokoCategory").dataset.manual=$("listingOvokoCategory").value;refreshWheels();if(!$("listingOvokoCategory").value){categoryTitle="";scheduleCategory();}};
+    $("listingOvokoCategoryAuto").onclick=()=>{categoryRun++;const select=$("listingOvokoCategory");select.value="";select.dataset.manual="";search.value="";search.title="";closeCategorySearch();select.dispatchEvent(new Event("change",{bubbles:true}));};
+    document.addEventListener("pointerdown",event=>{if(!category.contains(event.target))closeCategorySearch();});
     $("titleInput").addEventListener("input",scheduleCategory);
     const actions=$("publishCurrentButton").parentElement;
     $("publishCurrentButton").textContent="Wystaw Allegro";
@@ -136,18 +148,21 @@ window.ListingOvoko = (() => {
   }
   function capture(vehicle){
     if(!$("listingOvokoPrice"))return undefined;
-    return {enabled:listingTarget!=="allegro",target:listingTarget,price:$("listingOvokoPrice").value.trim(),stockMode,categoryId:$("listingOvokoCategory").dataset.manual||"",vehicleId:vehicle?vehicle.ovoko&&vehicle.libraryId||"":restoredVehicle?.vehicleId||"",vehicleName:vehicle?vehicle.short||"":restoredVehicle?.vehicleName||"",wheel:$("listingWheelFields").hidden?{}:Object.fromEntries(wheelKeys.map(key=>[key,$("listingWheel_"+key).value.trim()])),...(restoredVehicle&&Object.hasOwn(restoredVehicle,"currency")?{currency:typeof restoredVehicle.currency==="string"?restoredVehicle.currency:""}:{})};
+    return {enabled:listingTarget!=="allegro",target:listingTarget,price:$("listingOvokoPrice").value.trim(),stockMode,categoryId:$("listingOvokoCategory").dataset.manual||"",categoryName:$("listingOvokoCategory").value?$("listingOvokoCategory").selectedOptions[0]?.textContent||"":"",vehicleId:vehicle?vehicle.ovoko&&vehicle.libraryId||"":restoredVehicle?.vehicleId||"",vehicleName:vehicle?vehicle.short||"":restoredVehicle?.vehicleName||"",wheel:$("listingWheelFields").hidden?{}:Object.fromEntries(wheelKeys.map(key=>[key,$("listingWheel_"+key).value.trim()])),...(restoredVehicle&&Object.hasOwn(restoredVehicle,"currency")?{currency:typeof restoredVehicle.currency==="string"?restoredVehicle.currency:""}:{})};
   }
   function restore(product){
     if(!$("listingOvokoPrice"))return;
     const data=product?.ovokoListing||{};
+    categoryRun++;closeCategorySearch();clearTimeout(categoryTimer);
     restoredVehicle=product?.ovokoListing||null;
     listingTarget=data.target||(data.enabled?"both":"allegro");stockMode=data.stockMode||"shared";
     $("listingOvokoPrice").value=data.price||"";
     $("listingOvokoPrice").closest(".suffix-input").querySelector("b").textContent=Object.hasOwn(data,"currency")?data.currency||"wg konta":"PLN";
     for(const key of wheelKeys)$("listingWheel_"+key).value=data.wheel?.[key]||"";
-    if(data.categoryId&&!Array.from($("listingOvokoCategory").options).some(row=>row.value===data.categoryId))$("listingOvokoCategory").add(new Option(`Kategoria ${data.categoryId}`,data.categoryId));
+    if(data.categoryId&&!Array.from($("listingOvokoCategory").options).some(row=>row.value===data.categoryId))$("listingOvokoCategory").add(new Option(data.categoryName||`Kategoria ${data.categoryId}`,data.categoryId));
     $("listingOvokoCategory").value=data.categoryId||"";$("listingOvokoCategory").dataset.manual=data.categoryId||"";categoryTitle="";scheduleCategory();
+    $("listingOvokoCategorySearch").value=data.categoryId?$("listingOvokoCategory").selectedOptions[0]?.textContent||"":"";
+    $("listingOvokoCategorySearch").placeholder="Auto - wpisz, aby zmienic";
   }
   function refreshVehicle(){
     if(!$("listingOvokoVehicle"))return;
@@ -158,11 +173,43 @@ window.ListingOvoko = (() => {
     refreshWheels();
     if(!$("listingOvokoCategory")||$("listingOvokoCategory").dataset.manual)return;
     const title=$("titleInput").value.trim();if(title===categoryTitle)return;categoryTitle=title;clearTimeout(categoryTimer);const run=++categoryRun;
-    if(title.length<3){$("listingOvokoCategory").options[0].textContent="Automatycznie";return;}
+    if(title.length<3){$("listingOvokoCategory").options[0].textContent="Automatycznie";$("listingOvokoCategorySearch").placeholder="Auto - wpisz, aby zmienic";return;}
+    $("listingOvokoCategorySearch").placeholder="Dobieram kategorie...";
     categoryTimer=setTimeout(async()=>{
-      try{const result=await request("/api/ovoko/workspace-category",{title});if(run!==categoryRun||$("listingOvokoCategory").dataset.manual)return;$("listingOvokoCategory").value="";$("listingOvokoCategory").options[0].textContent=result.category?`Auto: ${result.category.name}`:"Automatycznie przy wystawianiu";refreshWheels();}
-      catch{if(run===categoryRun)$("listingOvokoCategory").options[0].textContent="Automatycznie przy wystawianiu";}
+      try{const result=await request("/api/ovoko/workspace-category",{title});if(run!==categoryRun||$("listingOvokoCategory").dataset.manual)return;$("listingOvokoCategory").value="";$("listingOvokoCategory").options[0].textContent=result.category?`Auto: ${result.category.name}`:"Automatycznie przy wystawianiu";$("listingOvokoCategorySearch").placeholder=result.category?`Auto: ${result.category.name}`:"Nie dopasowano - wpisz kategorie";$("listingOvokoCategorySearch").title=result.category?.path||"";refreshWheels();}
+      catch{if(run===categoryRun){$("listingOvokoCategory").options[0].textContent="Automatycznie przy wystawianiu";$("listingOvokoCategorySearch").placeholder="Nie odczytano - wpisz, aby ponowic";}}
     },1100);
+  }
+  function closeCategorySearch(){
+    categorySearchRun++;clearTimeout(categorySearchTimer);
+    if(!$("listingOvokoCategoryResults"))return;
+    $("listingOvokoCategoryResults").hidden=true;$("listingOvokoCategorySearch").setAttribute("aria-expanded","false");$("listingOvokoCategorySearch").removeAttribute("aria-activedescendant");
+    const select=$("listingOvokoCategory");$("listingOvokoCategorySearch").value=select.dataset.manual?select.selectedOptions[0]?.textContent||"":"";
+  }
+  function highlightCategory(){
+    $("listingOvokoCategoryResults").querySelectorAll("[role=option]").forEach((row,index)=>row.setAttribute("aria-selected",String(index===categoryIndex)));
+    if(categoryIndex>=0){const id=`listingOvokoMatch${categoryIndex}`;$("listingOvokoCategorySearch").setAttribute("aria-activedescendant",id);$(id)?.scrollIntoView({block:"nearest"});}
+  }
+  function chooseCategory(row){
+    categoryRun++;clearTimeout(categoryTimer);const select=$("listingOvokoCategory");
+    if(![...select.options].some(option=>option.value===row.id))select.add(new Option(row.name,row.id));
+    select.value=row.id;select.dataset.manual=row.id;$("listingOvokoCategorySearch").title=row.path||row.name;
+    closeCategorySearch();select.dispatchEvent(new Event("change",{bubbles:true}));
+  }
+  async function searchCategories(query){
+    const run=++categorySearchRun,list=$("listingOvokoCategoryResults"),input=$("listingOvokoCategorySearch"),title=$("titleInput").value.trim();
+    list.hidden=false;list.textContent="Szukam...";input.setAttribute("aria-expanded","true");categoryIndex=-1;categoryMatches=[];
+    try{
+      const result=await request("/api/ovoko/workspace-category",{title,...(query.trim()?{query:query.trim()}:{})});
+      if(run!==categorySearchRun)return;
+      categoryMatches=(result.suggestions||[]).filter(row=>/^\d+$/.test(row.id)&&typeof row.name==="string").slice(0,12);list.replaceChildren();
+      if(!categoryMatches.length){list.textContent=query.trim()?"Brak wynikow. Wpisz krotsza nazwe czesci.":"Wpisz nazwe kategorii, np. sterownik, pompa ABS.";return;}
+      for(const [index,row] of categoryMatches.entries()){
+        const button=document.createElement("button");button.type="button";button.id=`listingOvokoMatch${index}`;button.setAttribute("role","option");button.setAttribute("aria-selected","false");button.tabIndex=-1;
+        const name=document.createElement("strong"),path=document.createElement("small");name.textContent=row.name;path.textContent=row.path||row.name;button.append(name,path);button.onpointerdown=event=>event.preventDefault();button.onclick=()=>chooseCategory(row);list.append(button);
+      }
+    }catch(error){if(run===categorySearchRun){list.textContent=`Nie odczytano kategorii: ${error.message}`;}}
+    finally{if(run===categorySearchRun&&!list.hidden&&document.activeElement===input)list.scrollIntoView({block:"nearest"});}
   }
   async function preflight(product){
     const data=product.ovokoListing;if(!data?.enabled)return;
@@ -191,7 +238,7 @@ window.ListingOvoko = (() => {
           if(++activationReads>=12||Date.now()>=activationDeadline){const error=new Error(result.sourceUnavailable?"Allegro nadal nie udostepnia szczegolow istniejacej oferty. Zachowano ID. Sprawdz oferte i konto w Allegro; nie wystawiaj jej ponownie.":"Allegro jeszcze nie potwierdzilo aktywacji. Oferta ma juz ID; nie tworzymy jej ponownie. Sprawdz Allegro, a potem kliknij tylko Ovoko.");error.code=result.sourceUnavailable?"allegro_offer_unavailable":"allegro_activation_pending";throw error;}
           await sleep(Math.max(1,Math.min(5,result.retryAfter||3))*1000);
         }else{
-          product.ovokoPendingActivation=false;if(result.allegroStatus==="ACTIVE"){product.publishStatus="WYSTAWIONO";product.allegroPublicationStatus="ACTIVE";}
+          product.ovokoPendingActivation=false;if(result.allegroStatus){product.allegroPublicationStatus=result.allegroStatus;if(result.allegroStatus==="ACTIVE")product.publishStatus="WYSTAWIONO";}
           if(result.webPending){product.ovokoStatus="Dopasowuje auto...";render();await sleep((result.retryAfter||5)*1000);}
         }
       }while(result.webPending||result.activationPending);

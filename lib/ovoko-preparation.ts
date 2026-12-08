@@ -72,9 +72,10 @@ export function initialOvokoDraft(source: OvokoSourcePreview): OvokoPreparationD
   const supported = ["PLN", "EUR"].includes(source.currency);
   return { title: source.title, notes: source.description, manufacturerCode: "", additionalCodes: "", price: supported ? source.price : "", currency: supported ? source.currency : "", categoryId: "", donorId: "", qualityId: "", statusId: "", shippingPlan: "" };
 }
-export function ovokoPublicationBlockers(source: OvokoSourcePreview, draft: OvokoPreparationDraft, brandId: string, modelId: string): string[] {
+export function ovokoSourcePublishable(status: unknown, allowDraft = false) { return status === "ACTIVE" || allowDraft && (status === "INACTIVE" || status === "ACTIVATING"); }
+export function ovokoPublicationBlockers(source: OvokoSourcePreview, draft: OvokoPreparationDraft, brandId: string, modelId: string, allowDraft = false): string[] {
   const issues: string[] = [];
-  if (source.status !== "ACTIVE") issues.push("Oferta Allegro musi byc aktywna.");
+  if (!ovokoSourcePublishable(source.status, allowDraft)) issues.push(allowDraft ? "Oferta zrodlowa jest zakonczona lub ma nieznany status." : "Oferta Allegro musi byc aktywna.");
   if (!Number.isInteger(source.stock) || source.stock! < 1 || source.stock! > 10000) issues.push(`Wymagane 1-10000 sztuk; w Allegro: ${source.stock ?? "brak danych"}.`);
   if (source.bundle) issues.push("Zestawy nie sa jeszcze obslugiwane w pojedynczej probie.");
   if (!source.images.length) issues.push("Brak zdjec z Allegro do przeniesienia.");

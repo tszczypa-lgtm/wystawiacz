@@ -25,11 +25,12 @@ let providerPresent, inventoryReads;
 let wheelSent={};
 const owner = () => `00000000-0000-0000-0000-${String(user).padStart(12, "0")}`;
 const records = new Map(), calls = [];
-let stockGroup = null, stockUnits = [], missingStockSchema = false, nativeRow=null;
+let stockGroup = null, stockUnits = [], missingStockSchema = false, nativeRow=null,allegroStatus="ACTIVE";
 const snapshot = { title: "AUDI A4 POMPA 0281010038", price: "100.00", currency: "PLN", stock: 1, status: "ACTIVE", condition: "used", images: ["https://a.allegroimg.com/photo.jpg", "https://a.allegroimg.com/second.jpg", "https://a.allegroimg.com/label.jpg"] };
 const payload = () => ({ offerId: "101", brandId: "1", modelId: "11", donorId: "13", categoryId: "3", qualityId: "0", statusId: "0", manufacturerCode: "0281010038", additionalCodes: extraCodes, price: "100.00", currency: "PLN", notes: "Opis & uwagi + numer", confirmSingle: true, expectedSource: { ...snapshot } });
 const req = (body = payload(), headers = {}) => new Request("https://publish.test/api/ovoko/publish", { method: "POST", headers: { Authorization: "Bearer fixture", Origin: "https://publish.test", "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
 function reset() {
+  allegroStatus="ACTIVE";
   wheelSent={};
   nativeRow=null;
   stockGroup = null; stockUnits = []; missingStockSchema = false;
@@ -139,9 +140,10 @@ globalThis.fetch = async (input, options = {}) => {
     }
     if (url.pathname === "/sale/products/11111111-1111-1111-1111-111111111111") return Response.json({ id: "11111111-1111-1111-1111-111111111111", name: fitmentMode === "catalog-title" ? "Pompa ABS AUDI A4 0281010038" : "Pompa ABS 0281010038", category: { id: fitmentMode === "catalog-wrong-category" ? "other" : "cat-1" }, parameters: [{ name: "Numer katalogowy czesci", values: [fitmentMode === "catalog-wrong-index" ? "0281010038A" : "0 281 010 038"] }, ...(fitmentMode === "catalog-parameters" ? [{ name: "Marka pojazdu", values: ["Audi"] }, { name: "Model pojazdu", values: ["A4"] }] : [])], compatibilityList: fitmentMode === "catalog-malformed" ? { items: "broken" } : { items: ["catalog-title", "catalog-parameters"].includes(fitmentMode) ? [] : [{ text: "AUDI A4 2000/01-2010/12" }] } });
     assert.equal(url.pathname, "/sale/product-offers/101"); sourceReads++;
+    if(!owns)return Response.json({errors:[{message:"Forbidden"}]},{status:403});
     if (revokeAfterRead && sourceReads > 1) admin = false;
     const images = imageMode === "duplicates" ? [...snapshot.images, snapshot.images[0]] : imageMode === "unsafe" ? [...snapshot.images, "https://evil.test/private.jpg"] : imageMode === "changed" && sourceReads > 1 ? snapshot.images.slice(0, 1) : snapshot.images;
-    return Response.json({ id: "101", name: snapshot.title, category: { id: "cat-1" }, ...(fitmentMode === "own" ? { compatibilityList: { items: [{ text: "AUDI A4 2000/01-2010/12" }] } } : {}), parameters: [{ id: "11323", valuesIds: ["11323_2"] }, ...vehicleParams], productSet: [{ quantity: { value: bundle ? 2 : 1 }, product: {} }], images, stock: { available: lateStock && sourceReads > 1 ? 0 : stock }, publication: { status: "ACTIVE" }, sellingMode: { price: { amount: mode === "price-format" && sourceReads > 1 ? "100" : mode === "price-change" && sourceReads > 1 ? "101.00" : "100.00", currency: "PLN" } } });
+    return Response.json({ id: "101", name: snapshot.title, category: { id: "cat-1" }, ...(fitmentMode === "own" ? { compatibilityList: { items: [{ text: "AUDI A4 2000/01-2010/12" }] } } : {}), parameters: [{ id: "11323", valuesIds: ["11323_2"] }, ...vehicleParams], productSet: [{ quantity: { value: bundle ? 2 : 1 }, product: {} }], images, stock: { available: lateStock && sourceReads > 1 ? 0 : stock }, publication: { status: allegroStatus }, sellingMode: { price: { amount: mode === "price-format" && sourceReads > 1 ? "100" : mode === "price-change" && sourceReads > 1 ? "101.00" : "100.00", currency: "PLN" } } });
   }
   assert.equal(url.origin, "https://api.rrr.lt"); assert.equal(method, "POST"); assert.equal(options.redirect, "manual");
   const form = new URLSearchParams(options.body);
@@ -562,6 +564,18 @@ try {
   const stale=await listing({...publishBody,expectedSource:{...plan.expectedSource,stock:2}});assert.equal(stale.status,409);assert.equal(writes,1);
   const foreign=await listing({...listingBody,binding:{...listingBody.binding,sellerId:"666"}});assert.equal(foreign.status,409);
   console.log("Workspace listing: exact physical donor, separate price, owned source snapshot, no model guessing, forged donor rejection, durable replay and account/source change guards passed.");
+  for(const draftStatus of ["INACTIVE","ACTIVATING"]){for(const quantity of [1,2]){
+    reset();bulk=true;expectedPrice="125.00";allegroStatus=draftStatus;stock=quantity;
+    assert.equal((await handleOvokoApi(req(),env)).status,409,"The old active-offer transfer route stays active-only");assert.equal(writes,0);
+    const preparedResponse=await listing(listingBody);assert.equal(preparedResponse.status,200,await preparedResponse.clone().text());
+    const preparedDraft=await preparedResponse.json();assert.equal(preparedDraft.activationPending,undefined);assert.equal(preparedDraft.allegroStatus,draftStatus);
+    const item={...listingBody,operation:"item",prepared:preparedDraft.prepared,expectedSource:preparedDraft.expectedSource};
+    if(quantity===2)allegroStatus="ACTIVE";
+    const sent=await listing(item);assert.equal(sent.status,200,await sent.clone().text());assert.equal(writes,1,"A readable draft publishes immediately, including multi-stock and benign activation transitions");
+    assert.equal((await listing(item)).status,200);assert.equal(writes,1,"Replay uses the same durable publication record, not another native identity");
+  }}
+  reset();bulk=true;allegroStatus="ENDED";assert.equal((await listing(listingBody)).status,409);assert.equal(writes,0);
+  console.log("Dual portal: INACTIVE/ACTIVATING drafts publish without activation waits; single/multi-stock replay, active transitions, ended-source guards and legacy active-only transfer passed.");
   reset();bulk=true;
   const autoListing=await listing({...listingBody,vehicleId:""});assert.equal(autoListing.status,200,await autoListing.clone().text());assert.equal((await autoListing.json()).prepared.donorId,"13","No saved donor uses the same transfer matching");
   reset();bulk=true;

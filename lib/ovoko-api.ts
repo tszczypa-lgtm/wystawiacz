@@ -81,9 +81,9 @@ export async function handleOvokoApi(request: Request, env: OvokoEnv): Promise<R
       return reply(await ovokoEditorTarget(env,context,values));
     }
     if (["/api/ovoko/workspace-vehicle", "/api/ovoko/workspace-listing", "/api/ovoko/workspace-native", "/api/ovoko/workspace-category"].includes(url.pathname)) {
-      const phase=url.pathname==="/api/ovoko/workspace-vehicle"?(values.create===true?"create":"read"):(values.operation==="item"?"item":"prepare");
+      const phase=url.pathname==="/api/ovoko/workspace-category"?"read":url.pathname==="/api/ovoko/workspace-vehicle"?(values.create===true?"create":"read"):(values.operation==="item"?"item":"prepare");
       const key = `${context.user.id}:${url.pathname}:${phase}`, now = Date.now(), recent = (attempts.get(key) || []).filter(t => now-t<60000);
-      if (recent.length>=(phase==="read"?60:phase==="prepare"?30:10)) throw new OvokoError(429,"Osiagnieto limit operacji Ovoko na minute. Odczekaj chwile.");
+      if (recent.length>=(url.pathname==="/api/ovoko/workspace-category"?120:phase==="read"?60:phase==="prepare"?30:10)) throw new OvokoError(429,"Osiagnieto limit operacji Ovoko na minute. Odczekaj chwile.");
       if(attempts.size>=1000&&!attempts.has(key))attempts.delete(attempts.keys().next().value!);
       attempts.set(key,[...recent,now]);
       if(url.pathname==="/api/ovoko/workspace-native")return reply(await workspaceNativeOvoko(request,env,context,values));

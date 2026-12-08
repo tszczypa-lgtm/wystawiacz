@@ -3,7 +3,7 @@ import {handleAllegroApi} from "./allegro-api";
 import {bulkOvokoPart} from "./ovoko-bulk";
 import type {OvokoPublishEnv} from "./ovoko-publish";
 import {OvokoError} from "./ovoko-read";
-import {ovokoSourcePreview} from "./ovoko-preparation";
+import {ovokoSourcePreview,ovokoSourcePublishable} from "./ovoko-preparation";
 import {workspaceVehicleId} from "./workspace-vehicles";
 import {validateWheelInput} from "./ovoko-wheel-fields";
 
@@ -21,15 +21,10 @@ export async function workspaceListingOvoko(request:Request,env:OvokoPublishEnv,
   }
   const source=ovokoSourcePreview(body.offer,input.offerId,()=>input.notes as string);
   allegroStatus=source.status;
-  if(["ACTIVATING","INACTIVE"].includes(source.status)){
-   const offer=body.offer as Record<string,any>;
-   const errors=Array.isArray(offer?.validation?.errors)?offer.validation.errors:[];
-   const details=errors.map((error:Record<string,unknown>)=>String(error.userMessage||error.message||"")).filter(Boolean).join("; ").slice(0,800);
-   if(details)throw new OvokoError(409,`Allegro nie potwierdzilo aktywacji: ${details}. Popraw istniejaca oferte Allegro; nie wystawiaj jej ponownie.`);
-   return {activationPending:true,allegroStatus:source.status,retryAfter:3,message:"Allegro jeszcze nie potwierdzilo aktywacji istniejacej oferty. Czekam z wysylka do Ovoko."};
-  }
+  if(!ovokoSourcePublishable(source.status,true))throw new OvokoError(409,"Oferta zrodlowa jest zakonczona lub ma nieznany status. Nie wyslano czesci.");
   expected={title:source.title,price:source.price,currency:source.currency,stock:source.stock,status:source.status,condition:source.condition,images:source.images,...(source.stockUnit?{stockUnit:source.stockUnit}:{})};
  }
- const result=await bulkOvokoPart(request,env,context,{operation:input.operation,offerId:input.offerId,...(input.vehicleId?{workspaceVehicleId:input.vehicleId}:{}),allowTechnicalModel:true,adjustment:{mode:"fixed",value:input.price},binding:input.binding,notes:input.notes,expectedSource:expected,...(input.operation==="item"?{prepared:input.prepared}:{}),stockMode:input.stockMode,...(input.categoryId?{overrides:{categoryId:input.categoryId}}:{}),...(wheel?{wheel}:{})});
+ // This editor publishes to both portals independently; the legacy bulk-transfer route remains active-only.
+ const result=await bulkOvokoPart(request,env,context,{operation:input.operation,offerId:input.offerId,...(input.vehicleId?{workspaceVehicleId:input.vehicleId}:{}),allowTechnicalModel:true,adjustment:{mode:"fixed",value:input.price},binding:input.binding,notes:input.notes,expectedSource:expected,...(input.operation==="item"?{prepared:input.prepared}:{}),stockMode:input.stockMode,...(input.categoryId?{overrides:{categoryId:input.categoryId}}:{}),...(wheel?{wheel}:{})},undefined,true);
  return {...result,expectedSource:expected,...(allegroStatus?{allegroStatus}:{})};
 }

@@ -5,7 +5,7 @@ import { publishOvokoPart, type OvokoPublishEnv } from "./ovoko-publish";
 import { createOvokoCar } from "./ovoko-create-car";
 import { workspaceVehicleOvoko } from "./workspace-vehicle-ovoko";
 import { workspaceVehicleId } from "./workspace-vehicles";
-import { initialOvokoDraft, ovokoPublicationBlockers, ovokoSourcePreview, validOvokoCode, type OvokoSourcePreview } from "./ovoko-preparation";
+import { initialOvokoDraft, ovokoPublicationBlockers, ovokoSourcePreview, ovokoSourcePublishable, validOvokoCode, type OvokoSourcePreview } from "./ovoko-preparation";
 import { automaticOvokoBrand, automaticOvokoModel, ovokoAutomaticFields, ovokoModelHasConflict, suggestOvokoBrands, vehicleSuggestionText } from "./ovoko-suggestions";
 import { ovokoCarYear } from "./ovoko-car-selection";
 import { OvokoError, parseOvokoRead, type OvokoReadRow } from "./ovoko-read";
@@ -20,7 +20,7 @@ import { lookupWebFitment, selectWebVehicle, webVehicleMismatchMessage } from ".
 import {validateWheelInput} from "./ovoko-wheel-fields";
 
 type Context = Awaited<ReturnType<typeof accountContext>>;
-export async function bulkOvokoPart(request: Request, env: OvokoPublishEnv, context: Context, input: Record<string, unknown>, nativeSource?: OvokoSourcePreview) {
+export async function bulkOvokoPart(request: Request, env: OvokoPublishEnv, context: Context, input: Record<string, unknown>, nativeSource?: OvokoSourcePreview, allowDraft = false) {
   const {wheel,...rest}=input;input=rest;validateWheelInput(wheel);
   if(nativeSource&&input.operation!=="prepare")throw new OvokoError(400,"Szkic obsluguje tylko przygotowanie auta i kategorii.");
   if (env.OVOKO_PUBLISH_ENABLED !== "true") throw new OvokoError(503, "Publikacja Ovoko jest wylaczona.");
@@ -57,7 +57,8 @@ export async function bulkOvokoPart(request: Request, env: OvokoPublishEnv, cont
   const source = nativeSource || ovokoSourcePreview(owned.offer, input.offerId as string, () => input.notes as string);
   const expected = input.expectedSource as Record<string, unknown> | null;
   if(expected?.stockUnit!==undefined&&expected.stockUnit!==source.stockUnit)throw new OvokoError(409,"Zmienila sie jednostka sprzedazy Allegro. Odswiez dane.");
-  if (!expected || !sameOvokoMoney(expected.price, source.price) || ["title", "currency", "stock", "status", "condition"].some(key => expected[key] !== source[key as keyof typeof source]) || JSON.stringify(expected.images) !== JSON.stringify(source.images)) throw new OvokoError(409, "Oferta Allegro zmienila sie. Sprawdz dane przed ponownym przeniesieniem.");
+  const statusMatches=expected&&(expected.status===source.status||allowDraft&&ovokoSourcePublishable(expected.status,true)&&ovokoSourcePublishable(source.status,true));
+  if (!expected || !statusMatches || !sameOvokoMoney(expected.price, source.price) || ["title", "currency", "stock", "condition"].some(key => expected[key] !== source[key as keyof typeof source]) || JSON.stringify(expected.images) !== JSON.stringify(source.images)) throw new OvokoError(409, "Oferta Allegro zmienila sie. Sprawdz dane przed ponownym przeniesieniem.");
   let price: string;
   try { price = adjustedOvokoPrice(source.price, source.currency, input.adjustment); } catch (error) { throw new OvokoError(400, (error as Error).message); }
   const workspaceCar = input.workspaceVehicleId ? await workspaceVehicleOvoko(request, env, context, input.workspaceVehicleId) : null;
@@ -69,7 +70,7 @@ export async function bulkOvokoPart(request: Request, env: OvokoPublishEnv, cont
       if (prepared.donorId !== workspaceCar.carId || prepared.brandId !== workspaceCar.brandId || prepared.modelId !== workspaceCar.modelId) throw new OvokoError(409, "Czesc nie jest przypisana do wybranego samochodu.");
     }
     // Publication owns the item precheck; do not page a large group twice in one Worker request.
-    const result = await publishOvokoPart(request, env, context, { ...prepared, offerId: source.id, price, currency: source.currency, notes: source.description, confirmSingle: true, expectedSource: input.expectedSource, stockMode, ...(wheel?{wheel}:{}) }, { sellerId: owned.sellerId, fingerprint });
+    const result = await publishOvokoPart(request, env, context, { ...prepared, offerId: source.id, price, currency: source.currency, notes: source.description, confirmSingle: true, expectedSource: input.expectedSource, stockMode, ...(wheel?{wheel}:{}) }, { sellerId: owned.sellerId, fingerprint }, allowDraft);
     return { ...result, price, currency: source.currency };
   }
   // Look up the durable source-to-target key before creating even a vehicle record.
@@ -101,7 +102,7 @@ export async function bulkOvokoPart(request: Request, env: OvokoPublishEnv, cont
       dictionaries.brands = result.list.map((row: Record<string, unknown>) => ({ id: String(row.id), name: String(row.name) }));
     } else dictionaries[operation] = parseOvokoRead(operation, result).rows;
   }
-  const draft = { ...initialOvokoDraft(source), ...ovokoAutomaticFields(source, dictionaries), price, donorId: "1" };
+  const draft = { ...initialOvokoDraft(source), ...ovokoAutomaticFields(source, dictionaries, allowDraft), price, donorId: "1" };
   if (overrides?.categoryId !== undefined) {
     if (!dictionaries.categories.some(row => row.id === overrides.categoryId && row.level === "3")) throw new OvokoError(400, "Wybierz kategorie koncowa Ovoko z listy.");
     draft.categoryId = overrides.categoryId as string;
@@ -110,7 +111,7 @@ export async function bulkOvokoPart(request: Request, env: OvokoPublishEnv, cont
   if (workspaceCar) {
     const car = workspaceCar;
     draft.donorId = car.carId;
-    const blockers = ovokoPublicationBlockers(source, draft, car.brandId, car.modelId);
+    const blockers = ovokoPublicationBlockers(source, draft, car.brandId, car.modelId, allowDraft);
     const category = dictionaries.categories.find(row => row.id === draft.categoryId && row.level === "3");
     if (!category) blockers.push("Wybierz kategorie Ovoko dla tej czesci.");
     if (blockers.length) throw new OvokoError(400, blockers.join(" "), "preparation_incomplete");
@@ -205,7 +206,7 @@ export async function bulkOvokoPart(request: Request, env: OvokoPublishEnv, cont
     } catch { /* Missing optional evidence never invents a year or stops unrelated batch rows. */ }
   }
   let webMessage = "";
-  const readyForVehicleLookup = ovokoPublicationBlockers(source, draft, brandId || "1", modelId || "1").length === 0;
+  const readyForVehicleLookup = ovokoPublicationBlockers(source, draft, brandId || "1", modelId || "1", allowDraft).length === 0;
   if (input.manualVehicle !== true && lookupNumber && readyForVehicleLookup && (nativeSource || !model || !year && !savedCar || fitmentOrigin === "technical")) {
     const web = await lookupWebFitment(env, context.user.id, lookupNumber, brand?.name);
     if (web.pending) return {ok:true,webPending:true,retryAfter:web.retryAfter||5,message:web.message};
@@ -218,7 +219,7 @@ export async function bulkOvokoPart(request: Request, env: OvokoPublishEnv, cont
       yearEvidence = { year, technical: true, source: "web-search", sourceUrl: matched.sourceUrl, reason: `Internet / OpenAI: pelny numer ${lookupNumber}, ${matched.make} ${matched.model}, rok techniczny ${year}. Publiczna oferta, nie potwierdza rocznika dawcy ani pelnej zgodnosci.` };
     } else webMessage = web.message || webVehicleMismatchMessage(web.matches);
   }
-  const blockers = ovokoPublicationBlockers(source, draft, brandId, modelId);
+  const blockers = ovokoPublicationBlockers(source, draft, brandId, modelId, allowDraft);
   if (!model || !year && !savedCar) blockers.push((model ? "Wybrano model, ale nie znaleziono roku dla pelnego numeru czesci. Podaj rok w uzupelnieniu tej pozycji." : "Nie rozpoznano modelu. Wybierz model ponizej; kategoria i cena zostaja bez zmian.") + (webMessage ? ` ${webMessage}` : ""));
   const category = dictionaries.categories.find(row => row.id === draft.categoryId);
   const categoryNames: string[] = []; let current = category;
