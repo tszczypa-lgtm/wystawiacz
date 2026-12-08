@@ -29,7 +29,7 @@ switch($Action){
   'login'{& $node $eas login --browser;if($LASTEXITCODE -eq 0){& $node $eas project:info}}
   'check'{& $node $eas whoami;if($LASTEXITCODE -eq 0){& $node $eas project:info}}
   'android'{
-    Write-Host 'To wersja testowa aparatu, bez logowania do Wystawiacza i bez wysylania sesji na serwer.'
+    Write-Host 'Samodzielny APK Wystawiacza z logowaniem i synchronizacja danych sesji (bez wysylania zdjec). Instaluj na obecnej aplikacji bez kasowania danych.'
     if((Read-Host 'Wyslac kod do Expo i rozpoczac build APK? Wpisz TAK') -ne 'TAK'){return}
     & $node $eas build --platform android --profile preview
   }

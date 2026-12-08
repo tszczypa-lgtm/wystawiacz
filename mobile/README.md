@@ -1,4 +1,4 @@
-# Wystawiacz Mobile 0.2.3
+# Wystawiacz Mobile 0.2.4
 
 Osobny projekt Expo/React Native, niezalezny od wdrozenia Cloudflare. Project ID:
 `133a4035-85cd-4246-8ce4-22f3ac8f0266`, slug `tymo`. ID jest publiczne, nie jest tokenem.
@@ -29,7 +29,7 @@ Identyfikatory Android/iOS `pl.wystawiacz.mobile` sa wstepne; dostepnosc w sklep
 
 Kod zawiera publicznie dostepne ekrany Prywatnosc i dane / Usun konto i dane oraz linki w zarzadzaniu kontem. Strony `/prywatnosc-aplikacji` i `/usun-konto` nie wymagaja logowania. Zgloszenie usuniecia to przygotowanie wiadomosci na biuro@tymogarage.pl, nie automatyczne kasowanie ani potwierdzenie wyslania. Alternatywny adres jest widoczny, gdy nie ma klienta poczty. Obsluga musi rzeczywiscie weryfikowac i realizowac te zgloszenia w istniejacym recznym procesie, uwzgledniajac wspolne konto, powiazanych dostawcow, wymagane wyjatki retencji i potwierdzenie dla uzytkownika.
 
-Te zmiany nie sa jeszcze w zbudowanym APK 0.2.3. Uzytkownik na razie nie zlecil nowego buildu AAB ani wyslania do Google Play. Przed nastepnym buildem trzeba podniesc wersje aplikacji/versionCode, wdrozyc obie strony i sprawdzic ich publiczne adresy. Nie zmieniac pakietu ani klucza podpisujacego. Nadal pozostaja deklaracje Play Console, rzeczywiste dane do konta demonstracyjnego, materialy sklepu i walidacja wynikowego AAB (API docelowe, uprawnienia, biblioteki natywne/16 KB). Zmiany informacyjne nie stanowia potwierdzenia pelnej zgodnosci z zasadami Google ani przegladu prawnego.
+Te zmiany sa przygotowane do APK 0.2.4 (Android versionCode 7). Uzytkownik zlecil build APK, bez AAB i bez wysylania do Google Play. Publiczne strony prywatnosci i usuwania konta zwrocily HTTP 200 podczas kontroli 2026-12-08. Pakiet i istniejacy klucz podpisujacy pozostaja bez zmian. Nadal pozostaja deklaracje Play Console, rzeczywiste dane do konta demonstracyjnego, materialy sklepu i walidacja wynikowego AAB (API docelowe, uprawnienia, biblioteki natywne/16 KB). Zmiany informacyjne nie stanowia potwierdzenia pelnej zgodnosci z zasadami Google ani przegladu prawnego.
 
 Instalowac APK na istniejacej aplikacji, z tym samym podpisem, bez odinstalowania i kasowania danych. Wersja 0.2.3 ma Android versionCode 6. Dzialajaca poprawka kopiowania i zapisu galerii z 0.1.1 zostaje zachowana; uzytkownik potwierdzil jej dzialanie na telefonie. Nowe ustawienia aparatu sa opcjonalne, wiec zapisane ustawienia 0.2.0 nie wymagaja migracji.
 
@@ -50,6 +50,8 @@ Nie uruchamiac ponownie create-expo-app ani eas init nad tym projektem. Webowy p
 Na tym komputerze instalacja npm bezposrednio w katalogu projektu zwracala EPERM. Lokalne zaleznosci przygotowano przez instalacje w katalogu tymczasowym i kopie w ramach tej samej sesji narzedzia. To obejscie lokalnego instalatora, nie element buildu w chmurze.
 
 ## Weryfikacja i granice
+
+Build APK 0.2.4 `747ba8d4-8e18-4930-baf3-7affbca8781a` zakonczyl sie FINISHED 2026-12-08. Android versionCode 7, profil preview, niezmieniony pakiet i istniejacy klucz podpisujacy. Lokalnie przeszly testy natywnego manifestu, odzyskiwania/synchronizacji/konfliktow i ekranow, kontrola TypeScript oraz eksport Android/Hermes (691 modulow). Nie testowano na fizycznym telefonie. APK: https://expo.dev/artifacts/eas/J1hcNfKPBXT5I1eri2fKTxpO__UP66IX34bU5vT_Et0.apk .
 
 Build 0.2.3 `8ccf1f84-be86-4eaa-95d9-6fbaede4b814` zakonczyl sie FINISHED. Android versionCode 6, niezmieniony pakiet i istniejacy klucz podpisujacy. Testy katalogu sesji, konfliktow, autozapisu wielu lokalnych sesji, odzyskiwania offline, logowania i manifestu, TypeScript oraz eksport Android/Hermes (688 modulow) przeszly. Nie testowano na fizycznym telefonie. APK: https://expo.dev/artifacts/eas/8pmShlwy5aFbrk1TW1lbSjiBRW_w4HSXXjhFcGy_tUw.apk . Wspolny katalog wymaga wdrozenia nowego API; starszy serwer pokazuje jawny komunikat i tylko dotychczasowe sesje telefonu.
 
