@@ -87,6 +87,33 @@ try {
   await page.evaluate(()=>document.querySelector('#standardSessionsDialog').close());
   console.log("PASS UI, complete paginated legacy list, preserved file controls/sessiondata, blank startup");
 
+  // Reproduce the live failure: asynchronously loaded defaults, no manual edits.
+  const blankOpenOwner=id(993),blankOpenId=id(150);
+  rows.set(`${blankOpenOwner}:${blankOpenId}`,{revision:1,payload:payload('Previously saved',125)});
+  await go(blankOpenOwner);
+  await page.evaluate(()=>{data.draft.shippingRateId='loaded-after-startup';});
+  assert.equal(await call('save'),false,'Never PUT an implicit blank startup form');
+  assert.equal(writes.length,0);
+  await page.locator('#standardSessionsOpen').click();
+  await page.locator(`[data-session-id="${blankOpenId}"]`).click();
+  await page.waitForFunction(()=>!document.querySelector('#standardSessionsDialog').open);
+  assert.equal(await page.evaluate(()=>data.products.length),125,'A saved session opens from an implicit blank form');
+  assert.equal(writes.length,0,'Opening is read-only and never overwrites the selected session');
+  assert.equal(rows.get(`${blankOpenOwner}:${blankOpenId}`).payload.products.length,125);
+  const blankNewOwner=id(994);
+  await go(blankNewOwner);
+  await page.evaluate(()=>{data.draft.shippingRateId='loaded-after-startup';});
+  await page.locator('#standardSessionsOpen').click();
+  await page.locator('#standardSessionsNew').click();
+  await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Zapisano automatycznie'));
+  assert.equal(await page.evaluate(()=>data.products.length),0);
+  assert.equal(writes.length,1,'Explicit New saves only the newly created session');
+  assert.equal(writes[0].owner,blankNewOwner);
+  assert.equal(rows.get(`${owner}:${id(1)}`).payload.products.length,125);
+  await page.waitForFunction(()=>!document.querySelector('#standardSessionsDialog').open);
+  await go();
+  console.log('PASS real Open/New button clicks after late startup defaults, no implicit blank PUT, original sessions preserved');
+
   await page.evaluate(()=>edit('First automatic edit'));
   await wait(()=>writes.some(row=>row.payload.products[0]?.title==='First automatic edit'));
   await call('save');
@@ -94,7 +121,7 @@ try {
   await go();
   assert.equal(await page.evaluate(()=>data.products[0].title),'First automatic edit');
   const beforeReload=writes.length;await call('save');assert.equal(writes.length,beforeReload);
-  assert.equal((await page.evaluate(()=>records())).find(r=>r.key.endsWith(':current')).id,active);
+  assert.equal((await page.evaluate(()=>records())).find(r=>r.key===`${owner}:current`).id,active);
   console.log("PASS always-on autosave despite old opt-out, stable account ref across reload");
 
   offline=true;

@@ -2,6 +2,18 @@
 
 ## Poprawka zgodnosci 2026-12-14
 
+Druga diagnoza, potwierdzona w otwartym oknie produkcyjnego STANDARD:
+`Nie wysylamy pustego formularza startowego` blokowalo Otworz i Nowa sesja.
+Domyslne pola dostawy/katalogu moga przyjsc po inicjalizacji, przez co pusty
+formularz ma inny fingerprint bez zadnej edycji uzytkownika. Przy przelaczaniu
+takiego formularza zachowujemy checkpoint, pomijamy pusty PUT i pozwalamy
+przejsc dalej. Zwykly save nadal nie wysyla niejawnego pustego formularza.
+Nie omijamy konfliktow, nieudanego zapisu niepustej pracy ani kontroli konta.
+Przycisk Nowa sesja zamyka okno dopiero po udanym zapisie nowej sesji.
+Regresja klika rzeczywiste przyciski Otworz/Nowa po poznym zaladowaniu
+domyslnych pol; sprawdza zamkniecie okna, brak pustego PUT, stary zapis
+125 aukcji oraz zachowanie blokad przy konflikcie/offline.
+
 Starsze pozycje z czesciowym `ovokoListing` (np. tylko `enabled:false`
 i `target:allegro`) sa odczytywane z domyslnymi brakujacymi polami.
 Nie usuwamy pozycji, potwierdzen publikacji, nazw zdjec ani pozostalych

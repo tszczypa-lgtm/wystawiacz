@@ -117,7 +117,7 @@
         const next = queue.then(async () => { await ready; return action(); }).catch(error => { message(error.message); return false; }).finally(() => { pending--; });
         queue = next.then(() => undefined); return next;
       }
-      async function flushInternal() {
+      async function flushInternal({forSwitch = false} = {}) {
         if (!initialized || startupBlocked) return false;
         // Drain edits arriving during PUT before allowing a session switch.
         for (let attempt = 0; attempt < 10; attempt++) {
@@ -131,6 +131,9 @@
           }
           const draft = payload.draft;
           if (!revision && !allowEmpty && !edits && !payload.products.length && !draft?.title?.trim() && !draft?.enteredPartNumber?.trim() && !draft?.photoNames?.length) {
+            // Catalog/shipping defaults can change after startup without user work.
+            // Keep the checkpoint, skip its PUT, but do not trap navigation here.
+            if (forSwitch) return true;
             message("Nie wysylamy pustego formularza startowego. Zmiany pozostaja w kopii lokalnej.");
             return false;
           }
@@ -172,16 +175,16 @@
       }
       function open(sessionId) {
         return exclusive(async () => {
-          if (!uuid(sessionId) || !await flushInternal()) return false;
+          if (!uuid(sessionId) || !await flushInternal({forSwitch:true})) return false;
           const result = await request(`/session?id=${sessionId}`), payload = serverPayload(result);
-          if (!await flushInternal()) return false; // Preserve edits made during GET too.
+          if (!await flushInternal({forSwitch:true})) return false; // Preserve edits made during GET too.
           await activate(payload, sessionId, result.revision); dialog.close(); return true;
         });
       }
       function rotateSession(payloadDraft, {continuation = false} = {}) {
         return exclusive(async () => {
           const supplied = payloadDraft == null ? null : clone(payloadDraft);
-          if (!await flushInternal()) return false;
+          if (!await flushInternal({forSwitch:true})) return false;
           const current = capture(), nextId = crypto.randomUUID();
           const payload = supplied?.format ? validate(supplied) : validate({format, version:1, name:window.SessionSeries?.nextName(current.name || name(id)) || name(nextId), products:[], vehicles:current.vehicles || [], draft:supplied || undefined, activeProductId:""});
           if (!supplied) { if (!continuation) payload.name = name(nextId); delete payload.draft; }
@@ -274,7 +277,7 @@
         });
       }
       show.onclick = () => { dialog.showModal(); void refresh(); };
-      create.onclick = () => void rotateSession(); refreshButton.onclick = () => void refresh(); close.onclick = () => dialog.close();
+      create.onclick = async () => { if(await rotateSession())dialog.close(); }; refreshButton.onclick = () => void refresh(); close.onclick = () => dialog.close();
       retryButton.onclick = () => void save(); forkButton.onclick = () => void recoverAsNew();
       exportButton.onclick = () => { try { download(snapshot()); } catch (error) { message(error.message); } };
       recovery.ontoggle = () => { if (recovery.open) void backups().catch(error => message(error.message)); };
