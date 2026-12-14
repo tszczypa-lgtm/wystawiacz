@@ -258,6 +258,36 @@ try {
   }
   console.log("PASS conflict latch for non-JSON 409 and HTTP-200 latestVersion response");
 
+  const reconcileOwner=id(992);
+  await go(reconcileOwner);await page.evaluate(()=>edit('Baseline'));assert.equal(await call('save'),true);
+  const reconcileId=writes.at(-1).id,reconcileRow=rows.get(`${reconcileOwner}:${reconcileId}`);
+  reconcileRow.revision++;reconcileRow.payload.savedAt='2030-01-01T00:00:00Z';
+  await page.evaluate(()=>edit('Local change after identical remote save'));
+  assert.equal(await call('save'),true,'A newer revision with unchanged base is reconciled without discarding local work');
+  assert.equal(rows.get(`${reconcileOwner}:${reconcileId}`).payload.products[0].title,'Local change after identical remote save');
+  await page.evaluate(()=>edit('Accepted but acknowledgement lost'));
+  const acceptedPayload=await page.evaluate(()=>({...structuredClone(data),savedAt:new Date().toISOString()}));
+  const acceptedRow=rows.get(`${reconcileOwner}:${reconcileId}`);acceptedRow.revision++;acceptedRow.payload=copy(acceptedPayload);
+  const acceptedRevision=acceptedRow.revision;
+  assert.equal(await call('save'),true,'Server readback confirms an already accepted payload');
+  assert.equal(rows.get(`${reconcileOwner}:${reconcileId}`).revision,acceptedRevision,'No second write after confirming the accepted save');
+  await page.evaluate(()=>edit('LOCAL VERSION MUST SURVIVE'));
+  const divergent=rows.get(`${reconcileOwner}:${reconcileId}`);divergent.revision++;divergent.payload.products[0].title='REMOTE VERSION MUST SURVIVE';
+  assert.equal(await call('save'),false,'Real conflicting fields are never automatically overwritten');
+  const serverBeforeRecovery=copy(rows.get(`${reconcileOwner}:${reconcileId}`));
+  page.once('dialog',dialog=>dialog.accept());
+  assert.equal(await call('open',reconcileId),true,'Confirmed opening is possible despite a real conflict');
+  assert.equal(await page.evaluate(()=>data.products[0].title),'REMOTE VERSION MUST SURVIVE');
+  const archive=(await page.evaluate(()=>records())).find(r=>r.owner===reconcileOwner&&r.key.includes(':recovery:'));
+  assert.equal(archive.payload.products[0].title,'LOCAL VERSION MUST SURVIVE');
+  assert.deepEqual(rows.get(`${reconcileOwner}:${reconcileId}`),serverBeforeRecovery,'Recovery/open is read-only for the server');
+  assert.equal(await call('open',reconcileId),true);
+  assert.equal((await page.evaluate(()=>records())).find(r=>r.key===archive.key).payload.products[0].title,'LOCAL VERSION MUST SURVIVE','Reopening cannot overwrite the immutable local recovery copy');
+  await page.reload();assert.equal(await page.evaluate(()=>api.ready),true);
+  assert.equal(await page.evaluate(()=>data.products[0].title),'REMOTE VERSION MUST SURVIVE');
+  assert.equal((await page.evaluate(()=>records())).find(r=>r.key===archive.key).payload.products[0].title,'LOCAL VERSION MUST SURVIVE');
+  console.log('PASS stale equal-base revisions, lost acknowledgements, explicit conflict navigation, immutable local archive, unchanged server and reload recovery');
+
   assert.deepEqual(errors,[]);
   assert.ok(requests.every(r=>['GET','PUT'].includes(r.method)),"No deletes or migration writes");
   console.log(`STANDARD cloud sessions passed (${writes.length} mock PUTs, no external services).`);

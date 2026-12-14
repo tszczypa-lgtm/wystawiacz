@@ -2,6 +2,21 @@
 
 ## Poprawka zgodnosci 2026-12-14
 
+Konflikty STANDARD: checkpoint zawiera teraz bazowy payload przypisany
+do potwierdzonej wersji. Po 409 odczytujemy aktualny zapis. Jezeli odpowiada
+wyslanej tresci (utracone potwierdzenie) lub niezmienionej bazie (nowszy
+numer wersji bez zmiany tresci), mozna bez nadpisywania obcej pracy
+potwierdzic wersje i kontynuowac CAS. Porownania ignoruja kolejnosc kluczy
+JSON i savedAt, ale nie ignoruja zmian aukcji, opisu, cen ani identyfikatorow.
+Rzeczywiste roznice nadal nie sa automatycznie rozstrzygane. Przy Otworz/Nowa
+uzytkownik moze potwierdzic przejscie z zachowaniem osobnego, niezmiennego
+checkpointu `owner:recovery:session:uuid`. Historia i odzyskiwanie pokazuje
+go jako Kopia sprzed rozstrzygniecia konfliktu; mozliwy jest eksport JSON.
+Pozniejsze otwarcie tego samego ID nie nadpisuje tej kopii. Serwerowy zapis
+nie jest zmieniany podczas takiego otwierania; aktualna publikacja wymaga
+ponownego sprawdzenia danych. Zmiany formularza podczas zabezpieczania
+kopii anuluja przejscie. Nie ma resetowania rewizji ani wymuszonego PUT.
+
 Sciezka bez skonfigurowanego Ovoko nie dopisuje ani nie przestawia
 `ovokoListing` przy publikacji Allegro. Dotyczy kolejki i samego wykonania:
 pomijamy rowniez preflight, notatki i publikacje Ovoko. Zapisane dane kanalu

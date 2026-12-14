@@ -3,7 +3,8 @@
   const format = "wystawiacz-allegro-session";
   const uuid = value => typeof value === "string" && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value);
   const clone = value => JSON.parse(JSON.stringify(value));
-  const comparable = payload => JSON.stringify({...payload, savedAt:undefined});
+  const stable = value => Array.isArray(value) ? value.map(stable) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,stable(value[key])])) : value;
+  const comparable = payload => JSON.stringify(stable({...payload, savedAt:undefined}));
   const node = (tag, text, id) => {
     const element = document.createElement(tag);
     if (text) element.textContent = text;
@@ -30,7 +31,7 @@
   }
   window.CloudSessions = {
     mount({snapshot, restore, status, canChange = () => true}) {
-      let owner, db, id, revision = 0, previous = "", conflict = false, startupBlocked = false, allowEmpty = false;
+      let owner, db, id, revision = 0, previous = "", baseline = null, conflict = false, startupBlocked = false, allowEmpty = false;
       let initialized = false, restoring = false, edits = 0, pending = 0, queue = Promise.resolve(), savePending, timer, backupTimer;
       const client = crypto.randomUUID(); // A recovery slot per tab: never delete another tab's work.
       const message = value => { status.textContent = value; const visible=document.getElementById("standardSessionsStatus");if(visible)visible.textContent=value; };
@@ -64,7 +65,7 @@
       function checkpoint(payload = capture()) {
         if (!db || !owner || !id) throw Error("Brak trwalej kopii lokalnej. Eksportuj prace do pliku.");
         const key = `${owner}:backup:${id}:${client}`;
-        const record = {key, owner, id, revision, payload, dirty:conflict || startupBlocked || comparable(payload) !== previous, conflict, updatedAt:new Date().toISOString()};
+        const record = {key, owner, id, revision, payload, baseline, dirty:conflict || startupBlocked || comparable(payload) !== previous, conflict, updatedAt:new Date().toISOString()};
         return storage(db, "readwrite", store => {
           store.put(record);
           store.put({key:`${owner}:current`, owner, id, revision, backupKey:key});
@@ -90,6 +91,7 @@
         const local = await storage(db, "readonly", store => store.get(ref.backupKey));
         if (local && (local.owner !== owner || local.id !== id || local.revision !== revision)) throw Error("Niezgodna kopia lokalna. Uzyj odzyskiwania.");
         const localPayload = local ? validate(local.payload) : null;
+        baseline = local?.baseline ? validate(local.baseline) : null;
         let remote, offline;
         try { const result = await request(`/session?id=${id}`); serverPayload(result); remote = result; }
         catch (error) { offline = error; }
@@ -103,7 +105,7 @@
         restoring = true;
         try { await restore(payload); } finally { restoring = false; }
         conflict = Boolean(local?.conflict || local?.dirty && remote && remote.revision !== revision);
-        if (!local?.dirty && remote) revision = remote.revision;
+        if (!local?.dirty && remote) { revision = remote.revision; baseline = serverPayload(remote); }
         previous = local?.dirty ? "" : comparable(capture());
         initialized = true; await checkpoint();
         message(conflict ? "Konflikt wersji. Odtworzono lokalna prace bez nadpisywania serwera." : offline ? "Odtworzono kopie lokalna. Autozapis ponowi probe po polaczeniu." : "Odtworzono biezaca sesje. Autozapis jest zawsze wlaczony.");
@@ -117,13 +119,39 @@
         const next = queue.then(async () => { await ready; return action(); }).catch(error => { message(error.message); return false; }).finally(() => { pending--; });
         queue = next.then(() => undefined); return next;
       }
+      async function reconcile(payload) {
+        const latest = await request(`/session?id=${id}`), remote = serverPayload(latest);
+        if (latest.revision < revision) return false;
+        const sameLocal = comparable(remote) === comparable(payload);
+        const sameBase = latest.revision > revision && baseline && comparable(remote) === comparable(baseline);
+        if (!sameLocal && !sameBase) return false;
+        revision = latest.revision; baseline = clone(remote); previous = comparable(remote); conflict = false;
+        await checkpoint();
+        message("Potwierdzono aktualna wersje sesji na serwerze. Mozesz kontynuowac.");
+        return true;
+      }
+      async function prepareSwitch(accepted) {
+        if (await flushInternal({forSwitch:true})) return true;
+        if (!initialized || startupBlocked || !conflict || !await canChange()) return false;
+        await token();
+        const payload = capture(), fingerprint = comparable(payload);
+        if (accepted.fingerprint === fingerprint) return true;
+        if (!confirm("Ta sesja ma sprzeczne zmiany. Zachowamy niezmieniona kopie Twojej lokalnej pracy w Historia i odzyskiwanie. Nie nadpiszemy serwera. Czy wczytac wybrana sesje lub otworzyc nowa?")) return false;
+        // A separate immutable recovery slot survives reopening this source session.
+        const key = `${owner}:recovery:${id}:${crypto.randomUUID()}`;
+        await storage(db,"readwrite",store=>store.put({key,owner,id,revision,payload,baseline,dirty:true,conflict:true,updatedAt:new Date().toISOString()}));
+        await token();
+        if(comparable(capture())!==fingerprint){message("Formularz zmienil sie podczas zabezpieczania kopii. Kliknij ponownie; zachowano obie wersje.");return false;}
+        accepted.fingerprint = fingerprint;
+        return true;
+      }
       async function flushInternal({forSwitch = false} = {}) {
         if (!initialized || startupBlocked) return false;
         // Drain edits arriving during PUT before allowing a session switch.
         for (let attempt = 0; attempt < 10; attempt++) {
           const payload = capture(), fingerprint = comparable(payload);
           await checkpoint(payload);
-          if (conflict) { message("Konflikt wersji. Kopia lokalna zachowana; zmiana sesji jest zablokowana do odzyskania pracy."); return false; }
+          if (conflict) { if(await reconcile(payload))continue;message("Konflikt wersji. Lokalne zmiany sa zachowane. Otworz Sesje i wybierz zapis: po potwierdzeniu zachowamy osobna kopie bez nadpisywania serwera."); return false; }
           if (fingerprint === previous) {
             await token();
             if (comparable(capture()) === fingerprint) return true;
@@ -140,10 +168,11 @@
           try {
             const result = await request("/session", "PUT", {id, revision, payload});
             if (!Number.isSafeInteger(result.revision) || result.revision !== revision + 1) throw Object.assign(Error("Niezgodna wersja odpowiedzi. Nie ponawiamy nadpisywania."), {conflict:true});
-            revision = result.revision; previous = fingerprint;
+            revision = result.revision; previous = fingerprint; baseline = clone(payload);
             await checkpoint(); message(`Zapisano automatycznie (wersja ${revision}). Zdjecia pozostaja lokalne.`);
           } catch (error) {
             conflict = Boolean(error.conflict); await checkpoint();
+            if(conflict&&await reconcile(payload))continue;
             message(`${error.message} Kopia lokalna zachowana. ${conflict ? "Uzyj odzyskiwania." : "Autozapis ponowi probe po polaczeniu."}`); return false;
           }
         }
@@ -154,15 +183,16 @@
         return savePending;
       }
       async function activate(payload, nextId, nextRevision) {
-        const before = capture(), old = {id, revision, previous, conflict, startupBlocked, allowEmpty};
+        const before = capture(), old = {id, revision, previous, baseline, conflict, startupBlocked, allowEmpty};
         if (!await canChange() || comparable(capture()) !== comparable(before)) throw Error("Poczekaj na zakonczenie zmian i biezacej operacji.");
         clearTimeout(backupTimer); clearTimeout(timer); restoring = true;
         try {
           await restore(validate(payload));
           id = nextId; revision = nextRevision; conflict = startupBlocked = false; allowEmpty = true;
+          baseline = nextRevision ? clone(payload) : null;
           previous = nextRevision ? comparable(capture()) : ""; await checkpoint();
         } catch (error) {
-          ({id, revision, previous, conflict, startupBlocked, allowEmpty} = old);
+          ({id, revision, previous, baseline, conflict, startupBlocked, allowEmpty} = old);
           try { await restore(before); }
           catch (rollbackError) {
             // Neither the UI nor its identity is trustworthy after a failed rollback.
@@ -175,16 +205,17 @@
       }
       function open(sessionId) {
         return exclusive(async () => {
-          if (!uuid(sessionId) || !await flushInternal({forSwitch:true})) return false;
+          const accepted={};
+          if (!uuid(sessionId) || !await prepareSwitch(accepted)) return false;
           const result = await request(`/session?id=${sessionId}`), payload = serverPayload(result);
-          if (!await flushInternal({forSwitch:true})) return false; // Preserve edits made during GET too.
+          if (!await prepareSwitch(accepted)) return false; // Preserve edits made during GET too.
           await activate(payload, sessionId, result.revision); dialog.close(); return true;
         });
       }
       function rotateSession(payloadDraft, {continuation = false} = {}) {
         return exclusive(async () => {
           const supplied = payloadDraft == null ? null : clone(payloadDraft);
-          if (!await flushInternal({forSwitch:true})) return false;
+          if (!await prepareSwitch({})) return false;
           const current = capture(), nextId = crypto.randomUUID();
           const payload = supplied?.format ? validate(supplied) : validate({format, version:1, name:window.SessionSeries?.nextName(current.name || name(id)) || name(nextId), products:[], vehicles:current.vehicles || [], draft:supplied || undefined, activeProductId:""});
           if (!supplied) { if (!continuation) payload.name = name(nextId); delete payload.draft; }
@@ -264,7 +295,8 @@
         await ready; if (!db) return;
         const records = await storage(db, "readonly", store => store.getAll()); recoveryList.replaceChildren();
         for (const record of records.filter(row => row.owner === owner && row.payload)) {
-          const row = node("div", `${record.payload.name || "Kopia"} (${record.updatedAt}) `), button = node("button", "Eksportuj kopie lokalna");
+          const label=record.key.includes(':recovery:')?'Kopia sprzed rozstrzygniecia konfliktu: ':'';
+          const row = node("div", `${label}${record.payload.name || "Kopia"} (${record.updatedAt}) `), button = node("button", "Eksportuj kopie lokalna");
           button.onclick = () => download(record.payload, `${record.id}-recovery`); row.append(button); recoveryList.append(row);
         }
       }
