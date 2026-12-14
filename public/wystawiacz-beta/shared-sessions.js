@@ -5,7 +5,10 @@
     if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])]));
     return value;
   }
-  const content = payload => JSON.stringify(stable({ products: payload.products, vehicles: payload.vehicles || [] }));
+  function comparableProduct(product) {
+    return {...product,invoice:product.invoice??"VAT",...(product.ovokoListing?{ovokoListing:{price:"",vehicleId:"",vehicleName:"",categoryId:"",stockMode:"shared",...product.ovokoListing}}:{})};
+  }
+  const content = payload => JSON.stringify(stable({ products: payload.products.map(comparableProduct), vehicles: payload.vehicles || [] }));
   const equal = (a, b) => JSON.stringify(stable(a)) === JSON.stringify(stable(b));
   const receiptKeys = ["allegroOfferId", "allegroPublicationStatus", "allegroResponse", "allegroActivationErrors", "allegroStatusCheckedAt", "allegroStatusReadError", "publishStatus", "publishError", "ovokoResult", "ovokoStatus", "ovokoError", "ovokoErrorCode", "ovokoNotes", "ovokoPendingActivation", "ovokoNativeStarted", "ovokoNativeSource"];
   const ordinary = product => Object.fromEntries(Object.entries(product).filter(([key]) => !receiptKeys.includes(key) && key !== "image"));

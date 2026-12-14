@@ -14,7 +14,9 @@
       if (product.allegroOfferId && !/^\d+$/.test(String(product.allegroOfferId))) throw new Error("Nieprawidlowy identyfikator oferty.");
       if (product.ovokoListing != null) {
         const row=product.ovokoListing;
-        if(!row||typeof row!=="object"||Array.isArray(row)||typeof row.enabled!=="boolean"||["price","vehicleId","vehicleName","categoryId","stockMode"].some(key=>typeof row[key]!=="string"||row[key].length>500))throw new Error("Nieprawidlowe ustawienia Ovoko w sesji.");
+        if(!row||typeof row!=="object"||Array.isArray(row)||typeof row.enabled!=="boolean")throw new Error("Nieprawidlowe ustawienia Ovoko w sesji.");
+        product.ovokoListing={price:"",vehicleId:"",vehicleName:"",categoryId:"",stockMode:"shared",...row};
+        if(["price","vehicleId","vehicleName","categoryId","stockMode"].some(key=>typeof product.ovokoListing[key]!=="string"||product.ovokoListing[key].length>500))throw new Error("Nieprawidlowe ustawienia Ovoko w sesji.");
       }
       if (!Array.isArray(product.photoNames) || product.photoNames.some(name => typeof name !== "string" || name.length > 1000)) throw new Error("Nieprawidlowa lista zdjec.");
       return product;

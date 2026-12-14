@@ -73,6 +73,18 @@ try{
  await p.locator('#priceInput').evaluate(node=>{node.value='999';node.dispatchEvent(new Event('input',{bubbles:true}));});
  assert.equal(await p.locator('#listingOvokoPrice').inputValue(),'12.50','EUR price is never replaced with an Allegro PLN amount');
  const beforeOff=reads.length,off=await page(false);await off.waitForFunction(()=>document.documentElement.classList.contains('ovoko-unavailable'));
+ for(const invoice of ['VAT','VAT_MARGIN','WITHOUT_VAT','NO_INVOICE']){
+  await off.locator('#invoiceTypeInput').selectOption(invoice);
+  assert.equal(await off.evaluate(()=>getFormProduct('invoice-test').invoice),invoice);
+  assert.equal(await off.evaluate(()=>buildAllegroOfferPayload({...getFormProduct('invoice-test'),title:'Test',price:'100',stock:1},[],[],{}).payments.invoice),invoice);
+ }
+ await off.evaluate(()=>{const base=getFormProduct('old-session');delete base.invoice;state.products=[{...base,title:'Stara aukcja',ovokoListing:{enabled:false,target:'allegro'}}];editProduct('old-session');});
+ assert.equal(await off.locator('#invoiceTypeInput').inputValue(),'VAT','Older sessions retain the previous VAT default, never silently switch to no invoice');
+ assert.equal(await off.evaluate(()=>BetaWorkflow.savePublication('old-session')),true,'Restored legacy offer is durable before publication');
+ await off.locator('#invoiceTypeInput').selectOption('VAT_MARGIN');
+ await off.evaluate(()=>{saveActiveProductDraft();return BetaWorkflow.save();});
+ await off.reload();await off.waitForFunction(()=>BetaWorkflow?.cloudReady());
+ assert.equal(await off.locator('#invoiceTypeInput').inputValue(),'VAT_MARGIN','Invoice choice survives session restore');
  await off.locator('#titleInput').fill('Pompa');await off.waitForTimeout(1000);
  assert.equal(await off.locator('#listingOvokoPrice').isVisible(),false);assert.equal(await off.locator('#publishBothCurrentButton').isVisible(),false);
  assert.equal(await off.locator('#listingOvokoCategorySearch').isVisible(),false);
@@ -119,6 +131,7 @@ try{
  assert.equal(await standard.evaluate(()=>state.products.length),1);
  await standard.reload();const restoredStandard=await standard.evaluate(()=>cloudSessions.ready);if(!restoredStandard)console.log(await standard.locator('#sessionStatus').textContent());assert.equal(restoredStandard,true);
  assert.equal(await standard.evaluate(()=>state.products.length),1,'Standard continuation restores after reload');
+ assert.equal(await standard.evaluate(async()=>{state.products[0].ovokoListing={enabled:false,target:'allegro'};return cloudSessions.save();}),true,'Legacy partial Ovoko settings cannot block STANDARD save');
  assert.deepEqual(errors,[]);
  console.log('PASS: stable keyed 100-row DOM, single-row updates, wheel-safe prices, automatic/manual Ovoko prices, EUR readback, unconfigured Ovoko hidden, continuation saves old 100 and restores new session. All network calls mocked.');
 }finally{await browser.close();}

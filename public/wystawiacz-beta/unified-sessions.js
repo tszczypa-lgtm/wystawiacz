@@ -55,7 +55,7 @@
     #unifiedSessionsPrimary .beta-actions { display: flex; flex-wrap: wrap; gap: 8px; }
     #unifiedSessionsList { list-style: none; padding: 0; }
     #unifiedSessionsList li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid #ccc; }
-    #unifiedSessionsList strong { flex: 1 1 180px; overflow-wrap: anywhere; }
+    #unifiedSessionsList .unified-session-name { flex: 1 1 180px; overflow-wrap: anywhere; text-align: left; }
     #unifiedSessionsList time { font-size: .85em; }
     #unifiedSessionsList .unified-session-copies { flex: 1 1 100%; }
     #unifiedSessionsList .unified-session-copies li { display: list-item; padding: 2px 0; border: 0; }
@@ -201,7 +201,8 @@
   function render(sessions) {
     for (const session of sessions) {
       const row = node("li");
-      row.append(node("strong", session.name || "Sesja"));
+      const name=button(session.name || "Sesja");name.className="unified-session-name";
+      name.disabled=switching;name.onclick=()=>activate(()=>reference(session));row.append(name);
       const date = node("time");
       const timestamp = new Date(session.updated_at);
       date.dateTime = timestamp.toISOString();

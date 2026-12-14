@@ -84,6 +84,7 @@ const safetyInformationInput = document.querySelector("#safetyInformationInput")
 const complianceStatus = document.querySelector("#complianceStatus");
 const publishCurrentButton = document.querySelector("#publishCurrentButton");
 const shippingRateInput = document.querySelector("#shippingRateInput");
+const invoiceOptions = window.InvoiceOptions.mount(shippingRateInput);
 const returnPolicyInput = document.querySelector("#returnPolicyInput");
 const impliedWarrantyInput = document.querySelector("#impliedWarrantyInput");
 const warrantyInput = document.querySelector("#warrantyInput");
@@ -254,6 +255,7 @@ async function applyOwnOffer(offer, number) {
     categoryId: offer.category?.id || "", category: offer.category?.id || "",
     parameterValues: values, price: offer.sellingMode?.price?.amount || "",
     stock: offer.stock?.available || 1, stockUnit: offer.stock?.unit || "UNIT",
+    invoice: offer.payments?.invoice || "VAT",
     marketedBeforeGPSRObligation: item?.marketedBeforeGPSRObligation !== false,
     responsibleProducerId: producer?.id || "", responsiblePersonId: item?.responsiblePerson?.id || "",
     safetyInformation: item?.safetyInformation?.type === "TEXT" ? item.safetyInformation.description : "",
@@ -584,6 +586,7 @@ function addCurrentProductToList(finishEntry = true) {
     price,
     stock,
     stockUnit: stockUnitInput.value,
+    invoice: invoiceOptions.get(),
     marketedBeforeGPSRObligation: marketedBeforeGpsrInput.checked,
     responsibleProducerId: responsibleProducerInput.value,
     responsiblePersonId: responsiblePersonInput.value,
@@ -2113,7 +2116,7 @@ function publishProduct(id,target){
   if(product.publicationInterrupted&&!product.allegroOfferId&&!confirm('Poprzednia publikacja zostala przerwana. Oferta mogla juz powstac. Sprawdz Allegro i Ovoko przed ponowieniem. Czy sprawdziles wynik i chcesz ponowic?'))return Promise.resolve();
   if(window.ListingOvoko?.connected&&!window.ListingOvoko.connected()){
     if(target==='ovoko'||target==='both'){showToast('Najpierw skonfiguruj polaczenie Ovoko w panelu konta.');return Promise.resolve();}
-    product.ovokoListing={...product.ovokoListing,enabled:false,target:'allegro'};
+    product.ovokoListing={price:'',vehicleId:'',vehicleName:'',categoryId:'',stockMode:'shared',...product.ovokoListing,enabled:false,target:'allegro'};
   }
   applyDefaultAfterSalesToProduct(product);
   const nativeOnly=(target||product.ovokoListing?.target)==='ovoko'&&!product.allegroOfferId;
@@ -2409,7 +2412,7 @@ function buildAllegroOfferPayload(product, imageUrls, parameterDefinitions, loca
     afterSalesServices,
     location,
     payments: {
-      invoice: "VAT"
+      invoice: window.InvoiceOptions.value(product.invoice)
     },
     publication: {
       status: "ACTIVE"
@@ -2613,6 +2616,7 @@ function editProduct(id) {
   priceInput.value = product.price || "";
   stockInput.value = product.stock || "1";
   stockUnitInput.value = product.stockUnit || "UNIT";
+  invoiceOptions.restore(product.invoice);
   marketedBeforeGpsrInput.checked = product.marketedBeforeGPSRObligation !== false;
   gpsrDetails.open = !marketedBeforeGpsrInput.checked;
   renderComplianceInputs(product);
@@ -2679,6 +2683,7 @@ function getFormProduct(id) {
   product.price = priceInput.value.trim();
   product.stock = Number(stockInput.value);
   product.stockUnit = stockUnitInput.value;
+  product.invoice = invoiceOptions.get();
   product.marketedBeforeGPSRObligation = marketedBeforeGpsrInput.checked;
   product.responsibleProducerId = responsibleProducerInput.value;
   product.responsiblePersonId = responsiblePersonInput.value;

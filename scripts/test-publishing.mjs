@@ -15,6 +15,7 @@ const context = vm.createContext({
   state: { localPhotosByName: new Map(), vehicles: [] },
 });
 vm.runInContext(await readFile(new URL("../public/wystawiacz/description-editor.js", import.meta.url), "utf8"), context);
+vm.runInContext(await readFile(new URL("../public/wystawiacz/invoice-options.js", import.meta.url), "utf8"), context);
 vm.runInContext(functions + "\nconst publishingProducts = new Set();const publicationQueue=[];let publicationPumping=false;const cloudSessions={save:async()=>true};let batchPublishing=false;", context);
 context.state.compliance = { responsibleProducers: [{ id: "producer", name: "BMW" }], responsiblePersons: [{ id: "person" }] };
 assert.match(context.validateProductBeforePublish({ catalogLinkRequested: true }), /Wybierz produkt z katalogu/, "Never silently create a new product when catalog selection is requested but missing");
@@ -45,6 +46,9 @@ const conditional = { id: "gtin", name: "EAN", required: true, requiredIf: { par
 assert.equal(context.validateListingParameters(complete, [...definitions, conditional]), "", "A conditional requirement must not apply when its condition is false");
 assert.match(context.validateListingParameters(complete, [...definitions, { ...conditional, requiredIf: { parametersWithoutValue: [{ id: "mpn" }] } }]), /EAN/);
 const payload = context.buildAllegroOfferPayload(complete, ["https://images.test/main"], definitions, { city: "Znin" });
+assert.equal(payload.payments.invoice,"VAT");
+for(const invoice of ["VAT","VAT_MARGIN","WITHOUT_VAT","NO_INVOICE"])assert.equal(context.buildAllegroOfferPayload({...complete,invoice},[],definitions,{}).payments.invoice,invoice);
+assert.throws(()=>context.buildAllegroOfferPayload({...complete,invoice:"invalid"},[],definitions,{}),/faktury/);
 assert.equal(payload.stock.unit, "PAIR");
 const linked = context.buildAllegroOfferPayload({ ...complete, catalogProduct: {
   id: "f748fdc9-4e44-4bf1-ad39-6fab2d588e5f", parameters: [

@@ -33,7 +33,7 @@
       let owner, db, id, revision = 0, previous = "", conflict = false, startupBlocked = false, allowEmpty = false;
       let initialized = false, restoring = false, edits = 0, pending = 0, queue = Promise.resolve(), savePending, timer, backupTimer;
       const client = crypto.randomUUID(); // A recovery slot per tab: never delete another tab's work.
-      const message = value => { status.textContent = value; };
+      const message = value => { status.textContent = value; const visible=document.getElementById("standardSessionsStatus");if(visible)visible.textContent=value; };
       const validate = raw => window.SessionSafety.validate(clone(raw));
       const capture = () => validate(snapshot());
       const name = key => window.SessionSeries?.name(key) || `Sesja ${new Date().toLocaleString("pl-PL")} ${key.slice(0,8)}`;
@@ -205,7 +205,8 @@
       const recovery = node("details", "", "standardSessionsRecovery"), recoveryList = node("div", "", "standardSessionsBackups");
       const exportButton = node("button", "Eksportuj biezaca kopie JSON"), forkButton = node("button", "Zachowaj biezaca prace jako nowa sesje"), retryButton = node("button", "Ponow zapis");
       recovery.append(node("summary", "Historia i odzyskiwanie"), files, exportButton, forkButton, retryButton, recoveryList);
-      dialog.append(node("h2", "Sesje"), create, refreshButton, list, recovery, close); document.body.append(dialog);
+      const dialogStatus=node("p", "", "standardSessionsStatus");dialogStatus.setAttribute("role","status");
+      dialog.append(node("h2", "Sesje"), create, refreshButton, dialogStatus, list, recovery, close); document.body.append(dialog);
       const download = (payload, label = "sesja") => {
         const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], {type:"application/json"}));
         const link = node("a"); link.href = url; link.download = `${label}.wystawiacz.json`; link.click();

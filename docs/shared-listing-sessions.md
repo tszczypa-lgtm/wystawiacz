@@ -1,5 +1,28 @@
 # Wspolne rozpoznanie aukcji
 
+## Poprawka zgodnosci 2026-12-14
+
+Starsze pozycje z czesciowym `ovokoListing` (np. tylko `enabled:false`
+i `target:allegro`) sa odczytywane z domyslnymi brakujacymi polami.
+Nie usuwamy pozycji, potwierdzen publikacji, nazw zdjec ani pozostalych
+metadanych. Nieprawidlowe jawne wartosci i powtorzone ID nadal sa odrzucane.
+Porownanie synchronizacji traktuje brakujaca opcje faktury jako dotychczasowe
+`VAT`, bez przepisywania starych rekordow ani falszywego konfliktu.
+Nazwa sesji w katalogu jest przyciskiem; STANDARD pokazuje bledy rowniez
+wewnatrz okna sesji. Zapis faktury obejmuje pozycje i aktywny formularz.
+Ta poprawka nie wykonuje migracji SQL, kasowania sesji ani zmian na portalach.
+Edycja juz opublikowanej oferty nie zmienia automatycznie rodzaju faktury.
+
+Weryfikacja: `test-legacy-session-settings`, `test-standard-cloud-sessions`,
+`test-shared-listing-sessions`, `test-unified-sessions-browser`,
+`test-unified-session-workflow-browser`, `test-session-speed-workflow`,
+`test-session-rollover-atomicity`, `test-publishing` i `test-workspace-server`
+przeszly na lokalnych danych testowych. Nie wykonywano publikacji na zywo.
+Starszy `test-approved-workspace` zatrzymuje sie przy oczekiwaniu zapisu
+z nieprawidlowym tokenem `test` (linia 279); dalsze asercje nadal zakladaja
+usuniety przelacznik opcjonalnego autozapisu. Ten test wymaga osobnego
+dostosowania do obecnego stalego autozapisu; nie uznano go za zaliczony.
+
 Tryb produkcyjny z aplikacji / separatorow zapisuje dane listy i wyniki AI
 w `workspace_sessions`, na uwierzytelnionym koncie Wystawiacza. Zdjecia
 i nagrania nadal sa lokalne. Zamknieta Beta pozostaje odizolowana.

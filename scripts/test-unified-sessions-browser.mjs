@@ -108,10 +108,11 @@ try {
   await page.locator("#sessionNameInput").fill("Nowa nazwa");
   await page.locator("#sessionNameInput").dispatchEvent("change");
   assert.equal(await page.evaluate(() => window.nameChanged), true);
-  const rowButtons = page.locator("#unifiedSessionsList li button");
+  const rowButtons = page.locator("#unifiedSessionsList > li").getByRole("button", {name:/^Otw.rz$/});
   async function openRow(index) {
     await page.evaluate(() => window.UnifiedSessions.open());
-    await rowButtons.nth(index).click();
+    if(index===0)await page.locator('#unifiedSessionsList > li').nth(index).locator('.unified-session-name').click();
+    else await rowButtons.nth(index).click();
     await page.waitForFunction(() => !document.getElementById("betaSessionsDialog").open);
     return page.evaluate(() => window.opened.at(-1));
   }
