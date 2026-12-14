@@ -33,6 +33,8 @@ async function page(connected=true,app='wystawiacz-beta'){
 }
 try{
  const p=await page();await p.waitForFunction(()=>ListingOvoko.connected());
+ await p.evaluate(()=>BetaWorkflow.importCapture('00000000-0000-4000-8000-000000000077',[{id:'00000000-0000-4000-8000-000000000078',comment:'Test VAT',photoNames:[],expectedPhotos:[]}],{background:true}));
+ assert.deepEqual(await p.evaluate(()=>state.products[0].taxSettings),{subject:'GOODS',rates:[{rate:'23.00',countryCode:'PL'}]},'New telephone parts inherit explicit VAT defaults');
  await p.evaluate(async()=>{
   const canvas=document.createElement('canvas');canvas.width=480;canvas.height=320;canvas.getContext('2d').fillRect(0,0,480,320);
   const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg'));
@@ -75,6 +77,8 @@ try{
  await p.locator('#priceInput').evaluate(node=>{node.value='999';node.dispatchEvent(new Event('input',{bubbles:true}));});
  assert.equal(await p.locator('#listingOvokoPrice').inputValue(),'12.50','EUR price is never replaced with an Allegro PLN amount');
  const beforeOff=reads.length,off=await page(false);await off.waitForFunction(()=>document.documentElement.classList.contains('ovoko-unavailable'));
+ assert.equal(await off.locator('#invoiceVatRateInput').inputValue(),'23.00','New offers visibly default to PL VAT 23%');
+ assert.deepEqual(await off.evaluate(()=>getFormProduct('new-vat').taxSettings),{subject:'GOODS',rates:[{rate:'23.00',countryCode:'PL'}]});
  for(const invoice of ['VAT','VAT_MARGIN','WITHOUT_VAT','NO_INVOICE']){
   await off.locator('#invoiceTypeInput').selectOption(invoice);
   assert.equal(await off.evaluate(()=>getFormProduct('invoice-test').invoice),invoice);
@@ -82,6 +86,16 @@ try{
  }
  await off.evaluate(()=>{const base=getFormProduct('old-session');delete base.invoice;state.products=[{...base,title:'Stara aukcja',ovokoListing:{enabled:false,target:'allegro'}}];editProduct('old-session');});
  assert.equal(await off.locator('#invoiceTypeInput').inputValue(),'VAT','Older sessions retain the previous VAT default, never silently switch to no invoice');
+ assert.equal(await off.locator('#invoiceVatRateInput').inputValue(),'','Do not invent a rate while restoring an older session');
+ await off.locator('#invoiceTypeInput').selectOption('VAT');
+ await off.locator('#invoiceVatRateInput').selectOption('8.00');
+ await off.evaluate(()=>{saveActiveProductDraft();return BetaWorkflow.save();});
+ await off.reload();await off.waitForFunction(()=>BetaWorkflow?.cloudReady());
+ assert.equal(await off.locator('#invoiceVatRateInput').inputValue(),'8.00','VAT rate survives a full session reload');
+ await off.evaluate(()=>invoiceOptions.restore('VAT',{subject:'GOODS',rates:[{rate:'23.00',countryCode:'PL'},{rate:'21.00',countryCode:'CZ'}]}));
+ assert.equal(await off.evaluate(()=>getFormProduct('foreign').taxSettings.rates[1].rate),'21.00','Restored foreign VAT rates are not dropped');
+ await off.locator('#invoiceVatRateInput').selectOption('5.00');
+ assert.deepEqual(await off.evaluate(()=>getFormProduct('foreign').taxSettings.rates),[{rate:'21.00',countryCode:'CZ'},{rate:'5.00',countryCode:'PL'}]);
  assert.equal(await off.evaluate(()=>BetaWorkflow.savePublication('old-session')),true,'Restored legacy offer is durable before publication');
  await off.locator('#invoiceTypeInput').selectOption('VAT_MARGIN');
  await off.evaluate(()=>{saveActiveProductDraft();return BetaWorkflow.save();});

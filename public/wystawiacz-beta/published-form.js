@@ -77,7 +77,7 @@
         if(!sameCurrency||ovoko.some(target=>!['PLN','EUR'].includes(target.current.values.currency)))lock(document.getElementById('listingOvokoPrice'));
       }
       categoryLocked=true;
-      document.querySelectorAll('#stockInput,#stockUnitInput,#invoiceTypeInput,#categoryInput,#categorySearchInput,#categorySearchButton,#browseCategoriesButton,#openVehicleHistoryButton,#openVehiclesButton,#folderInput,#relinkFolderInput,#shippingRateInput,#returnPolicyInput,#impliedWarrantyInput,#warrantyInput,#togglePhotoButton,#mainPhotoButton,#rotatePhotoLeftButton,#rotatePhotoRightButton,.parameter-field input,.parameter-field select').forEach(lock);
+      document.querySelectorAll('#stockInput,#stockUnitInput,#invoiceTypeInput,#invoiceVatRateInput,#categoryInput,#categorySearchInput,#categorySearchButton,#browseCategoriesButton,#openVehicleHistoryButton,#openVehiclesButton,#folderInput,#relinkFolderInput,#shippingRateInput,#returnPolicyInput,#impliedWarrantyInput,#warrantyInput,#togglePhotoButton,#mainPhotoButton,#rotatePhotoLeftButton,#rotatePhotoRightButton,.parameter-field input,.parameter-field select').forEach(lock);
       for(const id of ['parametersPanel','shippingRateButtons','vehicleButtons']){const node=document.getElementById(id);if(node){inertSections.set(node,node.inert);node.inert=true;}}
       if(!allegro){lock(titleInput);lock(priceInput);}if(!ovoko.length){lock(partNumber);lock(document.getElementById('listingOvokoPrice'));}
       updateSummary();renderProducts();session.baseline=capture(product);session.busy=false;addButton.disabled=false;

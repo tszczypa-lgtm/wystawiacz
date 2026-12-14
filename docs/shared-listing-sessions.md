@@ -2,6 +2,19 @@
 
 ## Poprawka zgodnosci 2026-12-14
 
+Faktura i stawka VAT sa osobnymi polami Allegro. Nowe aukcje z formularza,
+separatorow i nowe pozycje telefonu dziedzicza jawne `invoice:VAT` oraz
+`taxSettings:{subject:GOODS,rates:[{rate:23.00,countryCode:PL}]}`.
+Pole VAT PL obok faktury pozwala wybrac 23/8/5/0% lub brak deklaracji.
+Nie doliczamy VAT ponownie do ceny brutto. Przy zwyklej stawce nie wysylamy
+wymyslonej podstawy zwolnienia (`exemption`). Allegro nadal weryfikuje,
+czy wskazana kombinacja jest dostepna w kategorii; nie ma ponowienia bez VAT.
+Przy odczycie/kopiowaniu zachowujemy zapisane taxSettings, w tym kraje
+zagraniczne. Starszej sesji bez deklaracji nie przypisujemy po cichu 23%:
+stawke wybiera sie w polu VAT PL. Juz opublikowanych ofert nie zmieniamy
+automatycznie; edycja podatku na nich pozostaje zablokowana w formularzu.
+Dokumentacja: https://developer.allegro.pl/documentation#operation/createProductOffers
+
 Konflikty STANDARD: checkpoint zawiera teraz bazowy payload przypisany
 do potwierdzonej wersji. Po 409 odczytujemy aktualny zapis. Jezeli odpowiada
 wyslanej tresci (utracone potwierdzenie) lub niezmienionej bazie (nowszy

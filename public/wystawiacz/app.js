@@ -256,6 +256,7 @@ async function applyOwnOffer(offer, number) {
     parameterValues: values, price: offer.sellingMode?.price?.amount || "",
     stock: offer.stock?.available || 1, stockUnit: offer.stock?.unit || "UNIT",
     invoice: offer.payments?.invoice || "VAT",
+    taxSettings: offer.taxSettings || null,
     marketedBeforeGPSRObligation: item?.marketedBeforeGPSRObligation !== false,
     responsibleProducerId: producer?.id || "", responsiblePersonId: item?.responsiblePerson?.id || "",
     safetyInformation: item?.safetyInformation?.type === "TEXT" ? item.safetyInformation.description : "",
@@ -587,6 +588,7 @@ function addCurrentProductToList(finishEntry = true) {
     stock,
     stockUnit: stockUnitInput.value,
     invoice: invoiceOptions.get(),
+    taxSettings: invoiceOptions.getTaxSettings(),
     marketedBeforeGPSRObligation: marketedBeforeGpsrInput.checked,
     responsibleProducerId: responsibleProducerInput.value,
     responsiblePersonId: responsiblePersonInput.value,
@@ -2415,6 +2417,7 @@ function buildAllegroOfferPayload(product, imageUrls, parameterDefinitions, loca
     payments: {
       invoice: window.InvoiceOptions.value(product.invoice)
     },
+    ...window.InvoiceOptions.taxPayload(product),
     publication: {
       status: "ACTIVE"
     }
@@ -2617,7 +2620,7 @@ function editProduct(id) {
   priceInput.value = product.price || "";
   stockInput.value = product.stock || "1";
   stockUnitInput.value = product.stockUnit || "UNIT";
-  invoiceOptions.restore(product.invoice);
+  invoiceOptions.restore(product.invoice, product.taxSettings);
   marketedBeforeGpsrInput.checked = product.marketedBeforeGPSRObligation !== false;
   gpsrDetails.open = !marketedBeforeGpsrInput.checked;
   renderComplianceInputs(product);
@@ -2685,6 +2688,7 @@ function getFormProduct(id) {
   product.stock = Number(stockInput.value);
   product.stockUnit = stockUnitInput.value;
   product.invoice = invoiceOptions.get();
+  product.taxSettings = invoiceOptions.getTaxSettings();
   product.marketedBeforeGPSRObligation = marketedBeforeGpsrInput.checked;
   product.responsibleProducerId = responsibleProducerInput.value;
   product.responsiblePersonId = responsiblePersonInput.value;

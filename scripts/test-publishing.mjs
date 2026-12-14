@@ -47,6 +47,13 @@ assert.equal(context.validateListingParameters(complete, [...definitions, condit
 assert.match(context.validateListingParameters(complete, [...definitions, { ...conditional, requiredIf: { parametersWithoutValue: [{ id: "mpn" }] } }]), /EAN/);
 const payload = context.buildAllegroOfferPayload(complete, ["https://images.test/main"], definitions, { city: "Znin" });
 assert.equal(payload.payments.invoice,"VAT");
+const vat23={subject:'GOODS',rates:[{rate:'23.00',countryCode:'PL'}]};
+const taxed=context.buildAllegroOfferPayload({...complete,invoice:'VAT',taxSettings:vat23},[],definitions,{});
+assert.deepEqual(JSON.parse(JSON.stringify(taxed.taxSettings)),vat23);
+assert.equal(taxed.sellingMode.price.amount,payload.sellingMode.price.amount,'Declaring VAT does not add tax again to the entered gross price');
+assert.equal(taxed.taxSettings.exemption,undefined,'Ordinary 23% VAT must not invent an exemption');
+assert.equal(taxed.tax,undefined,'Do not send obsolete tax field alongside taxSettings');
+assert.equal(payload.taxSettings,undefined,'Legacy offers without a declared rate are not silently changed');
 for(const invoice of ["VAT","VAT_MARGIN","WITHOUT_VAT","NO_INVOICE"])assert.equal(context.buildAllegroOfferPayload({...complete,invoice},[],definitions,{}).payments.invoice,invoice);
 assert.throws(()=>context.buildAllegroOfferPayload({...complete,invoice:"invalid"},[],definitions,{}),/faktury/);
 assert.equal(payload.stock.unit, "PAIR");

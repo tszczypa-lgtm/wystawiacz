@@ -222,6 +222,7 @@ delete oldSettings.products[0].invoice;
 db.set(compatibilityId,{revision:4,payload:clone(oldSettings)});
 const normalized=clone(oldSettings);
 normalized.products[0].invoice='VAT';
+normalized.products[0].taxSettings=null;
 Object.assign(normalized.products[0].ovokoListing,{price:'',vehicleId:'',vehicleName:'',categoryId:'',stockMode:'shared'});
 const compatibilityWrites=writes.length;
 await create({request,apply(){throw Error('Compatibility defaults must not replace local fields');},notify:(...args)=>compatibilityNotices.push(args)}).save(normalized,compatibilityId);

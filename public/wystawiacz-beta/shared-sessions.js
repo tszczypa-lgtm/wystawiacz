@@ -6,7 +6,7 @@
     return value;
   }
   function comparableProduct(product) {
-    return {...product,invoice:product.invoice??"VAT",...(product.ovokoListing?{ovokoListing:{price:"",vehicleId:"",vehicleName:"",categoryId:"",stockMode:"shared",...product.ovokoListing}}:{})};
+    return {...product,invoice:product.invoice??"VAT",taxSettings:product.taxSettings??null,...(product.ovokoListing?{ovokoListing:{price:"",vehicleId:"",vehicleName:"",categoryId:"",stockMode:"shared",...product.ovokoListing}}:{})};
   }
   const content = payload => JSON.stringify(stable({ products: payload.products.map(comparableProduct), vehicles: payload.vehicles || [] }));
   const equal = (a, b) => JSON.stringify(stable(a)) === JSON.stringify(stable(b));
