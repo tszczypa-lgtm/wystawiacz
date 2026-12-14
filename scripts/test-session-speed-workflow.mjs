@@ -5,6 +5,7 @@ const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href)
 const browser=await chromium.launch({channel:'chrome',headless:true});
 const origin='https://speed-fixture.test',root=new URL('../public/',import.meta.url),rows=new Map(),reads=[],errors=[];
 const owner='00000000-0000-4000-8000-000000000001';
+let sessionFailure=false;
 async function page(connected=true,app='wystawiacz-beta'){
  const context=await browser.newContext();
  await context.route(origin+'/**',async route=>{
@@ -14,6 +15,7 @@ async function page(connected=true,app='wystawiacz-beta'){
    if(path==='/api/ovoko/status')data={connected};
    else if(path.endsWith('/status'))data={allowed:true,publishing:true,aiEnabled:true};
    else if(path==='/api/workspace/tool-session'||path==='/api/workspace/session'){
+    if(sessionFailure&&request.method()==='PUT'){await route.fulfill({status:503,json:{message:'Fixture: serwer sesji odmowil zapisu'}});return;}
     if(request.method()==='PUT'){const body=request.postDataJSON();const row=rows.get(body.id);if((row?.revision||0)!==body.revision){status=409;data={message:'Conflict'};}else{data={revision:(row?.revision||0)+1,payload:body.payload};rows.set(body.id,data);}}
     else {data=rows.get(url.searchParams.get('id'));if(!data){status=404;data={};}}
    }else if(path==='/api/workspace/unified-sessions')data={owner,sessions:[],complete:true,total:0,nextOffset:null};
@@ -132,6 +134,39 @@ try{
  await standard.reload();const restoredStandard=await standard.evaluate(()=>cloudSessions.ready);if(!restoredStandard)console.log(await standard.locator('#sessionStatus').textContent());assert.equal(restoredStandard,true);
  assert.equal(await standard.evaluate(()=>state.products.length),1,'Standard continuation restores after reload');
  assert.equal(await standard.evaluate(async()=>{state.products[0].ovokoListing={enabled:false,target:'allegro'};return cloudSessions.save();}),true,'Legacy partial Ovoko settings cannot block STANDARD save');
+ const standardOff=await page(false,'wystawiacz');
+ await standardOff.waitForFunction(()=>document.documentElement.classList.contains('ovoko-unavailable'));
+ await standardOff.evaluate(()=>{const base=getFormProduct('no-ovoko');state.products=[{...base,title:'Klient bez Ovoko',price:'100'}];editProduct('no-ovoko');});
+ let savedOff=await standardOff.evaluate(()=>cloudSessions.save());
+ if(!savedOff)console.log('NO OVOKO SAVE:',await standardOff.locator('#sessionStatus').textContent());
+ assert.equal(savedOff,true,'STANDARD without Ovoko can save a prepared offer');
+ const noOvokoId=[...rows].find(([,row])=>row.payload.products.some(p=>p.id==='no-ovoko'))[0];
+ assert.equal(await standardOff.evaluate(()=>cloudSessions.newSession()),true);
+ assert.equal(await standardOff.evaluate(id=>cloudSessions.open(id),noOvokoId),true);
+ assert.equal(await standardOff.evaluate(()=>cloudSessions.newSession()),true,'Second session switch without Ovoko succeeds');
+ assert.equal(await standardOff.evaluate(id=>cloudSessions.open(id),noOvokoId),true);
+ await standardOff.evaluate(()=>{
+  const legacy={enabled:true,target:'both',price:'80',vehicleId:'car',vehicleName:'Original car',categoryId:'123',stockMode:'shared',custom:'retained'};
+  state.products[0].ovokoListing=legacy;window.retainedOvokoSettings=JSON.stringify(legacy);
+  state.allegroConnected=true;validateProductBeforePublish=()=>null;validateListingParameters=()=>null;
+  getPublishLocation=()=>({countryCode:'PL',city:'Mnich',postCode:'43-520'});
+  loadCategoryParameterDefinitions=async()=>[];uploadProductImages=async()=>['image'];
+  window.noOvokoPublications=0;const previous=apiRequest;
+  apiRequest=async(path,options)=>path==='/api/product-offers'?(noOvokoPublications++,{id:'10002',publication:{status:'ACTIVE'}}):previous(path,options);
+  editProduct('no-ovoko');return publishProduct('no-ovoko','allegro');
+ });
+ assert.equal(await standardOff.evaluate(()=>noOvokoPublications),1,await standardOff.locator('#sessionStatus').textContent());
+ assert.equal(await standardOff.evaluate(()=>state.products[0].allegroOfferId),'10002');
+ assert.equal(await standardOff.evaluate(()=>JSON.stringify(state.products[0].ovokoListing)),await standardOff.evaluate(()=>retainedOvokoSettings),'Unavailable Ovoko never rewrites saved settings during Allegro publication');
+ await standardOff.evaluate(()=>cloudSessions.save());
+ sessionFailure=true;
+ await standardOff.evaluate(()=>{const base=getFormProduct('blocked-save');state.products.push({...base,title:'Niezapisana aukcja',price:'200'});editProduct('blocked-save');return publishProduct('blocked-save','allegro');});
+ assert.equal(await standardOff.evaluate(()=>noOvokoPublications),1,'Server save failure cannot create a live offer');
+ assert.match(await standardOff.evaluate(()=>state.products.find(p=>p.id==='blocked-save').publishError),/serwer sesji odmowil zapisu.*HTTP 503/);
+ assert.equal(await standardOff.evaluate(id=>cloudSessions.open(id),noOvokoId),false,'Unconfirmed nonempty work stays protected');
+ assert.ok(await standardOff.evaluate(()=>state.products.some(p=>p.id==='blocked-save')));
+ sessionFailure=false;
+ console.log('PASS STANDARD without Ovoko: save, repeated switches, Allegro-only publication, untouched legacy Ovoko metadata; HTTP 503 exposes save cause and prevents publication/switch without losing local work.');
  assert.deepEqual(errors,[]);
  console.log('PASS: stable keyed 100-row DOM, single-row updates, wheel-safe prices, automatic/manual Ovoko prices, EUR readback, unconfigured Ovoko hidden, continuation saves old 100 and restores new session. All network calls mocked.');
 }finally{await browser.close();}

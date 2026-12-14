@@ -2,6 +2,18 @@
 
 ## Poprawka zgodnosci 2026-12-14
 
+Sciezka bez skonfigurowanego Ovoko nie dopisuje ani nie przestawia
+`ovokoListing` przy publikacji Allegro. Dotyczy kolejki i samego wykonania:
+pomijamy rowniez preflight, notatki i publikacje Ovoko. Zapisane dane kanalu
+pozostaja nienaruszone na wypadek przyszlego ponownego polaczenia.
+Blad potwierdzenia sesji zawiera teraz rzeczywisty komunikat autozapisu
+i status HTTP, zamiast samego ogolnego komunikatu przy Allegro.
+Test `test-session-speed-workflow` obejmuje STANDARD bez Ovoko: zapis,
+kilkukrotne przejscie Nowa/Otworz, publikacje, zachowanie starej konfiguracji
+oraz odmowe HTTP 503 bez publikacji i bez utraty niezapisanej lokalnej pracy.
+Dokladna przyczyna zgloszonego problemu klienta wymaga nadal komunikatu
+z jego okna Sesje; czysta konfiguracja testowa przechodzila juz przed zmiana.
+
 Druga diagnoza, potwierdzona w otwartym oknie produkcyjnego STANDARD:
 `Nie wysylamy pustego formularza startowego` blokowalo Otworz i Nowa sesja.
 Domyslne pola dostawy/katalogu moga przyjsc po inicjalizacji, przez co pusty

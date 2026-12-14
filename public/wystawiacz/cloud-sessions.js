@@ -57,7 +57,7 @@
           const response = await fetch(`/api/workspace${path}`, {method, signal:controller.signal, cache:"no-store", headers:{Authorization:`Bearer ${access}`, "Content-Type":"application/json"}, body:payload ? JSON.stringify(payload) : undefined});
           const data = await response.json().catch(() => ({}));
           if (response.status === 409 || data.conflict || data.latestVersion != null || data.latestversion != null) throw Object.assign(Error("Konflikt wersji. Nie nadpisujemy serwera. Zachowaj kopie jako nowa sesje lub wyeksportuj ja."), {conflict:true});
-          if (!response.ok) throw Error(data.message || "Serwer sesji jest niedostepny.");
+          if (!response.ok) throw Error(`${data.message || "Serwer sesji jest niedostepny."} (HTTP ${response.status})`);
           return data;
         } finally { clearTimeout(timeout); }
       }
@@ -302,7 +302,7 @@
       });
       // Parent: await ready/flush; at 100 use await continueSession(getFormProduct('draft')).
       // newSession is now async and protected, never an unconditional identity reset.
-      return {ready, save, flush:save, newSession:rotateSession, rotateSession, continueSession:payload => rotateSession(payload, {continuation:true}), open, refresh, recoverAsNew};
+      return {ready, save, flush:save, failureReason:()=>status.textContent, newSession:rotateSession, rotateSession, continueSession:payload => rotateSession(payload, {continuation:true}), open, refresh, recoverAsNew};
     }
   };
 })();
