@@ -965,6 +965,7 @@ function restoreShippingPreference(current = "", preferCurrent = false) {
 }
 
 function resetForm() {
+  invoiceOptions.reset();
   window.PublishedForm?.reset();
   ownOffers.clear();
   catalogLink.restore(null);

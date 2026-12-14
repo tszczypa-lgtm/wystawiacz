@@ -2,6 +2,16 @@
 
 ## Poprawka zgodnosci 2026-12-14
 
+Faktura i VAT PL sa w jednym kompaktowym rzedzie (kontrolki 30 px).
+Ostatni reczny wybor zapisujemy w localStorage osobno dla konta Wystawiacza
+(UUID wlasciciela, nie login Allegro). Nowy/czysty formularz korzysta z tego
+wyboru. Odtworzenie aukcji zachowuje jej jawne ustawienia i nie zmienia
+preferencji nowych ofert. Nie przenosimy zagranicznych stawek z otwartej
+aukcji do domyslnych ustawien innych produktow. Pozne odczytanie konta
+nie nadpisuje odtworzonego formularza ani nowszego recznego wyboru.
+Przy zablokowanej pamieci przegladarki edycja nadal dziala bez trwalej
+preferencji. Ta pamiec domyslnego wyboru nie jest synchronizacja serwerowa.
+
 Faktura i stawka VAT sa osobnymi polami Allegro. Nowe aukcje z formularza,
 separatorow i nowe pozycje telefonu dziedzicza jawne `invoice:VAT` oraz
 `taxSettings:{subject:GOODS,rates:[{rate:23.00,countryCode:PL}]}`.

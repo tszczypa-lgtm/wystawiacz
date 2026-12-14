@@ -913,6 +913,7 @@ function restoreShippingPreference(current = "", preferCurrent = false) {
 }
 
 function resetForm() {
+  invoiceOptions.reset();
   ownOffers.clear();
   catalogLink.restore(null);
   state.selectedPhotos = [];
