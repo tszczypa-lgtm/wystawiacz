@@ -69,13 +69,23 @@ export async function scanConversations(p:AutoProvider,s:{scan_offset:number;iss
  const data=await p.call(channel==='message'?`/messaging/threads?limit=20&offset=${offset}`:`/sale/issues?limit=20&offset=${offset}`,channel==='message'?{}:betaRead);
  const rows=channel==='message'?data.threads:data.issues;
  if(!Array.isArray(rows)||rows.length>20)throw new AutoError(502,'Nieprawidlowa lista rozmow Allegro.');
- for(const item of rows){
+ // Archive pagination must not hide a new message arriving on the first page.
+ let recent:typeof rows=[];
+ if(channel==='message'&&offset>0){
+  const head=await p.call('/messaging/threads?limit=20&offset=0');
+  if(!Array.isArray(head.threads)||head.threads.length>20)throw new AutoError(502,'Nieprawidlowa lista najnowszych rozmow Allegro.');
+  recent=head.threads;
+ }
+ const seen=new Set<string>();
+ for(const item of [...recent,...rows]){
   const date=channel==='message'?item?.lastMessageDateTime:item?.chat?.lastMessage?.createdAt;
   if(!item||!identifier(item.id))throw new AutoError(502,'Nieprawidlowa rozmowa Allegro.');
   if(channel==='discussion'&&(item.type!=='DISPUTE'||!activeDispute(item.currentState)))continue;
   if(channel==='claim'&&(item.type!=='CLAIM'||!activeClaim(item.currentState)))continue;
   if(!Number.isFinite(Date.parse(date)))throw new AutoError(502,'Nie potwierdzono daty ostatniej wiadomosci.');
-  if(Date.parse(date)>=armed)result.push(target(channel,channel==='message'?item.id:`${channel==='claim'?'claim':'issue'}:${item.id}`));
+  if(Date.parse(date)>=armed&&!seen.has(item.id)){
+   seen.add(item.id);result.push(target(channel,channel==='message'?item.id:`${channel==='claim'?'claim':'issue'}:${item.id}`));
+  }
  }
  return {targets:result,cursor:channel==='message'?{scan_offset:rows.length===20?offset+20:0}:channel==='claim'?{claim_offset:rows.length===20?offset+20:0}:{issue_offset:rows.length===20?offset+20:0}};
 }

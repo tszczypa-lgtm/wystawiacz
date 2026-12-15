@@ -51,6 +51,16 @@ const reads=[];let page=0;
 const paged={sellerId:'123',call:async(path,init)=>{reads.push(path);assert.equal(new Headers(init.headers).get('Accept'),beta);return {threads:[],nextPage:++page===1?'a+/==':null};}};
 const first=await scanConversations(paged,base,'problem',now-3600000);assert.equal(first.cursor.problem_page,'a+/==');
 await scanConversations(paged,{...base,problem_page:first.cursor.problem_page},'problem',now-3600000);assert.ok(reads[1].includes('page.id=a%2B%2F%3D%3D'));
+const archiveReads=[];
+const archiveProvider={sellerId:'123',call:async path=>{
+ archiveReads.push(path);const offset=new URL('https://fixture.test'+path).searchParams.get('offset');
+ return {threads:offset==='0'?[{id:'brand-new',lastMessageDateTime:iso(now-1000)}]:Array.from({length:20},(_,i)=>({id:`archive-${i}`,lastMessageDateTime:iso(now-7200000)}))};
+}};
+const archiveScan=await scanConversations(archiveProvider,{...base,scan_offset:600},'message',now-3600000);
+assert.deepEqual(archiveScan.targets.map(t=>t.id),['brand-new'],'New first-page messages are discovered during archive traversal, without duplicates');
+assert.equal(archiveScan.cursor.scan_offset,620,'Archive cursor still progresses');assert.equal(archiveReads.length,2,'At most two bounded pages per ordinary-message scan');
+const headScan=await scanConversations(archiveProvider,{...base,scan_offset:0},'message',now-3600000);assert.equal(archiveReads.length,3,'First page is fetched only once when cursor is zero');assert.deepEqual(headScan.targets.map(t=>t.id),['brand-new']);
+const deep=fixture('message',{discover:true});deep.s.scan_offset=600;await deep.run();assert.equal(deep.enqueued.length,1,'Head/archive overlap only enqueues once');assert.ok(deep.calls.some(c=>c.path==='/messaging/threads?limit=20&offset=0'));
 for(const key of ['../status','issue:bad-id','issue:00000000-0000-4000-8000-000000000001/status'])assert.throws(()=>target('discussion',key),/identyfikator/);
 const malformed=fixture('discussion',{role:null});await assert.rejects(readConversation({sellerId:'123',call:async(path)=>path.endsWith('/chat?limit=20&offset=0')?{chat:[{id:'m',createdAt:iso(now),author:{}}]}:{id:issueId,type:'DISPUTE',currentState:{status:'DISPUTE_ONGOING',chatActive:true}}},malformed.t),/autora/);
 console.log('Autoresponder channels: ordinary messages, open purchase problems and active disputes, strict REGULAR/text-only sends, closed/claim/admin/own/history guards, explicit channel opt-in, pagination and uncertain-send suppression passed.');
