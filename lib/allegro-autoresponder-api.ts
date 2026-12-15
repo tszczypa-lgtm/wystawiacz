@@ -6,8 +6,14 @@ import {autoChannels,legacyAutoRules,parseAutoRules,type AutoRules} from './alle
 type StoredSettings={seller_id:string;enabled:boolean;template:string;delay_minutes:number;include_discussions:boolean;rules?:AutoRules|null};
 export async function handleAutoresponderApi(request:Request,env:AutoEnv){
  const reply=(value:unknown,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
+ let stage='konto';
  try{
   const c=await accountContext(request,env),owner=c.user.id;
+  const accountDb=c.db;
+  c.db=async(path,options)=>{
+   stage=path.startsWith('rpc/autoresponder_')?'zapis':path.startsWith('allegro_autoresponder_settings?')?'ustawienia':path.startsWith('allegro_autoresponder_jobs?')?'historia':'polaczenie';
+   return accountDb(path,options);
+  };
   const fields='seller_id,enabled,template,delay_minutes,include_discussions,rules,armed_at,last_checked_at,last_error';
   const read=async()=>{
    const stored=autoRows<StoredSettings>(await c.db(`allegro_autoresponder_settings?owner_id=eq.${owner}&select=${fields}`))[0]||null;
@@ -62,6 +68,11 @@ export async function handleAutoresponderApi(request:Request,env:AutoEnv){
  }catch(error){
   if(error instanceof AutoError)return reply({message:error.message},error.status);
   if(error instanceof Error&&'status' in error&&error.status===401)return reply({message:'Zaloguj sie ponownie.'},401);
-  return reply({message:'Nie odczytano lub nie zapisano autorespondera. Sprawdz migracje 031-033, polaczenie i przypisanie konta Allegro. Nie zmieniono sesji ani ofert.'},503);
+  const rawCode=error instanceof Error&&'databaseCode' in error?error.databaseCode:undefined;
+  const code=typeof rawCode==='string'&&/^(?:[0-9A-Z]{5}|PGRST[0-9]{3})$/.test(rawCode)?rawCode:'BRAK_KODU';
+  const schema=['42P01','42703','42883','PGRST200','PGRST202','PGRST204','PGRST205'].includes(code);
+  const moduleStage=['ustawienia','historia','zapis'].includes(stage);
+  const message=schema&&moduleStage?'Baza autorespondera ma niepelny schemat. Administrator musi sprawdzic migracje 031-033 w Supabase.':code==='42501'?'Serwer nie ma uprawnien do bazy autorespondera. Administrator musi sprawdzic uprawnienia bazy.':stage==='konto'?'Nie odczytano konta. Sprawdz konfiguracje bazy kont na serwerze.':'Nie potwierdzono operacji autorespondera. Odswiez status przed ponownym zapisem.';
+  return reply({message:`${message} [${stage}: ${code}]`,diagnostic:{stage,code}},503);
  }
 }

@@ -8,6 +8,7 @@ const env={NEXT_PUBLIC_SUPABASE_URL:'https://database.test',SUPABASE_SERVICE_ROL
 const connection={clientId:'app',accessToken:'private-access',refreshToken:'private-refresh',expiresAt:Date.now()+3600000,sellerId:'123'};
 let sealed=await sealConnection(connection,key,owner),settings=null,suspended=false,scopeDenied=false,disputesDenied=false,casConflict=false,seller='123';
 const calls=[],original=globalThis.fetch;
+let dbFailure=null;
 globalThis.fetch=async(input,init={})=>{
  const url=new URL(input),headers=new Headers(init.headers),method=init.method||'GET';calls.push({url:url.href,method,body:init.body});
  if(url.pathname==='/auth/v1/user')return headers.get('Authorization')==='Bearer user'?Response.json({id:owner,email_confirmed_at:'2026-01-01'}):Response.json({}, {status:401});
@@ -19,6 +20,7 @@ globalThis.fetch=async(input,init={})=>{
   assert.equal(url.pathname,'/messaging/threads');return scopeDenied?Response.json({private:'provider-error'},{status:403}):Response.json({threads:[]});
  }
  assert.equal(url.hostname,'database.test');assert.equal(headers.get('apikey'),'server-secret');
+ if(dbFailure&&url.pathname.endsWith('/'+dbFailure.table))return Response.json({code:dbFailure.code,message:'private database details server-secret'},{status:400});
  if(url.pathname.endsWith('/customer_accounts')){assert.equal(url.searchParams.get('owner_id'),`eq.${owner}`);return Response.json([{owner_id:owner,suspended,company:{},subscription_until:null,trial_until:null}]);}
  if(url.pathname.endsWith('/account_admins'))return Response.json([]);
  if(url.pathname.endsWith('/allegro_connections')){
@@ -43,6 +45,10 @@ const configureCount=()=>calls.filter(c=>c.url.includes('rpc/autoresponder_confi
 try{
  assert.equal((await api(request(undefined,'https://app.test','bad'),env)).status,401);
  const initial=await api(request(),env);assert.equal(initial.status,200);assert.equal((await initial.json()).settings,null);assert.equal(configureCount(),0);
+ for(const [table,code,stage,schema] of [['allegro_autoresponder_settings','42P01','ustawienia',true],['allegro_autoresponder_settings','PGRST204','ustawienia',true],['allegro_autoresponder_jobs','PGRST205','historia',true],['allegro_autoresponder_settings','42501','ustawienia',false],['customer_accounts','42P01','konto',false],['allegro_autoresponder_settings','secret-error-detail','ustawienia',false]]){
+  dbFailure={table,code};const before=calls.length,result=await api(request(),env);assert.equal(result.status,503);const body=await result.json();assert.deepEqual(body.diagnostic,{stage,code:code==='secret-error-detail'?'BRAK_KODU':code});assert.equal(body.message.includes('niepelny schemat'),schema);assert.ok(!JSON.stringify(body).includes('server-secret'));assert.ok(!JSON.stringify(body).includes('secret-error-detail'));assert.ok(!calls.slice(before).some(c=>c.method!=='GET'),'A failed load never writes or contacts Allegro');
+ }
+ dbFailure=null;assert.equal((await api(request(),env)).status,200);
  for(const b of [{...valid,confirm:false},{...valid,template:''},{...valid,template:'a'.repeat(1801)},{...valid,delayMinutes:0},{...valid,delayMinutes:1.2},{...valid,delayMinutes:61}])assert.equal((await api(request(b),env)).status,400);
  assert.equal((await api(request(valid,'https://foreign.test'),env)).status,403);
  assert.equal((await api(request(valid),{...env,ALLEGRO_AUTORESPONDER_ENABLED:'false'})).status,409);

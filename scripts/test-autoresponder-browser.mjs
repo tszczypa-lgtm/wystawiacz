@@ -12,7 +12,7 @@ const bundle=await build({stdin:{contents:'import React from "react";import{crea
 assert.ok(!bundle.outputFiles[0].text.includes('auth/oauth/token'),'Browser rules do not import provider credentials/refresh code');
 const browser=await chromium.launch({headless:true,channel:'chrome'});
 try{
- const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[],writes=[],consents=[];let configured=true;
+ const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[],writes=[],consents=[];let configured=true,loadFailure=false;
  let settings={enabled:true,template:'LEGACY TEXT',delay_minutes:10,include_discussions:true,seller_id:'123',last_checked_at:null,last_error:null};settings.rules=legacyAutoRules(settings);
  page.on('pageerror',e=>errors.push(e.message));
  await page.context().route('https://allegro.pl/**',route=>route.fulfill({contentType:'text/html',body:'<p>Mock consent only</p>'}));
@@ -21,6 +21,7 @@ try{
   if(url.pathname==='/api/allegro/auth/start'){consents.push(req.postDataJSON());return route.fulfill({json:{url:'https://allegro.pl/auth/oauth/authorize?fixture=true'}});}
   if(url.pathname!=='/api/autoresponder')return route.fulfill({contentType:'text/html',body:`<html><body style="background:#0d1117;color:white;padding:24px"><main id="root"></main></body></html>`});
   assert.equal(req.headers().authorization,'Bearer user');
+  if(loadFailure)return route.fulfill({status:503,json:{message:'Baza autorespondera ma niepelny schemat. [ustawienia: PGRST204]'}});
   if(req.method()==='PUT'){const b=req.postDataJSON();writes.push(b);if(b.rules){assert.equal(b.confirm,true);assert.equal(b.enabled,Object.values(b.rules).some(r=>r.enabled));settings={...settings,enabled:b.enabled,rules:parseAutoRules(b.rules)};}else{assert.deepEqual(b,{enabled:false});settings={...settings,enabled:false};}}
   return route.fulfill({json:{configured,settings,jobs:[{id:'history1',channel:'discussion',thread_id:'issue:fixture',state:'sent',due_at:'2026-12-15T10:00:00Z',reason:'acknowledgement_only'}],defaultRules:legacyAutoRules(null)}});
  });
@@ -45,6 +46,9 @@ try{
  await mkdir(new URL('../outputs/autoresponder-rules/',import.meta.url),{recursive:true});await page.screenshot({path:fileURLToPath(new URL('../outputs/autoresponder-rules/desktop.png',import.meta.url)),fullPage:true});
  await page.setViewportSize({width:390,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'No mobile horizontal scrolling');await info.focus();await page.getByRole('tooltip').waitFor();const bounds=await page.getByRole('tooltip').boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=390);await info.press('Escape');await page.screenshot({path:fileURLToPath(new URL('../outputs/autoresponder-rules/mobile.png',import.meta.url)),fullPage:true});
  configured=false;await page.getByRole('button',{name:'Odswiez',exact:true}).click();await page.getByText('Automat nie jest jeszcze uruchomiony na serwerze.',{exact:true}).waitFor();assert.equal(await save().isDisabled(),true);
+ loadFailure=true;const writesBeforeFailure=writes.length;
+ await page.goto('https://auto.test/panel/autoresponder');await page.addScriptTag({content:bundle.outputFiles[0].text});await page.getByRole('alert').waitFor();assert.match(await page.getByRole('alert').innerText(),/PGRST204/);assert.equal(await save().isDisabled(),true);assert.equal(await page.getByText('Ustawienia na serwerze',{exact:true}).count(),0);await page.getByText('Nie wczytano ustawien',{exact:true}).waitFor();
+ loadFailure=false;configured=true;await page.getByRole('button',{name:'Odswiez',exact:true}).click();await page.getByText('Ustawienia na serwerze',{exact:true}).waitFor();assert.equal(await save().isDisabled(),false);assert.equal(writes.length,writesBeforeFailure,'Recovery only reads; defaults never overwrite saved preferences');
  assert.deepEqual(errors,[]);
  console.log('Autoresponder browser: compact desktop/mobile tabs, migrated text, separate first/follow-up templates and schedules, consent scopes, batched explicit save, preserved drafts across tabs/refresh, reload persistence, hover/focus tooltips and guarded invalid/offline configuration passed.');
 }finally{await browser.close();}
