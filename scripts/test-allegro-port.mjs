@@ -101,6 +101,11 @@ try {
   assert.equal(authorize.searchParams.get("prompt"), "confirm");
   assert.equal(authorize.searchParams.get("code_challenge_method"), "S256");
   assert.ok(!authorize.href.includes("secret"));
+  assert.ok(!authorize.searchParams.get("scope").includes("allegro:api:messaging"), "Existing login does not request messaging automatically");
+  const messagingStart=await post("/auth/start",{messaging:true});
+  assert.equal(messagingStart.status,200);
+  assert.ok(new URL((await messagingStart.json()).url).searchParams.get("scope").split(" ").includes("allegro:api:messaging"));
+  assert.equal((await handleAllegroApi(request("/auth/start",{method:"POST",body:"{"}),env)).status,400);
   const setCookie = start.headers.get("Set-Cookie");
   assert.ok(setCookie.includes("HttpOnly; Secure; SameSite=Lax"));
   const cookieHeader = setCookie.split(";")[0];
@@ -137,7 +142,7 @@ try {
   await expectFailure(await callback(pending.state, ""), "oauth_cookie_missing");
   await expectFailure(await callback(pending.state, "__Host-wystawiacz-oauth=invalid"), "oauth_cookie_invalid");
   await expectFailure(await callback(pending.state, invalidCookie), "oauth_session_invalid");
-  await expectFailure(await callback(pending.state, cookieHeader, "&error=access_denied"), "oauth_denied");
+  await expectFailure(await callback(pending.state, cookieHeader, "&error=access_denied"), "oauth_access_denied");
   await expectFailure(await callback(pending.state, cookieHeader, "", { ...env, ALLEGRO_REDIRECT_URI: "https://other.test/callback" }), "oauth_configuration");
   await expectFailure(await callback(pending.state, cookieHeader, "", { ...env, SUPABASE_SERVICE_ROLE_KEY: "" }), "oauth_database_config");
   await expectFailure(await callback(pending.state, cookieHeader, "", { ...env, ALLEGRO_ENCRYPTION_KEY: "bad" }), "oauth_encryption");

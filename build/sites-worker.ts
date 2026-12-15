@@ -12,9 +12,13 @@ import { handleOvokoApi } from "../lib/ovoko-api";
 import { runSalesSync } from "../lib/sales-sync";
 import type { SalesSyncEnv } from "../lib/sales-sync-connections";
 import { runReverseSalesSync } from "../lib/reverse-sales-sync";
+import {runAutoresponder} from "../lib/allegro-autoresponder";
+import {handleAutoresponderApi} from "../lib/allegro-autoresponder-api";
+import type {AutoEnv} from "../lib/allegro-autoresponder-connection";
 
 export default {
   async scheduled(_event: ScheduledController, env: Cloudflare.Env, ctx: ExecutionContext) {
+    ctx.waitUntil(runAutoresponder(env as AutoEnv));
     ctx.waitUntil(deliverOrderMail(env as OrderMailEnv));
     ctx.waitUntil((async () => {
       // Alternate active directions, keeping the provider/DB budget bounded per invocation.
@@ -25,6 +29,7 @@ export default {
     })());
   },
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
+    if(new URL(request.url).pathname==="/api/autoresponder")return handleAutoresponderApi(request,env as AutoEnv);
     if (new URL(request.url).pathname.startsWith("/api/capture/")) return handleCaptureApi(request, env as AccountEnv);
     if (new URL(request.url).pathname.startsWith("/api/ovoko/")) return handleOvokoApi(request, env as AccountEnv);
     if (new URL(request.url).pathname.startsWith("/api/beta/") || new URL(request.url).pathname.startsWith("/api/listing-tools/")) return handleBetaApi(request, env as BetaEnv);
