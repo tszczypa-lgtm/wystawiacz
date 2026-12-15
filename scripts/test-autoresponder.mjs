@@ -10,8 +10,9 @@ function fixture(messages=[incoming()]){
  const db=async(path,init={})=>{
   calls.push({path,init});const body=init.body?JSON.parse(init.body):null;
   if(path.startsWith('allegro_connections?'))return [{sealed:connectionCurrent?'fixture':'changed-connection'}];
-  if(path==='rpc/autoresponder_enqueue'){
-   if(active&&!jobs.some(j=>j.thread_id===body.p_thread&&(j.source_message_id===body.p_source||['pending','sending','uncertain'].includes(j.state))))jobs.push({id:crypto.randomUUID(),state:'pending',seller_id:s.seller_id,epoch:body.p_epoch,channel:body.p_channel,thread_id:body.p_thread,source_message_id:body.p_source,due_at:body.p_due,body:body.p_body});return null;
+  if(path==='rpc/autoresponder_rule_context')return [{attempts:jobs.filter(j=>['sending','sent','uncertain'].includes(j.state)).length,recent_count:jobs.filter(j=>['sending','sent','uncertain'].includes(j.state)).length,duplicate:false}];
+  if(path==='rpc/autoresponder_enqueue_rule'){
+   if(active&&!jobs.some(j=>j.thread_id===body.p_thread&&(j.source_message_id===body.p_source||['pending','sending','uncertain'].includes(j.state))))jobs.push({id:crypto.randomUUID(),state:'pending',seller_id:s.seller_id,epoch:body.p_epoch,channel:body.p_channel,thread_id:body.p_thread,source_message_id:body.p_source,due_at:iso(Date.parse(body.p_received)+s.delay_minutes*60000),body:body.p_body});return null;
   }
   if(path==='rpc/autoresponder_claim_job'){
    if(denyClaim)return [];

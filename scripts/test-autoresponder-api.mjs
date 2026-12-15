@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
-const bundle=await build({stdin:{contents:'export {handleAutoresponderApi} from "./lib/allegro-autoresponder-api";export {autoresponderConnection} from "./lib/allegro-autoresponder-connection";export {openConnection,sealConnection} from "./lib/allegro-api";',resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm'});
-const {handleAutoresponderApi:api,autoresponderConnection,openConnection,sealConnection}=await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const bundle=await build({stdin:{contents:'export {handleAutoresponderApi} from "./lib/allegro-autoresponder-api";export {autoresponderConnection} from "./lib/allegro-autoresponder-connection";export {openConnection,sealConnection} from "./lib/allegro-api";export {legacyAutoRules} from "./lib/allegro-autoresponder-rules";',resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm'});
+const {handleAutoresponderApi:api,autoresponderConnection,openConnection,sealConnection,legacyAutoRules}=await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const owner=crypto.randomUUID(),raw=crypto.getRandomValues(new Uint8Array(32));
 const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt']);
 const env={NEXT_PUBLIC_SUPABASE_URL:'https://database.test',SUPABASE_SERVICE_ROLE_KEY:'server-secret',ALLEGRO_ENCRYPTION_KEY:Buffer.from(raw).toString('base64'),OVOKO_ENCRYPTION_KEY:Buffer.alloc(32,3).toString('base64'),ALLEGRO_CLIENT_ID:'app',ALLEGRO_CLIENT_SECRET:'app-secret',ALLEGRO_AUTORESPONDER_ENABLED:'true'};
@@ -29,6 +29,9 @@ globalThis.fetch=async(input,init={})=>{
  if(url.pathname.endsWith('/rpc/autoresponder_configure_channels')){
   const b=JSON.parse(init.body);assert.equal(b.p_owner,owner);settings={seller_id:b.p_seller,template:b.p_template,enabled:b.p_enabled,delay_minutes:b.p_delay,include_discussions:b.p_discussions};return Response.json(null);
  }
+ if(url.pathname.endsWith('/rpc/autoresponder_configure_rules')){
+  const b=JSON.parse(init.body);assert.equal(b.p_owner,owner);settings={seller_id:b.p_seller,template:b.p_rules.message.firstText,enabled:b.p_enabled,delay_minutes:b.p_rules.message.firstDelay,include_discussions:b.p_rules.discussion.enabled||b.p_rules.problem.enabled||b.p_rules.claim.enabled,rules:b.p_rules};return Response.json(null);
+ }
  assert.equal(url.searchParams.get('owner_id'),`eq.${owner}`,'All status/history queries scoped to authenticated owner');
  assert.ok(!url.searchParams.get('select').includes('sealed'));
  if(url.pathname.endsWith('/allegro_autoresponder_settings'))return Response.json(settings?[settings]:[]);
@@ -51,6 +54,11 @@ try{
  const before=calls.length;suspended=true;assert.equal((await api(request({enabled:false}),{...env,ALLEGRO_AUTORESPONDER_ENABLED:'false'})).status,200);assert.equal(settings.enabled,false);
  assert.ok(!calls.slice(before).some(c=>c.url.includes('allegro_connections')||c.url.includes('api.allegro.pl')),'Disabling does not need working Allegro credentials or an active subscription');suspended=false;
  const allChannels=await api(request({...valid,includeDiscussions:true}),env);assert.equal(allChannels.status,200);assert.equal((await allChannels.json()).settings.include_discussions,true);
+ const prefs=legacyAutoRules(null);prefs.message.enabled=true;prefs.message.firstText='M FIRST';prefs.message.nextText='M NEXT';prefs.discussion.firstText='D FIRST';prefs.discussion.nextText='D NEXT';prefs.message.firstDelay=90;prefs.message.nextDelay=95;prefs.message.maxAge=120;
+ const custom=await api(request({enabled:true,confirm:true,rules:prefs}),env);assert.equal(custom.status,200);const customState=await custom.json();assert.equal(customState.settings.rules.message.firstDelay,90);assert.equal(customState.settings.rules.discussion.firstText,'D FIRST');
+ const beforeInvalid=configureCount();assert.equal((await api(request({enabled:true,confirm:true,rules:{...prefs,message:{...prefs.message,maxAge:10}}}),env)).status,400);assert.equal(configureCount(),beforeInvalid);
+ const paused=structuredClone(prefs);paused.message.enabled=false;const beforePause=calls.length;suspended=true;
+ assert.equal((await api(request({enabled:false,confirm:true,rules:paused}),{...env,ALLEGRO_AUTORESPONDER_ENABLED:'false'})).status,200);assert.ok(!calls.slice(beforePause).some(c=>c.url.includes('api.allegro.pl')));suspended=false;
  const db=async(path,init={})=>{const response=await fetch(`https://database.test/rest/v1/${path}`,{...init,headers:{apikey:'server-secret',...init.headers}});return response.json();};
  const provider=await autoresponderConnection(db,owner,env),beforeForbidden=calls.length;
  for(const [path,body] of [['/sale/issues/00000000-0000-4000-8000-000000000001/status',{status:'ACCEPTED_REFUND',message:'test'}],['/payments/refunds',{amount:1}],['/sale/issues/00000000-0000-4000-8000-000000000001/message',{text:'test',type:'END_REQUEST',attachments:[]}],['/messaging/threads/thread-1/messages',{text:'test',attachments:[{id:'secret'}]}]])await assert.rejects(provider.call(path,{method:'POST',body:JSON.stringify(body)}),/jedynie/);

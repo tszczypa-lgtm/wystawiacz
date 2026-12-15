@@ -11,7 +11,8 @@ function fixture(channel,options={}){
  const job=options.discover?null:{id:crypto.randomUUID(),thread_id:t.key,source_message_id:'buyer-1',channel,epoch:s.epoch,body:autoBody(s.template),state:'pending'};
  const db=async(path,init={})=>{
   const body=init.body?JSON.parse(init.body):null;
-  if(path==='rpc/autoresponder_enqueue'){enqueued.push(body);return null;}
+  if(path==='rpc/autoresponder_enqueue_rule'){enqueued.push(body);return null;}
+  if(path==='rpc/autoresponder_rule_context')return [{attempts:0,recent_count:0,duplicate:false}];
   if(path==='rpc/autoresponder_claim_job'){if(job?.state!=='pending')return [];job.state='sending';return [job];}
   if(path.startsWith('allegro_autoresponder_settings?'))return init.method==='PATCH'?[]:[{owner_id:s.owner_id}];
   assert.ok(path.startsWith('allegro_autoresponder_jobs?'));

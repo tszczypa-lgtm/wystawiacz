@@ -1,9 +1,10 @@
 import {openConnection,sealConnection} from './allegro-api';
 import {ovokoConnectionKey} from './ovoko-connection';
 import type {AccountEnv} from './account-api';
+import {AutoError} from './allegro-autoresponder-errors';
+export {AutoError} from './allegro-autoresponder-errors';
 export type AutoDb=(path:string,init?:RequestInit)=>Promise<unknown>;
 export type AutoEnv=AccountEnv&{ALLEGRO_ENCRYPTION_KEY?:string;ALLEGRO_CLIENT_ID?:string;ALLEGRO_CLIENT_SECRET?:string;ALLEGRO_AUTORESPONDER_ENABLED?:string};
-export class AutoError extends Error{constructor(public status:number,message:string){super(message);}}
 export const autoRows=<T>(value:unknown):T[]=>{if(!Array.isArray(value))throw new AutoError(503,'Nieprawidlowy rejestr autorespondera. Sprawdz migracje 031/032.');return value as T[];};
 type Connection={clientId:string;accessToken:string;refreshToken?:string;expiresAt:number;sellerId?:string};
 export async function autoresponderConnection(db:AutoDb,owner:string,env:AutoEnv){
