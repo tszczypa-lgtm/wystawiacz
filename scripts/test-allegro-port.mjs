@@ -102,9 +102,12 @@ try {
   assert.equal(authorize.searchParams.get("code_challenge_method"), "S256");
   assert.ok(!authorize.href.includes("secret"));
   assert.ok(!authorize.searchParams.get("scope").includes("allegro:api:messaging"), "Existing login does not request messaging automatically");
+  assert.ok(!authorize.searchParams.get("scope").includes("allegro:api:disputes"));
   const messagingStart=await post("/auth/start",{messaging:true});
   assert.equal(messagingStart.status,200);
   assert.ok(new URL((await messagingStart.json()).url).searchParams.get("scope").split(" ").includes("allegro:api:messaging"));
+  const discussionsStart=await post("/auth/start",{messaging:true,discussions:true});assert.equal(discussionsStart.status,200);
+  const discussionScopes=new URL((await discussionsStart.json()).url).searchParams.get("scope").split(" ");assert.ok(discussionScopes.includes("allegro:api:messaging"));assert.ok(discussionScopes.includes("allegro:api:disputes"));
   assert.equal((await handleAllegroApi(request("/auth/start",{method:"POST",body:"{"}),env)).status,400);
   const setCookie = start.headers.get("Set-Cookie");
   assert.ok(setCookie.includes("HttpOnly; Secure; SameSite=Lax"));

@@ -4,7 +4,7 @@ import type {AccountEnv} from './account-api';
 export type AutoDb=(path:string,init?:RequestInit)=>Promise<unknown>;
 export type AutoEnv=AccountEnv&{ALLEGRO_ENCRYPTION_KEY?:string;ALLEGRO_CLIENT_ID?:string;ALLEGRO_CLIENT_SECRET?:string;ALLEGRO_AUTORESPONDER_ENABLED?:string};
 export class AutoError extends Error{constructor(public status:number,message:string){super(message);}}
-export const autoRows=<T>(value:unknown):T[]=>{if(!Array.isArray(value))throw new AutoError(503,'Nieprawidlowy rejestr autorespondera. Sprawdz migracje 031.');return value as T[];};
+export const autoRows=<T>(value:unknown):T[]=>{if(!Array.isArray(value))throw new AutoError(503,'Nieprawidlowy rejestr autorespondera. Sprawdz migracje 031/032.');return value as T[];};
 type Connection={clientId:string;accessToken:string;refreshToken?:string;expiresAt:number;sellerId?:string};
 export async function autoresponderConnection(db:AutoDb,owner:string,env:AutoEnv){
  const rows=autoRows<{sealed:string}>(await db(`allegro_connections?owner_id=eq.${owner}&select=sealed`));
@@ -27,8 +27,18 @@ export async function autoresponderConnection(db:AutoDb,owner:string,env:AutoEnv
  if(typeof connection.accessToken!=='string'||!connection.accessToken)throw new AutoError(409,'Brak tokenu Allegro.');
  const call=async(path:string,init:RequestInit={})=>{
   if(!path.startsWith('/')||path.startsWith('//')||/[\\\r\n#]/.test(path))throw new AutoError(400,'Nieprawidlowa sciezka.');
-  const response=await fetch(`https://api.allegro.pl${path}`,{...init,redirect:'manual',signal:AbortSignal.timeout(15000),headers:{Authorization:`Bearer ${connection.accessToken}`,Accept:'application/vnd.allegro.public.v1+json',...init.headers}});
-  if(!response.ok){await response.body?.cancel();throw new AutoError(response.status===403?409:502,`Allegro HTTP ${response.status}. ${response.status===403?'Odnow zgode na Centrum Wiadomosci.':'Sprawdz historie; nie ponawiamy niepewnej wysylki.'}`);}
+  const url=new URL(`https://api.allegro.pl${path}`),method=init.method||'GET';
+  const issue=/^\/sale\/issues\/[0-9a-f-]{36}\/message$/i.test(url.pathname);
+  const message=/^\/messaging\/threads\/[A-Za-z0-9_-]{1,200}\/messages$/.test(url.pathname);
+  const readable=url.pathname==='/me'||/^\/messaging\/threads(?:\/[A-Za-z0-9_-]{1,200}(?:\/messages)?)?$/.test(url.pathname)||/^\/sale\/issues(?:\/[0-9a-f-]{36}(?:\/chat)?)?$/i.test(url.pathname);
+  if(method==='POST'){
+   let body;try{body=typeof init.body==='string'?JSON.parse(init.body):null;}catch{throw new AutoError(400,'Nieprawidlowa odpowiedz.');}
+   const keys=body&&Object.keys(body).sort().join(',');
+   if(url.search||!body||typeof body.text!=='string'||!body.text.trim()||body.text.length>2000||(!issue&&!message)||issue&&(keys!=='attachments,text,type'||body.type!=='REGULAR'||!Array.isArray(body.attachments)||body.attachments.length!==0)||message&&keys!=='text')throw new AutoError(400,'Autoresponder moze jedynie wyslac zwykla odpowiedz tekstowa.');
+  }else if(method!=='GET'||!readable)throw new AutoError(400,'Ta operacja nie jest dozwolona w autoresponderze.');
+  const headers=new Headers(init.headers);headers.set('Authorization',`Bearer ${connection.accessToken}`);if(!headers.has('Accept'))headers.set('Accept','application/vnd.allegro.public.v1+json');
+  const response=await fetch(url.href,{...init,redirect:'manual',signal:AbortSignal.timeout(15000),headers});
+  if(!response.ok){await response.body?.cancel();throw new AutoError(response.status===403?409:502,`Allegro HTTP ${response.status}. ${response.status===403?'Odnow zgode na wiadomosci i Dyskusje.':'Sprawdz historie; nie ponawiamy niepewnej wysylki.'}`);}
   return await response.json() as Record<string,unknown>;
  };
  const seller=await call('/me');

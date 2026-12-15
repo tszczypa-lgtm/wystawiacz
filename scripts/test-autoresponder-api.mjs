@@ -6,15 +6,16 @@ const owner=crypto.randomUUID(),raw=crypto.getRandomValues(new Uint8Array(32));
 const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt']);
 const env={NEXT_PUBLIC_SUPABASE_URL:'https://database.test',SUPABASE_SERVICE_ROLE_KEY:'server-secret',ALLEGRO_ENCRYPTION_KEY:Buffer.from(raw).toString('base64'),OVOKO_ENCRYPTION_KEY:Buffer.alloc(32,3).toString('base64'),ALLEGRO_CLIENT_ID:'app',ALLEGRO_CLIENT_SECRET:'app-secret',ALLEGRO_AUTORESPONDER_ENABLED:'true'};
 const connection={clientId:'app',accessToken:'private-access',refreshToken:'private-refresh',expiresAt:Date.now()+3600000,sellerId:'123'};
-let sealed=await sealConnection(connection,key,owner),settings=null,suspended=false,scopeDenied=false,casConflict=false,seller='123';
+let sealed=await sealConnection(connection,key,owner),settings=null,suspended=false,scopeDenied=false,disputesDenied=false,casConflict=false,seller='123';
 const calls=[],original=globalThis.fetch;
 globalThis.fetch=async(input,init={})=>{
  const url=new URL(input),headers=new Headers(init.headers),method=init.method||'GET';calls.push({url:url.href,method,body:init.body});
  if(url.pathname==='/auth/v1/user')return headers.get('Authorization')==='Bearer user'?Response.json({id:owner,email_confirmed_at:'2026-01-01'}):Response.json({}, {status:401});
  if(url.hostname==='allegro.pl')return Response.json({access_token:'new-access',refresh_token:'new-refresh',expires_in:3600});
  if(url.hostname==='api.allegro.pl'){
-  assert.ok(headers.get('Authorization')?.startsWith('Bearer '));assert.equal(headers.get('Accept'),'application/vnd.allegro.public.v1+json');assert.equal(method,'GET','API configuration never sends customer messages');
+  assert.ok(headers.get('Authorization')?.startsWith('Bearer '));assert.equal(headers.get('Accept'),url.pathname==='/sale/issues'||url.searchParams.has('type')?'application/vnd.allegro.beta.v1+json':'application/vnd.allegro.public.v1+json');assert.equal(method,'GET','API configuration never sends customer messages');
   if(url.pathname==='/me')return Response.json({id:seller});
+  if(url.pathname==='/sale/issues')return disputesDenied?Response.json({private:'provider-error'},{status:403}):Response.json({issues:[]});
   assert.equal(url.pathname,'/messaging/threads');return scopeDenied?Response.json({private:'provider-error'},{status:403}):Response.json({threads:[]});
  }
  assert.equal(url.hostname,'database.test');assert.equal(headers.get('apikey'),'server-secret');
@@ -25,8 +26,8 @@ globalThis.fetch=async(input,init={})=>{
   if(method==='PATCH'){assert.equal(url.searchParams.get('sealed'),`eq.${sealed}`);if(casConflict)return Response.json([]);sealed=JSON.parse(init.body).sealed;return Response.json([{sealed}]);}
   return Response.json([{sealed}]);
  }
- if(url.pathname.endsWith('/rpc/autoresponder_configure')){
-  const b=JSON.parse(init.body);assert.equal(b.p_owner,owner);settings={seller_id:b.p_seller,template:b.p_template,enabled:b.p_enabled,delay_minutes:b.p_delay};return Response.json(null);
+ if(url.pathname.endsWith('/rpc/autoresponder_configure_channels')){
+  const b=JSON.parse(init.body);assert.equal(b.p_owner,owner);settings={seller_id:b.p_seller,template:b.p_template,enabled:b.p_enabled,delay_minutes:b.p_delay,include_discussions:b.p_discussions};return Response.json(null);
  }
  assert.equal(url.searchParams.get('owner_id'),`eq.${owner}`,'All status/history queries scoped to authenticated owner');
  assert.ok(!url.searchParams.get('select').includes('sealed'));
@@ -44,10 +45,17 @@ try{
  assert.equal((await api(request(valid),{...env,ALLEGRO_AUTORESPONDER_ENABLED:'false'})).status,409);
  suspended=true;assert.equal((await api(request(valid),env)).status,403);suspended=false;
  scopeDenied=true;const denied=await api(request(valid),env);assert.equal(denied.status,409);assert.ok(!(await denied.text()).includes('provider-error'));assert.equal(configureCount(),0);scopeDenied=false;
+ assert.equal((await api(request({...valid,includeDiscussions:'yes'}),env)).status,400);
+ disputesDenied=true;assert.equal((await api(request({...valid,includeDiscussions:true}),env)).status,409);assert.equal(configureCount(),0);disputesDenied=false;
  const enabled=await api(request(valid),env);assert.equal(enabled.status,200);assert.equal((await enabled.json()).settings.enabled,true);assert.equal(configureCount(),1);
  const before=calls.length;suspended=true;assert.equal((await api(request({enabled:false}),{...env,ALLEGRO_AUTORESPONDER_ENABLED:'false'})).status,200);assert.equal(settings.enabled,false);
  assert.ok(!calls.slice(before).some(c=>c.url.includes('allegro_connections')||c.url.includes('api.allegro.pl')),'Disabling does not need working Allegro credentials or an active subscription');suspended=false;
+ const allChannels=await api(request({...valid,includeDiscussions:true}),env);assert.equal(allChannels.status,200);assert.equal((await allChannels.json()).settings.include_discussions,true);
  const db=async(path,init={})=>{const response=await fetch(`https://database.test/rest/v1/${path}`,{...init,headers:{apikey:'server-secret',...init.headers}});return response.json();};
+ const provider=await autoresponderConnection(db,owner,env),beforeForbidden=calls.length;
+ for(const [path,body] of [['/sale/issues/00000000-0000-4000-8000-000000000001/status',{status:'ACCEPTED_REFUND',message:'test'}],['/payments/refunds',{amount:1}],['/sale/issues/00000000-0000-4000-8000-000000000001/message',{text:'test',type:'END_REQUEST',attachments:[]}],['/messaging/threads/thread-1/messages',{text:'test',attachments:[{id:'secret'}]}]])await assert.rejects(provider.call(path,{method:'POST',body:JSON.stringify(body)}),/jedynie/);
+ await assert.rejects(provider.call('/messaging/threads/thread-1/read',{method:'PUT'}),/dozwolona/);
+ assert.equal(calls.length,beforeForbidden,'Forbidden actions never leave the server');
  sealed=await sealConnection({...connection,expiresAt:0},key,owner);await autoresponderConnection(db,owner,env);
  assert.equal((await openConnection(sealed,key,owner)).accessToken,'new-access','Uses Allegro encryption key, not unrelated Ovoko key');
  sealed=await sealConnection({...connection,expiresAt:0},key,owner);casConflict=true;await assert.rejects(autoresponderConnection(db,owner,env),/zmienilo sie/);casConflict=false;

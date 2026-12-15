@@ -612,8 +612,8 @@ export async function handleAllegroApi(request: Request, env: Env): Promise<Resp
       if (path === "/auth/start") {
         const rawOptions=await request.text();
         if(rawOptions.length>2000)throw new ApiError(400,"Nieprawidlowe ustawienia zgody.");
-        let withMessaging=false;
-        if(rawOptions){try{withMessaging=JSON.parse(rawOptions).messaging===true;}catch{throw new ApiError(400,"Nieprawidlowe ustawienia zgody.");}}
+        let withMessaging=false,withDiscussions=false;
+        if(rawOptions){try{const options=JSON.parse(rawOptions);withDiscussions=options.discussions===true;withMessaging=options.messaging===true||withDiscussions;}catch{throw new ApiError(400,"Nieprawidlowe ustawienia zgody.");}}
         const config = appConfig(env, url.origin);
         if (env.ALLEGRO_PAIRING_ENFORCED === "true" && connection?.accessToken && connection.authorizedAsAdmin !== true) {
           if (!await activeAllegroAdmin(user.id, env)) {
@@ -627,7 +627,7 @@ export async function handleAllegroApi(request: Request, env: Env): Promise<Resp
         const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8.encode(verifier))));
         const pending: OAuthCookie = { owner: user.id, state, verifier, expiresAt: Date.now() + 600000, clientId: config.clientId, redirectUri: config.redirectUri };
         const authorize = new URL(`${oauthBase}/authorize`);
-        authorize.search = new URLSearchParams({ response_type: "code", client_id: config.clientId, redirect_uri: config.redirectUri, state, code_challenge: challenge, code_challenge_method: "S256", prompt: "confirm", scope: scopes+(withMessaging?" allegro:api:messaging":"") }).toString();
+        authorize.search = new URLSearchParams({ response_type: "code", client_id: config.clientId, redirect_uri: config.redirectUri, state, code_challenge: challenge, code_challenge_method: "S256", prompt: "confirm", scope: scopes+(withMessaging?" allegro:api:messaging":"")+(withDiscussions?" allegro:api:disputes":"") }).toString();
         const response = json({ url: authorize.href });
         response.headers.set("Set-Cookie", cookie(await sealConnection(pending, key, "allegro-oauth"), 600));
         return response;
