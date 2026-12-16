@@ -1,11 +1,14 @@
 import {AutoError} from './allegro-autoresponder-connection';
 export type AutoChannel='message'|'problem'|'discussion'|'claim';
 export type AutoProvider={sellerId:string;sealed?:string;call:(path:string,init?:RequestInit)=>Promise<Record<string,unknown>>};
-export type AutoMessage={id:string;createdAt:string;buyer:boolean;eligible:boolean;actor:'buyer'|'seller'|'admin'|'system';text:string};
+export type AutoMessage={id:string;createdAt:string;buyer:boolean;eligible:boolean;actor:'buyer'|'seller'|'admin'|'system';text:string;messageType?:string;deliveryStatus?:string};
 export type AutoTarget={channel:AutoChannel;id:string;key:string};
 export const identifier=(id:unknown):id is string=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(id);
 export const uuid=(id:unknown)=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 const beta='application/vnd.allegro.beta.v1+json';
+// Message.type describes the transport, not whether its author is a system actor.
+const humanMessageTypes=new Set(['MESSAGE_CENTER','ASK_QUESTION','MAIL']);
+const diagnosticEnum=(value:unknown)=>typeof value==='string'&&/^[A-Z_]{1,64}$/.test(value)?value:'UNKNOWN';
 export const betaRead={headers:{Accept:beta}};
 const activeDispute=(value:unknown)=>{
  const state=value as {status?:string;chatActive?:boolean}|undefined;
@@ -22,13 +25,15 @@ function normalized(value:unknown,channel:AutoChannel):AutoMessage[]{
  return value.map((m):AutoMessage=>{
   if(!m||!identifier(m.id)||typeof m.createdAt!=='string'||!Number.isFinite(Date.parse(m.createdAt)))throw new AutoError(502,'Nieprawidlowa wiadomosc.');
   const author=m.author;
+  const metadata={messageType:diagnosticEnum(m.type),deliveryStatus:diagnosticEnum(m.status)};
   if(channel==='message'){
    if(typeof author?.isInterlocutor!=='boolean'||typeof m.type!=='string'||typeof m.status!=='string')throw new AutoError(502,'Nie potwierdzono autora wiadomosci.');
-   return {id:m.id,createdAt:m.createdAt,buyer:author.isInterlocutor,actor:m.type!=='MESSAGE_CENTER'?'system':author.isInterlocutor?'buyer':'seller',text:typeof m.text==='string'?m.text:'',eligible:m.type==='MESSAGE_CENTER'&&m.status==='DELIVERED'};
+   const human=humanMessageTypes.has(m.type);
+   return {id:m.id,createdAt:m.createdAt,buyer:author.isInterlocutor,actor:!human?'system':author.isInterlocutor?'buyer':'seller',text:typeof m.text==='string'?m.text:'',eligible:human&&m.status==='DELIVERED',...metadata};
   }
   if(typeof author?.role!=='string')throw new AutoError(502,'Nie potwierdzono autora wiadomosci.');
   const actor=author.role==='BUYER'?'buyer':author.role==='SELLER'?'seller':author.role==='ADMIN'?'admin':'system';
-  return {id:m.id,createdAt:m.createdAt,buyer:actor==='buyer',actor,text:typeof m.text==='string'?m.text:'',eligible:['discussion','claim'].includes(channel)||m.type==='MESSAGE_CENTER'&&m.status==='DELIVERED'};
+  return {id:m.id,createdAt:m.createdAt,buyer:actor==='buyer',actor,text:typeof m.text==='string'?m.text:'',eligible:['discussion','claim'].includes(channel)||humanMessageTypes.has(m.type)&&m.status==='DELIVERED',...metadata};
  }).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
 }
 export async function readConversation(p:AutoProvider,t:AutoTarget):Promise<AutoMessage[]>{

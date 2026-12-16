@@ -39,7 +39,7 @@ export async function handleAutoresponderApi(request:Request,env:AutoEnv){
     }},t),rule=s.rules[channel],now=Date.now();
     const selection=explainAutoSelection(messages,rule,channel,Date.parse(s.armed_at),now);
     const jobs=autoRows<{state:string;reason:string|null;due_at:string}>(await c.db(`allegro_autoresponder_jobs?owner_id=eq.${owner}&thread_id=eq.${encodeURIComponent(t.key)}&select=state,reason,due_at&order=created_at.desc&limit=5`));
-    return reply({diagnosis:{sellerLogin:provider.sellerLogin,configured:status.configured,enabled:s.enabled,channel,channelEnabled:rule.enabled,armedAt:s.armed_at,lastChecked:s.last_checked_at,lastError:s.last_error,scheduleAllowed:scheduleAllows(rule,now),reason:selection.reason,firstDelay:rule.firstDelay,nextDelay:rule.nextDelay,maxAge:rule.maxAge,messageCount:messages.length,messages:messages.map(m=>({actor:m.actor,eligible:m.eligible,createdAt:m.createdAt})),sourceAt:selection.source?.createdAt||null,jobs}});
+    return reply({diagnosis:{sellerLogin:provider.sellerLogin,configured:status.configured,enabled:s.enabled,channel,channelEnabled:rule.enabled,armedAt:s.armed_at,lastChecked:s.last_checked_at,lastError:s.last_error,scheduleAllowed:scheduleAllows(rule,now),reason:selection.reason,firstDelay:rule.firstDelay,nextDelay:rule.nextDelay,maxAge:rule.maxAge,messageCount:messages.length,messages:messages.map(m=>({actor:m.actor,eligible:m.eligible,createdAt:m.createdAt,messageType:m.messageType,deliveryStatus:m.deliveryStatus})),sourceAt:selection.source?.createdAt||null,jobs}});
    }
    return reply(await read());
   }

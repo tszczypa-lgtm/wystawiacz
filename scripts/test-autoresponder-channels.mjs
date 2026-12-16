@@ -32,7 +32,7 @@ function fixture(channel,options={}){
   if(path===`/sale/issues/${issueId}`)return {id:issueId,type:options.claim?'CLAIM':'DISPUTE',currentState:{status:options.closed?'DISPUTE_CLOSED':options.unresolved?'DISPUTE_UNRESOLVED':'DISPUTE_ONGOING',chatActive:!options.closed}};
   if(path===`/messaging/threads/${t.id}`)return {id:t.id,type:options.common?'COMMON':'POST_PURCHASE_ISSUE',status:options.closed?'CLOSED':'OPEN'};
   const role=options.humanOnFinal&&++messageReads>1?'SELLER':options.role||'BUYER';
-  const m={id:'buyer-1',createdAt:iso(options.old?now-7200000:now-700000),text:'PRIVATE CUSTOMER CONTENT',author:channel==='message'?{isInterlocutor:role==='BUYER'}:{role},type:options.system?'SYSTEM':'MESSAGE_CENTER',status:'DELIVERED'};
+  const m={id:'buyer-1',createdAt:iso(options.old?now-7200000:now-700000),text:'PRIVATE CUSTOMER CONTENT',author:channel==='message'?{isInterlocutor:role==='BUYER'}:{role},type:options.system?'SYSTEM':options.messageType||'MESSAGE_CENTER',status:options.status||'DELIVERED'};
   return isIssue?{chat:[m]}:{messages:[m]};
  }};
  return {s,p,job,calls,enqueued,t,db,run:()=>processAutoresponder(db,s,p,now)};
@@ -46,6 +46,15 @@ for(const channel of ['message','problem','discussion']){
  const timeout=fixture(channel,{timeout:true});await timeout.run();assert.equal(timeout.job.state,'uncertain');await timeout.run();assert.equal(timeout.calls.filter(c=>c.init.method==='POST').length,1);
 }
 const off=fixture('discussion');off.s.include_discussions=false;await off.run();assert.equal(off.job.state,'skipped');assert.equal(off.calls.filter(c=>c.path.startsWith('/sale/issues')).length,0);
+for(const channel of ['message','problem'])for(const messageType of ['ASK_QUESTION','MAIL','MESSAGE_CENTER']){
+ const discovered=fixture(channel,{discover:true,messageType});await discovered.run();assert.equal(discovered.enqueued.length,1,`${channel}: delivered ${messageType} buyer message is queued`);
+ const message=(await readConversation(discovered.p,discovered.t))[0];assert.equal(message.actor,'buyer');assert.equal(message.eligible,true);assert.equal(message.messageType,messageType);assert.equal(message.deliveryStatus,'DELIVERED');
+ const sending=fixture(channel,{messageType});await sending.run();assert.equal(sending.job.state,'sent',`${channel}: ${messageType} reaches text-only send`);
+ for(const denied of [{role:'SELLER'},{role:'SYSTEM'},{system:true},{status:'VERIFYING'},{status:'DISMISSED'},{status:'UNKNOWN'}]){
+  const blocked=fixture(channel,{messageType,...denied});await blocked.run();assert.equal(blocked.job.state,'skipped');assert.equal(blocked.calls.filter(c=>c.init.method==='POST').length,0);
+ }
+}
+const unknownType=fixture('message',{discover:true,messageType:'NEW_UNVERIFIED_TYPE'});await unknownType.run();assert.equal(unknownType.enqueued.length,0,'Unknown message types remain ineligible');
 const unresolved=fixture('discussion',{unresolved:true});await unresolved.run();assert.equal(unresolved.job.state,'sent','An unresolved dispute with active chat can still receive a text reply');
 const reads=[];let page=0;
 const paged={sellerId:'123',call:async(path,init)=>{reads.push(path);assert.equal(new Headers(init.headers).get('Accept'),beta);return {threads:[],nextPage:++page===1?'a+/==':null};}};

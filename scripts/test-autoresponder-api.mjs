@@ -16,7 +16,7 @@ globalThis.fetch=async(input,init={})=>{
  if(url.hostname==='api.allegro.pl'){
   assert.ok(headers.get('Authorization')?.startsWith('Bearer '));assert.equal(headers.get('Accept'),url.pathname==='/sale/issues'||url.searchParams.has('type')?'application/vnd.allegro.beta.v1+json':'application/vnd.allegro.public.v1+json');assert.equal(method,'GET','API configuration never sends customer messages');
   if(url.pathname==='/me')return Response.json({id:seller});
-  if(url.pathname==='/messaging/threads/thread-1/messages')return Response.json({messages:[{id:'buyer-1',createdAt:new Date().toISOString(),author:{isInterlocutor:true},type:'MESSAGE_CENTER',status:'DELIVERED',text:'PRIVATE BUYER TEXT'}]});
+  if(url.pathname==='/messaging/threads/thread-1/messages')return Response.json({messages:[{id:'buyer-1',createdAt:new Date().toISOString(),author:{isInterlocutor:true},type:'ASK_QUESTION',status:'DELIVERED',text:'PRIVATE BUYER TEXT'}]});
   if(url.pathname==='/sale/issues')return disputesDenied?Response.json({private:'provider-error'},{status:403}):Response.json({issues:[]});
   assert.equal(url.pathname,'/messaging/threads');return scopeDenied?Response.json({private:'provider-error'},{status:403}):Response.json({threads:[]});
  }
@@ -66,6 +66,7 @@ try{
  settings.armed_at=new Date(Date.now()-60000).toISOString();
  const diagStart=calls.length,diag=await api(new Request('https://app.test/api/autoresponder?diagnose=1&channel=message&thread=thread-1',{headers:{Authorization:'Bearer user'}}),env);
  assert.equal(diag.status,200);const report=await diag.json();assert.equal(report.diagnosis.reason,'eligible');assert.equal(report.diagnosis.messages[0].actor,'buyer');assert.ok(!JSON.stringify(report).includes('PRIVATE BUYER TEXT'));assert.ok(!JSON.stringify(report).includes('private-access'));assert.ok(calls.slice(diagStart).every(c=>c.method==='GET'),'Diagnostics only reads with a current token; no queue/configuration writes or message sends');
+ assert.equal(report.diagnosis.messages[0].messageType,'ASK_QUESTION');assert.equal(report.diagnosis.messages[0].deliveryStatus,'DELIVERED');
  const invalidDiagStart=calls.length;assert.equal((await api(new Request('https://app.test/api/autoresponder?diagnose=1&channel=message&thread=../status',{headers:{Authorization:'Bearer user'}}),env)).status,400);assert.ok(!calls.slice(invalidDiagStart).some(c=>c.url.includes('api.allegro.pl')));
  const beforeInvalid=configureCount();assert.equal((await api(request({enabled:true,confirm:true,rules:{...prefs,message:{...prefs.message,maxAge:10}}}),env)).status,400);assert.equal(configureCount(),beforeInvalid);
  const paused=structuredClone(prefs);paused.message.enabled=false;const beforePause=calls.length;suspended=true;

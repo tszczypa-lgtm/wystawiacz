@@ -24,7 +24,7 @@ try{
   if(loadFailure)return route.fulfill({status:503,json:{message:'Baza autorespondera ma niepelny schemat. [ustawienia: PGRST204]'}});
   if(url.searchParams.has('diagnose')){
    assert.equal(req.method(),'GET');assert.equal(url.searchParams.get('thread'),'thread-1');assert.equal(url.searchParams.get('channel'),'message');
-   return route.fulfill({json:{diagnosis:{configured:true,enabled:true,channelEnabled:true,armedAt:'2026-12-15T23:06:00Z',lastChecked:'2026-12-15T23:37:00Z',lastError:null,scheduleAllowed:true,reason:'eligible',firstDelay:10,nextDelay:15,maxAge:120,messageCount:1,messages:[{actor:'buyer',eligible:true,createdAt:'2026-12-15T23:14:00Z'}],sourceAt:'2026-12-15T23:14:00Z',jobs:[]}}});
+   return route.fulfill({json:{diagnosis:{configured:true,enabled:true,channelEnabled:true,armedAt:'2026-12-15T23:06:00Z',lastChecked:'2026-12-15T23:37:00Z',lastError:null,scheduleAllowed:true,reason:'eligible',firstDelay:10,nextDelay:15,maxAge:120,messageCount:1,messages:[{actor:'buyer',eligible:true,messageType:'ASK_QUESTION',deliveryStatus:'DELIVERED',createdAt:'2026-12-15T23:14:00Z'}],sourceAt:'2026-12-15T23:14:00Z',jobs:[]}}});
   }
   if(req.method()==='PUT'){const b=req.postDataJSON();writes.push(b);if(b.rules){assert.equal(b.confirm,true);assert.equal(b.enabled,Object.values(b.rules).some(r=>r.enabled));settings={...settings,enabled:b.enabled,rules:parseAutoRules(b.rules)};}else{assert.deepEqual(b,{enabled:false});settings={...settings,enabled:false};}}
   return route.fulfill({json:{configured,settings,jobs:[{id:'history1',channel:'discussion',thread_id:'issue:fixture',state:'sent',due_at:'2026-12-15T10:00:00Z',reason:'acknowledgement_only'}],defaultRules:legacyAutoRules(null)}});
