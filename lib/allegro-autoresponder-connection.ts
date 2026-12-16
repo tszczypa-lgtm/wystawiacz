@@ -44,5 +44,5 @@ export async function autoresponderConnection(db:AutoDb,owner:string,env:AutoEnv
  };
  const seller=await call('/me');
  if(typeof seller.id!=='string'||!/^\d{1,30}$/.test(seller.id)||connection.sellerId&&connection.sellerId!==seller.id)throw new AutoError(409,'Nie potwierdzono konta sprzedawcy.');
- return {sellerId:seller.id,call,sealed};
+ return {sellerId:seller.id,sellerLogin:typeof seller.login==='string'?seller.login:null,call,sealed};
 }

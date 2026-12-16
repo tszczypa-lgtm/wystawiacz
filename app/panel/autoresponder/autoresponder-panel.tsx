@@ -12,6 +12,9 @@ const button='rounded-lg border border-white/15 px-3 py-2 text-sm transition hov
 const input='w-full rounded-lg border border-white/15 bg-[#151b25] px-3 py-2 text-sm text-white focus:border-orange-400 focus:outline-none';
 const card='rounded-xl border border-white/10 bg-white/[0.025] p-4';
 const states:Record<string,string>={pending:'W kolejce',sending:'Sprawdz wysylke',sent:'Przekazano Allegro',uncertain:'Niepewny wynik - sprawdz Allegro',skipped:'Pominieto'};
+type Diagnosis={sellerLogin?:string|null;configured:boolean;enabled:boolean;channelEnabled:boolean;armedAt:string;lastChecked:string|null;lastError:string|null;scheduleAllowed:boolean;reason:string;firstDelay:number;nextDelay:number;maxAge:number;messageCount:number;messages:{actor:string;eligible:boolean;createdAt:string}[];sourceAt:string|null;jobs:{state:string;reason:string|null;due_at:string}[]};
+const reasons:Record<string,string>={eligible:'Wiadomosc przechodzi filtry. To nie jest potwierdzenie wyslania odpowiedzi.',channel_disabled:'Ten kanal jest wylaczony.',no_eligible_buyer_message:'Brak kwalifikujacej sie wiadomosci kupujacego w ostatnich 20 wiadomosciach. Sprawdz autorow i statusy ponizej.',before_enabled:'Wiadomosc jest starsza niz ostatni zapis konfiguracji.',future_message:'Data wiadomosci jest w przyszlosci.',message_expired:'Przekroczono ustawiony wiek wiadomosci.',seller_replied:'Sprzedawca juz odpowiedzial.',admin_message:'Nowsza wiadomosc Allegro blokuje automatyczna odpowiedz.',system_message:'Wiadomosc systemowa blokuje automatyczna odpowiedz.'};
+const diagnosticTime=(value:string|null)=>value?new Date(value).toLocaleString('pl-PL',{timeZone:'Europe/Warsaw'}):'Brak';
 
 function Info({label,text}:{label:string;text:string}){
  const id=useId(),[position,setPosition]=useState<{left:number;top?:number;bottom?:number}|null>(null);
@@ -27,9 +30,26 @@ function RuleCheck({label,checked,onChange,help}:{label:string;checked:boolean;o
 export function AutoresponderPanel(){
  const [status,setStatus]=useState<Status|null>(null),[rules,setRules]=useState<AutoRules>(()=>legacyAutoRules(null)),[tab,setTab]=useState<AutoChannel>('message'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[dirty,setDirty]=useState(false);
  const lock=useRef(false),loaded=useRef(false),popup=useRef<Window|null>(null);
+ const diagnosticDialog=useRef<HTMLDialogElement|null>(null),[thread,setThread]=useState(''),[diagnosis,setDiagnosis]=useState<Diagnosis|null>(null),[diagnosticError,setDiagnosticError]=useState('');
  const rule=rules[tab],anyEnabled=autoChannels.some(channel=>rules[channel].enabled);
  const serverState=!loaded.current?'Nie wczytano ustawien':dirty?'Niezapisane zmiany':!status?.settings?'Nowa konfiguracja':status.settings.last_checked_at?`Kontrola: ${new Date(status.settings.last_checked_at).toLocaleTimeString('pl-PL',{timeZone:'Europe/Warsaw',hour:'2-digit',minute:'2-digit'})}`:'Ustawienia na serwerze';
  function update(patch:Partial<AutoRule>){setRules(current=>({...current,[tab]:{...current[tab],...patch}}));setDirty(true);setNotice('');}
+ async function diagnose(){
+  if(lock.current)return;lock.current=true;setBusy(true);setDiagnosis(null);setDiagnosticError('');
+  try{
+   let id=thread.trim();
+   if(id.startsWith('https://')){
+    const url=new URL(id);
+    if(url.hostname!=='salescenter.allegro.com'||!url.pathname.startsWith('/message-center/messages/thread/'))throw Error('Podaj ID rozmowy lub adres rozmowy z Sales Center Allegro.');
+    id=decodeURIComponent(url.pathname.slice('/message-center/messages/thread/'.length));
+   }
+   const {data}=await createSupabaseBrowserClient().auth.getSession();if(!data.session)throw Error('Zaloguj sie ponownie.');
+   const response=await fetch(`/api/autoresponder?${new URLSearchParams({diagnose:'1',channel:tab,thread:id})}`,{cache:'no-store',headers:{Authorization:`Bearer ${data.session.access_token}`}});
+   const body=await response.json() as {diagnosis?:Diagnosis;message?:string};if(!response.ok)throw Error(body.message||'Nie wykonano diagnostyki.');
+   if(!body.diagnosis||!Array.isArray(body.diagnosis.messages)||!Array.isArray(body.diagnosis.jobs))throw Error('Nieprawidlowy wynik diagnostyki.');
+   setDiagnosis(body.diagnosis);
+  }catch(e){setDiagnosticError(e instanceof Error?e.message:'Nie wykonano diagnostyki.');}finally{lock.current=false;setBusy(false);}
+ }
  async function request(save=false,stop=false){
   if(lock.current)return;lock.current=true;setBusy(true);setError('');setNotice('');
   try{
@@ -62,6 +82,13 @@ export function AutoresponderPanel(){
  }
  return <section className="max-w-6xl space-y-4" aria-label="Ustawienia autorespondera">
   <header className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2"><h1 className="text-xl font-bold">Autoresponder Allegro</h1><Info label="Autoresponder" text="Wysyla tylko automatyczne potwierdzenie. Bez decyzji reklamacyjnych, zwrotow i zamykania spraw. Nie gwarantuje punktow Allegro. Nie ponawia niepewnej wysylki. Zapis obowiazuje dla nowych wiadomosci od tej chwili; nie cofa rozpoczetego wysylania."/></div><div className="flex flex-wrap gap-2"><button className={button} disabled={busy} onClick={()=>void request()}>Odswiez</button><button className={button} disabled={busy} onClick={()=>void authorize()}>Dostep Allegro</button>{status?.settings?.enabled&&<button className={`${button} text-red-200`} disabled={busy} onClick={()=>void request(false,true)}>Zatrzymaj</button>}<button className={`${button} border-orange-500/60 bg-orange-600 font-semibold hover:bg-orange-500`} disabled={busy||!loaded.current||anyEnabled&&!status?.configured} onClick={()=>void request(true)}>{busy?'Prosze czekac...':'Zapisz ustawienia'}</button></div></header>
+  <button className={`${button} text-white/65`} disabled={busy} onClick={()=>{setDiagnosis(null);setDiagnosticError('');diagnosticDialog.current?.showModal();}}>Diagnostyka rozmowy</button>
+  <dialog ref={diagnosticDialog} aria-labelledby="diagnostic-title" className="m-auto max-h-[85vh] w-[min(640px,95vw)] overflow-auto rounded-xl border border-white/20 bg-[#151b25] p-5 text-white backdrop:bg-black/70">
+   <div className="mb-4 flex items-center justify-between gap-3"><h2 id="diagnostic-title" className="font-bold">Diagnostyka rozmowy: {labels[tab]}</h2><button className={button} onClick={()=>diagnosticDialog.current?.close()}>Zamknij</button></div>
+   <form onSubmit={event=>{event.preventDefault();void diagnose();}} className="space-y-3"><label className="block text-sm">ID lub adres rozmowy<input className={`${input} mt-2`} value={thread} onChange={event=>setThread(event.target.value)} required maxLength={2000}/></label><p className="text-xs text-white/55">Sprawdza zapisane ustawienia. Nie wysyla odpowiedzi ani nie zmienia konfiguracji.</p><button className={button} disabled={busy}>{busy?'Sprawdzanie...':'Sprawdz rozmowe'}</button></form>
+   {diagnosticError&&<p role="alert" className="mt-4 text-sm text-red-200">{diagnosticError}</p>}
+   {diagnosis&&<div className="mt-4 space-y-3 text-sm"><p className="rounded-lg bg-white/10 p-3">{reasons[diagnosis.reason]||'Nie rozpoznano przyczyny.'}</p><dl className="grid grid-cols-2 gap-2"><dt>Odczytywane konto Allegro</dt><dd>{diagnosis.sellerLogin||'Brak loginu w odpowiedzi Allegro'}</dd><dt>Serwer / konto / kanal</dt><dd>{diagnosis.configured?'ON':'OFF'} / {diagnosis.enabled?'ON':'OFF'} / {diagnosis.channelEnabled?'ON':'OFF'}</dd><dt>Ostatni zapis ustawien</dt><dd>{diagnosticTime(diagnosis.armedAt)}</dd><dt>Ostatnia udana kontrola</dt><dd>{diagnosticTime(diagnosis.lastChecked)}</dd><dt>Harmonogram teraz</dt><dd>{diagnosis.scheduleAllowed?'Dozwolony':'Poza godzinami'}</dd><dt>Opoznienie pierwsza / kolejna</dt><dd>{diagnosis.firstDelay} / {diagnosis.nextDelay} min</dd><dt>Maks. wiek wiadomosci</dt><dd>{diagnosis.maxAge} min</dd></dl>{diagnosis.lastError&&<p className="text-red-200">{diagnosis.lastError}</p>}<h3 className="font-semibold">Wiadomosci odczytane z Allegro ({diagnosis.messageCount})</h3>{diagnosis.messages.map((m,i)=><p key={i} className="text-xs text-white/65">{diagnosticTime(m.createdAt)} | {m.actor} | {m.eligible?'kwalifikuje sie typ/status':'niekwalifikujacy typ/status'}</p>)}<h3 className="font-semibold">Kolejka tej rozmowy</h3>{diagnosis.jobs.length?diagnosis.jobs.map((j,i)=><p key={i} className="text-xs">{states[j.state]||j.state} | {diagnosticTime(j.due_at)} | {j.reason||'Brak przyczyny'}</p>):<p>Brak zaplanowanej odpowiedzi.</p>}</div>}
+  </dialog>
   {error&&<p role="alert" className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">{error}</p>}
   {notice&&<p role="status" className="text-xs text-emerald-300">{notice}</p>}
   {status&&!status.configured&&<div className="flex items-center gap-2 text-xs text-amber-200"><span>Automat nie jest jeszcze uruchomiony na serwerze.</span><Info label="Konfiguracja serwera" text="Administrator musi wykonac migracje 031-033, wdrozyc aktualna wersje i ustawic ALLEGRO_AUTORESPONDER_ENABLED=true. Harmonogram serwera uruchamia kontrole co minute; kolejka lub bledy API moga wydluzyc opoznienie."/></div>}

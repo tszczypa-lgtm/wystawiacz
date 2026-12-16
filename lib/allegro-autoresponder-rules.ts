@@ -46,17 +46,24 @@ export function scheduleAllows(rule:AutoRule,now:number){
  const inside=current.enabled&&(minute(current.from)<minute(current.to)?time>=minute(current.from)&&time<minute(current.to):time>=minute(current.from))||previous.enabled&&minute(previous.from)>minute(previous.to)&&time<minute(previous.to);
  return rule.schedule.mode==='outside'?!inside:inside;
 }
-export function selectAutoMessage(messages:AutoMessage[],rule:AutoRule,channel:AutoChannel,armed:number,now:number){
- if(!rule.enabled)return null;
+export function explainAutoSelection(messages:AutoMessage[],rule:AutoRule,channel:AutoChannel,armed:number,now:number):{reason:string;source?:AutoMessage}{
+ if(!rule.enabled)return {reason:'channel_disabled'};
  const source=messages.find(m=>m.eligible&&(m.buyer||rule.replyAdmin&&m.actor==='admin'));
- if(!source||Date.parse(source.createdAt)<armed||Date.parse(source.createdAt)>now||now-Date.parse(source.createdAt)>rule.maxAge*60000)return null;
+ if(!source)return {reason:'no_eligible_buyer_message'};
+ if(Date.parse(source.createdAt)<armed)return {reason:'before_enabled',source};
+ if(Date.parse(source.createdAt)>now)return {reason:'future_message',source};
+ if(now-Date.parse(source.createdAt)>rule.maxAge*60000)return {reason:'message_expired',source};
  for(const m of messages){
   if(Date.parse(m.createdAt)<Date.parse(source.createdAt))continue;
-  if(rule.skipSeller&&m.actor==='seller')return null;
-  if(m.actor==='admin'&&!rule.replyAdmin&&channel!=='problem')return null;
-  if(m.actor==='system'&&channel!=='problem')return null;
+  if(rule.skipSeller&&m.actor==='seller')return {reason:'seller_replied',source};
+  if(m.actor==='admin'&&!rule.replyAdmin&&channel!=='problem')return {reason:'admin_message',source};
+  if(m.actor==='system'&&channel!=='problem')return {reason:'system_message',source};
  }
- return source;
+ return {reason:'eligible',source};
+}
+export function selectAutoMessage(messages:AutoMessage[],rule:AutoRule,channel:AutoChannel,armed:number,now:number){
+ const result=explainAutoSelection(messages,rule,channel,armed,now);
+ return result.reason==='eligible'?result.source!:null;
 }
 export async function autoContentHash(message:AutoMessage){
  const text=message.text?.trim().replace(/\s+/g,' ').toLocaleLowerCase('pl-PL')||'';

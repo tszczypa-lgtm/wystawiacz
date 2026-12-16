@@ -1,9 +1,9 @@
 import {accountContext,accountAccess} from './account-api';
 import {AutoError,autoRows,autoresponderConnection,type AutoEnv} from './allegro-autoresponder-connection';
 import {autoBody,autoTemplate} from './allegro-autoresponder';
-import {betaRead} from './allegro-autoresponder-channels';
-import {autoChannels,legacyAutoRules,parseAutoRules,type AutoRules} from './allegro-autoresponder-rules';
-type StoredSettings={seller_id:string;enabled:boolean;template:string;delay_minutes:number;include_discussions:boolean;rules?:AutoRules|null};
+import {betaRead,readConversation,target,type AutoChannel} from './allegro-autoresponder-channels';
+import {autoChannels,legacyAutoRules,parseAutoRules,explainAutoSelection,scheduleAllows,type AutoRules} from './allegro-autoresponder-rules';
+type StoredSettings={seller_id:string;enabled:boolean;template:string;delay_minutes:number;include_discussions:boolean;rules?:AutoRules|null;armed_at?:string;last_checked_at?:string|null;last_error?:string|null};
 export async function handleAutoresponderApi(request:Request,env:AutoEnv){
  const reply=(value:unknown,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
  let stage='konto';
@@ -21,7 +21,28 @@ export async function handleAutoresponderApi(request:Request,env:AutoEnv){
    const jobs=autoRows(await c.db(`allegro_autoresponder_jobs?owner_id=eq.${owner}&select=id,channel,thread_id,state,due_at,reason,created_at&order=created_at.desc&limit=25`));
    return {configured:env.ALLEGRO_AUTORESPONDER_ENABLED==='true',settings,jobs,defaultTemplate:autoTemplate,defaultRules:legacyAutoRules(null)};
   };
-  if(request.method==='GET')return reply(await read());
+  if(request.method==='GET'){
+   const params=new URL(request.url).searchParams;
+   if(params.has('diagnose')){
+    const channel=params.get('channel') as AutoChannel;
+    if(!autoChannels.includes(channel))return reply({message:'Wybierz kanal rozmowy.'},400);
+    const id=params.get('thread')||'';
+    let t;try{t=target(channel,channel==='message'?id:channel==='problem'?`problem:${id}`:channel==='claim'?`claim:${id}`:`issue:${id}`);}catch{return reply({message:'Podaj poprawny identyfikator rozmowy.'},400);}
+    const status=await read(),s=status.settings;
+    if(!s||!s.armed_at||!Number.isFinite(Date.parse(s.armed_at)))return reply({message:'Brak zapisanej konfiguracji autorespondera.'},409);
+    const provider=await autoresponderConnection(c.db,owner,env);
+    if(provider.sellerId!==s.seller_id)return reply({message:'Polaczone konto Allegro rozni sie od konta autorespondera.'},409);
+    stage='diagnostyka';
+    const messages=await readConversation({...provider,call:(path,init)=>{
+     if(init?.method&&init.method!=='GET')throw new AutoError(400,'Diagnostyka nie wysyla wiadomosci.');
+     return provider.call(path,init);
+    }},t),rule=s.rules[channel],now=Date.now();
+    const selection=explainAutoSelection(messages,rule,channel,Date.parse(s.armed_at),now);
+    const jobs=autoRows<{state:string;reason:string|null;due_at:string}>(await c.db(`allegro_autoresponder_jobs?owner_id=eq.${owner}&thread_id=eq.${encodeURIComponent(t.key)}&select=state,reason,due_at&order=created_at.desc&limit=5`));
+    return reply({diagnosis:{sellerLogin:provider.sellerLogin,configured:status.configured,enabled:s.enabled,channel,channelEnabled:rule.enabled,armedAt:s.armed_at,lastChecked:s.last_checked_at,lastError:s.last_error,scheduleAllowed:scheduleAllows(rule,now),reason:selection.reason,firstDelay:rule.firstDelay,nextDelay:rule.nextDelay,maxAge:rule.maxAge,messageCount:messages.length,messages:messages.map(m=>({actor:m.actor,eligible:m.eligible,createdAt:m.createdAt})),sourceAt:selection.source?.createdAt||null,jobs}});
+   }
+   return reply(await read());
+  }
   if(request.method!=='PUT')return reply({message:'Niedozwolona metoda.'},405);
   if(request.headers.get('Origin')!==new URL(request.url).origin)return reply({message:'Nieprawidlowe zrodlo.'},403);
   const raw=await request.text();if(raw.length>40000)return reply({message:'Ustawienia sa zbyt duze.'},413);

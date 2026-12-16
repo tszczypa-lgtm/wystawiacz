@@ -22,6 +22,10 @@ try{
   if(url.pathname!=='/api/autoresponder')return route.fulfill({contentType:'text/html',body:`<html><body style="background:#0d1117;color:white;padding:24px"><main id="root"></main></body></html>`});
   assert.equal(req.headers().authorization,'Bearer user');
   if(loadFailure)return route.fulfill({status:503,json:{message:'Baza autorespondera ma niepelny schemat. [ustawienia: PGRST204]'}});
+  if(url.searchParams.has('diagnose')){
+   assert.equal(req.method(),'GET');assert.equal(url.searchParams.get('thread'),'thread-1');assert.equal(url.searchParams.get('channel'),'message');
+   return route.fulfill({json:{diagnosis:{configured:true,enabled:true,channelEnabled:true,armedAt:'2026-12-15T23:06:00Z',lastChecked:'2026-12-15T23:37:00Z',lastError:null,scheduleAllowed:true,reason:'eligible',firstDelay:10,nextDelay:15,maxAge:120,messageCount:1,messages:[{actor:'buyer',eligible:true,createdAt:'2026-12-15T23:14:00Z'}],sourceAt:'2026-12-15T23:14:00Z',jobs:[]}}});
+  }
   if(req.method()==='PUT'){const b=req.postDataJSON();writes.push(b);if(b.rules){assert.equal(b.confirm,true);assert.equal(b.enabled,Object.values(b.rules).some(r=>r.enabled));settings={...settings,enabled:b.enabled,rules:parseAutoRules(b.rules)};}else{assert.deepEqual(b,{enabled:false});settings={...settings,enabled:false};}}
   return route.fulfill({json:{configured,settings,jobs:[{id:'history1',channel:'discussion',thread_id:'issue:fixture',state:'sent',due_at:'2026-12-15T10:00:00Z',reason:'acknowledgement_only'}],defaultRules:legacyAutoRules(null)}});
  });
@@ -30,6 +34,7 @@ try{
  const save=()=>page.getByRole('button',{name:'Zapisz ustawienia',exact:true});
  async function persist(){await save().click();await page.getByRole('status').filter({hasText:'Ustawienia zapisane'}).waitFor();}
  await load();assert.equal(writes.length,0);assert.equal(await page.getByRole('tooltip').count(),0);assert.equal(await first('Wiadomosci').inputValue(),'LEGACY TEXT');
+ await page.getByRole('button',{name:'Diagnostyka rozmowy',exact:true}).click();await page.getByRole('dialog').waitFor();await page.getByRole('textbox',{name:'ID lub adres rozmowy',exact:true}).fill('https://salescenter.allegro.com/message-center/messages/thread/thread-1?threadStatus=OPEN&tab=selling');await page.getByRole('button',{name:'Sprawdz rozmowe',exact:true}).click();await page.getByText('Brak zaplanowanej odpowiedzi.',{exact:true}).waitFor();assert.equal(writes.length,0,'Diagnosis does not save settings or send messages');await page.getByRole('button',{name:'Zamknij',exact:true}).click();assert.equal(await page.getByRole('dialog').count(),0);
  await first('Wiadomosci').fill('MESSAGE FIRST');await next('Wiadomosci').fill('MESSAGE NEXT');await page.getByRole('textbox',{name:'Pierwsza po (min)',exact:true}).fill('5');
  await page.getByRole('tab',{name:'Dyskusje',exact:true}).click();assert.equal(await first('Dyskusje').inputValue(),'LEGACY TEXT');await first('Dyskusje').fill('DISCUSSION FIRST');await next('Dyskusje').fill('DISCUSSION NEXT');await page.getByRole('textbox',{name:'Pierwsza po (min)',exact:true}).fill('7');await page.getByRole('button',{name:'Poza godzinami pracy',exact:true}).click();await page.getByLabel('Pon od',{exact:true}).fill('09:00');
  await page.getByRole('tab',{name:'Problemy z zakupem',exact:true}).click();await first('Problemy z zakupem').fill('PROBLEM FIRST');
