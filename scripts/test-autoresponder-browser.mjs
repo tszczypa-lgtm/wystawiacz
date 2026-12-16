@@ -32,8 +32,20 @@ try{
  async function load(){await page.goto('https://auto.test/panel/autoresponder');await page.addStyleTag({content:css.css});await page.addScriptTag({content:bundle.outputFiles[0].text});await page.waitForFunction(()=>document.querySelector('textarea')?.value==='LEGACY TEXT'||document.querySelector('textarea')?.value==='MESSAGE FIRST');}
  const first=channel=>page.getByRole('textbox',{name:`${channel}: pierwsza odpowiedz`,exact:true}),next=channel=>page.getByRole('textbox',{name:`${channel}: kolejna odpowiedz`,exact:true});
  const save=()=>page.getByRole('button',{name:'Zapisz ustawienia',exact:true});
+ async function checkReplyHelp(){
+  for(const channel of ['Wiadomosci','Dyskusje','Problemy z zakupem','Reklamacje']){
+   await page.getByRole('tab',{name:channel,exact:true}).click();
+   for(const field of ['Pierwsza odpowiedz','Kolejna odpowiedz']){
+    await page.getByRole('button',{name:`Informacja: ${field}`,exact:true}).hover();
+    const text=await page.getByRole('tooltip').innerText();assert.match(text,/Wysylamy dokladnie Twoj tekst, bez zadnych dopiskow/);assert.ok(!text.includes('Dodajemy oznaczenie'));
+    await page.mouse.move(1400,950);
+   }
+  }
+  await page.getByRole('tab',{name:'Wiadomosci',exact:true}).click();
+ }
  async function persist(){await save().click();await page.getByRole('status').filter({hasText:'Ustawienia zapisane'}).waitFor();}
  await load();assert.equal(writes.length,0);assert.equal(await page.getByRole('tooltip').count(),0);assert.equal(await first('Wiadomosci').inputValue(),'LEGACY TEXT');
+ await checkReplyHelp();
  await page.getByRole('button',{name:'Diagnostyka rozmowy',exact:true}).click();await page.getByRole('dialog').waitFor();await page.getByRole('textbox',{name:'ID lub adres rozmowy',exact:true}).fill('https://salescenter.allegro.com/message-center/messages/thread/thread-1?threadStatus=OPEN&tab=selling');await page.getByRole('button',{name:'Sprawdz rozmowe',exact:true}).click();await page.getByText('Brak zaplanowanej odpowiedzi.',{exact:true}).waitFor();assert.equal(writes.length,0,'Diagnosis does not save settings or send messages');await page.getByRole('button',{name:'Zamknij',exact:true}).click();assert.equal(await page.getByRole('dialog').count(),0);
  await first('Wiadomosci').fill('MESSAGE FIRST');await next('Wiadomosci').fill('MESSAGE NEXT');await page.getByRole('textbox',{name:'Pierwsza po (min)',exact:true}).fill('5');
  await page.getByRole('tab',{name:'Dyskusje',exact:true}).click();assert.equal(await first('Dyskusje').inputValue(),'LEGACY TEXT');await first('Dyskusje').fill('DISCUSSION FIRST');await next('Dyskusje').fill('DISCUSSION NEXT');await page.getByRole('textbox',{name:'Pierwsza po (min)',exact:true}).fill('7');await page.getByRole('button',{name:'Poza godzinami pracy',exact:true}).click();await page.getByLabel('Pon od',{exact:true}).fill('09:00');
