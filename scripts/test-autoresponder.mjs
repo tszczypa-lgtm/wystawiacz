@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const bundle=await build({entryPoints:['lib/allegro-autoresponder.ts'],bundle:true,write:false,platform:'node',format:'esm'});
-const {processAutoresponder,runAutoresponder,autoBody}=await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const {processAutoresponder,runAutoresponder,autoBody,autoReplyText}=await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const now=Date.now(),iso=ms=>new Date(ms).toISOString();
 const s={owner_id:crypto.randomUUID(),seller_id:'123',enabled:true,template:'Otrzymalismy wiadomosc.',delay_minutes:10,epoch:crypto.randomUUID(),armed_at:iso(now-3600000),lease:crypto.randomUUID(),lease_until:iso(now+120000),scan_offset:0,include_discussions:false,issue_offset:0,problem_page:null,scan_channel:0};
 const incoming=(overrides={})=>({id:'msg-1',createdAt:iso(now-700000),status:'DELIVERED',type:'MESSAGE_CENTER',author:{isInterlocutor:true},text:'PRIVATE CUSTOMER CONTENT',...overrides});
@@ -40,11 +40,13 @@ function fixture(messages=[incoming()]){
  return {db,provider,jobs,calls,setMessages(value){messages=value;},setActive(value){active=value;},changeConnection(){connectionCurrent=false;},failPost(){failPost=true;},denyClaim(){denyClaim=true;},failReceipt(){failReceipt=true;},disableAfterClaim(){disableAfterClaim=true;},posts(){return calls.filter(c=>c.remote&&c.init.method==='POST');},run(){return processAutoresponder(db,s,provider,now);}};
 }
 assert.equal(await runAutoresponder({}),false,'Global flag defaults off without DB access');
+for(const text of ['Witamy,\n\nDzi\u0119kujemy za pytanie.\nTymoGarage','  My exact text\n\n','Automatyczne potwierdzenie odbioru.\nText deliberately included by the user'])assert.equal(autoReplyText(autoBody(text)),text,'Only one program-added envelope is removed; user formatting/text stays exact');
+assert.throws(()=>autoReplyText('Unverified queue body'),/kolejce/);assert.throws(()=>autoReplyText(autoBody('')),/kolejce/);
 const normal=fixture();await normal.run();assert.equal(normal.posts().length,0,'Discovery only enqueues');assert.equal(normal.jobs.length,1);
 assert.equal(normal.jobs[0].due_at,iso(now-100000));assert.equal(normal.jobs[0].body,autoBody(s.template));
 assert.ok(!JSON.stringify(normal.jobs).includes('PRIVATE CUSTOMER CONTENT'));
 await normal.run();assert.equal(normal.posts().length,1);assert.equal(normal.jobs[0].state,'sent');await normal.run();assert.equal(normal.posts().length,1,'No repeated acknowledgements');
-assert.deepEqual(JSON.parse(normal.posts()[0].init.body),{text:autoBody(s.template)});
+assert.deepEqual(JSON.parse(normal.posts()[0].init.body),{text:s.template});
 const future=fixture([incoming({createdAt:iso(now-1000)})]);await future.run();await future.run();assert.equal(future.posts().length,0);assert.equal(future.jobs[0].due_at,iso(now+599000));
 for(const messages of [[],[incoming({createdAt:iso(now-7200000)})],[incoming({createdAt:iso(now+10000)})],[incoming({author:{isInterlocutor:false}})],[incoming({status:'VERIFYING'})],[incoming({type:'SYSTEM'})]]){
  const f=fixture(messages);await f.run();assert.equal(f.jobs.length,0);assert.equal(f.posts().length,0);

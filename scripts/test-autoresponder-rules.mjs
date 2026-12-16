@@ -26,11 +26,14 @@ assert.equal(await autoContentHash({...msg(),text:''}),null);
 function fixture(channel='message',options={}){
  let reads=0;
  const prefs=structuredClone(rules);for(const key of Object.keys(prefs))prefs[key].enabled=key===channel;
- const id=channel==='claim'?crypto.randomUUID():'thread-1',thread=channel==='claim'?`claim:${id}`:id;
+ const issue=channel==='claim'||channel==='discussion';
+ const id=issue?crypto.randomUUID():'thread-1',thread=issue?`${channel==='claim'?'claim':'issue'}:${id}`:channel==='problem'?`problem:${id}`:id;
  prefs[channel].firstText=`FIRST ${channel}`;prefs[channel].nextText=`NEXT ${channel}`;prefs[channel].firstDelay=5;prefs[channel].nextDelay=15;
+ if(options.emptyNext)prefs[channel].nextText='';
  if(options.quiet){prefs[channel].schedule.mode='selected';prefs[channel].schedule.week.forEach(d=>d.enabled=false);prefs[channel].schedule.week[0]={enabled:true,from:'22:00',to:'23:00'};}
- const s={owner_id:crypto.randomUUID(),seller_id:'123',enabled:true,template:'legacy',delay_minutes:10,epoch:crypto.randomUUID(),armed_at:iso(armed),lease:crypto.randomUUID(),lease_until:iso(Date.now()+120000),scan_offset:0,issue_offset:0,claim_offset:0,problem_page:null,scan_channel:channel==='claim'?3:0,include_discussions:channel==='claim',rules:prefs};
- const calls=[],enqueued=[],job=options.due?{id:crypto.randomUUID(),channel,thread_id:thread,source_message_id:'buyer-1',epoch:s.epoch,body:autoBody(`FIRST ${channel}`),state:'pending'}:null;
+ const s={owner_id:crypto.randomUUID(),seller_id:'123',enabled:true,template:'legacy',delay_minutes:10,epoch:crypto.randomUUID(),armed_at:iso(armed),lease:crypto.randomUUID(),lease_until:iso(Date.now()+120000),scan_offset:0,issue_offset:0,claim_offset:0,problem_page:null,scan_channel:['message','problem','discussion','claim'].indexOf(channel),include_discussions:channel!=='message',rules:prefs};
+ const expectedText=`${options.repeat&&!options.emptyNext?'NEXT':'FIRST'} ${channel}`;
+ const calls=[],enqueued=[],job=options.due?{id:crypto.randomUUID(),channel,thread_id:thread,source_message_id:'buyer-1',epoch:s.epoch,body:autoBody(expectedText),state:'pending'}:null;
  const db=async(path,init={})=>{
   const b=init.body?JSON.parse(init.body):null;
   if(path==='rpc/autoresponder_rule_context')return [{attempts:options.repeat?1:0,recent_count:options.limit?20:options.repeat?1:0,duplicate:options.duplicate===true}];
@@ -40,17 +43,23 @@ function fixture(channel='message',options={}){
   assert.ok(path.startsWith('allegro_autoresponder_jobs?'));if(init.method==='PATCH'){Object.assign(job,b);return [job];}return job?[job]:[];
  };
  const provider={sellerId:'123',call:async(path,init={})=>{
-  calls.push({path,init});if(init.method==='POST'){if(channel==='claim')assert.deepEqual(JSON.parse(init.body),{text:autoBody('FIRST claim'),type:'REGULAR',attachments:[]});return {id:'reply-1'};}
-  if(path.startsWith('/sale/issues?'))return {issues:[{id,type:'CLAIM',currentState:{status:'CLAIM_SUBMITTED',chatActive:true},chat:{lastMessage:{createdAt:iso(now-20*60000)}}}]};
-  if(path.startsWith('/messaging/threads?'))return {threads:[{id,lastMessageDateTime:iso(now-20*60000)}]};
-  if(path===`/sale/issues/${id}`)return {id,type:'CLAIM',currentState:{status:'CLAIM_SUBMITTED',chatActive:true}};
+  calls.push({path,init});if(init.method==='POST'){assert.deepEqual(JSON.parse(init.body),issue?{text:expectedText,type:'REGULAR',attachments:[]}:{text:expectedText});return {id:'reply-1'};}
+  const details={id,type:channel==='claim'?'CLAIM':'DISPUTE',currentState:{status:channel==='claim'?'CLAIM_SUBMITTED':'DISPUTE_ONGOING',chatActive:true}};
+  if(path.startsWith('/sale/issues?'))return {issues:[{...details,chat:{lastMessage:{createdAt:iso(now-20*60000)}}}]};
+  if(path.startsWith('/messaging/threads?'))return {threads:[{id,type:channel==='problem'?'POST_PURCHASE_ISSUE':'COMMON',status:'OPEN',lastMessageDateTime:iso(now-20*60000)}]};
+  if(path===`/sale/issues/${id}`)return details;
+  if(path===`/messaging/threads/${id}`)return {id,type:'POST_PURCHASE_ISSUE',status:'OPEN'};
   if(++reads===2)options.onFinal?.();
-  const m={id:'buyer-1',createdAt:iso(now-20*60000),text:'PRIVATE CUSTOMER CONTENT',author:channel==='claim'?{role:'BUYER'}:{isInterlocutor:true},status:'DELIVERED',type:'MESSAGE_CENTER'};
-  return channel==='claim'?{chat:[m]}:{messages:[m]};
+  const m={id:'buyer-1',createdAt:iso(now-20*60000),text:'PRIVATE CUSTOMER CONTENT',author:channel!=='message'?{role:'BUYER'}:{isInterlocutor:true},status:'DELIVERED',type:'MESSAGE_CENTER'};
+  return issue?{chat:[m]}:{messages:[m]};
  }};
  return {s,job,calls,enqueued,run:()=>processAutoresponder(db,s,provider,now)};
 }
-for(const channel of ['message','claim'])for(const repeat of [false,true]){const f=fixture(channel,{repeat});await f.run();assert.equal(f.enqueued[0].p_body,autoBody(`${repeat?'NEXT':'FIRST'} ${channel}`));assert.match(f.enqueued[0].p_hash,/^[0-9a-f]{64}$/);assert.ok(!JSON.stringify(f.enqueued).includes('PRIVATE CUSTOMER CONTENT'));}
+for(const channel of ['message','problem','discussion','claim'])for(const repeat of [false,true]){
+ const f=fixture(channel,{repeat});await f.run();assert.equal(f.enqueued[0].p_body,autoBody(`${repeat?'NEXT':'FIRST'} ${channel}`));assert.match(f.enqueued[0].p_hash,/^[0-9a-f]{64}$/);assert.ok(!JSON.stringify(f.enqueued).includes('PRIVATE CUSTOMER CONTENT'));
+ const sending=fixture(channel,{repeat,due:true});await sending.run();assert.equal(sending.job.state,'sent');assert.equal(sending.calls.filter(c=>c.init.method==='POST').length,1,'First/follow-up replies contain only configured text in every channel');
+ const fallback=fixture(channel,{repeat:true,emptyNext:true,due:true});await fallback.run();assert.equal(fallback.job.state,'sent','Blank follow-up uses first text without a program-added prefix');
+}
 for(const options of [{duplicate:true},{limit:true}]){const f=fixture('message',{...options,due:true});await f.run();assert.equal(f.job.state,'skipped');assert.equal(f.calls.filter(c=>c.init.method==='POST').length,0);}
 const quiet=fixture('message',{due:true,quiet:true});await quiet.run();assert.equal(quiet.job.state,'pending');assert.equal(quiet.job.reason,'outside_schedule');assert.equal(quiet.calls.filter(c=>c.init.method==='POST').length,0);
 const realNow=Date.now,baseline=realNow();let elapsed=0;

@@ -23,7 +23,7 @@ function fixture(channel,options={}){
   calls.push({path,init});const isIssue=path.startsWith('/sale/issues');
   if(channel!=='message'&&s.include_discussions)assert.equal(new Headers(init.headers).get('Accept'),beta);
   if(init.method==='POST'){
-   const b=JSON.parse(init.body);assert.deepEqual(b,channel==='discussion'?{text:autoBody(s.template),type:'REGULAR',attachments:[]}:{text:autoBody(s.template)});
+   const b=JSON.parse(init.body);assert.deepEqual(b,channel==='discussion'?{text:s.template,type:'REGULAR',attachments:[]}:{text:s.template});
    assert.equal(path,channel==='discussion'?`/sale/issues/${issueId}/message`:`/messaging/threads/${t.id}/messages`);
    if(options.timeout)throw Error('Unknown outcome');return {id:'reply-1',status:'VERIFYING'};
   }

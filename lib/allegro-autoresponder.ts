@@ -4,7 +4,13 @@ import {autoChannels,autoContentHash,defaultAutoText,legacyAutoRules,parseAutoRu
 import {salesSyncDb} from './sales-sync-store';
 import {syncAuthorization} from './sales-sync-connections';
 export const autoTemplate=defaultAutoText;
-export const autoBody=(text:string)=>`Automatyczne potwierdzenie odbioru.\n${text}`;
+// Keep the legacy queue envelope required by SQL; never send it to Allegro.
+const queueEnvelope='Automatyczne potwierdzenie odbioru.\n';
+export const autoBody=(text:string)=>queueEnvelope+text;
+export function autoReplyText(body:string){
+ if(!body.startsWith(queueEnvelope)||!body.slice(queueEnvelope.length).trim())throw new AutoError(503,'Nieprawidlowa tresc w kolejce autorespondera.');
+ return body.slice(queueEnvelope.length);
+}
 export type AutoSettings={owner_id:string;seller_id:string;enabled:boolean;template:string;delay_minutes:number;epoch:string;armed_at:string;lease:string;lease_until:string;scan_offset:number;include_discussions:boolean;issue_offset:number;claim_offset?:number;problem_page:string|null;scan_channel:number;rules?:AutoRules|null};
 type Job={id:string;thread_id:string;source_message_id:string;body:string;epoch:string;channel:AutoChannel;content_hash?:string|null};
 type ReplyContext={attempts:number;recent_count:number;duplicate:boolean};
@@ -34,6 +40,7 @@ export async function processAutoresponder(db:AutoDb,s:AutoSettings,provider:Aut
  const due=autoRows<Job>(await db(`allegro_autoresponder_jobs?${owner}&epoch=eq.${s.epoch}&seller_id=eq.${s.seller_id}&state=eq.pending&due_at=lte.${encodeURIComponent(new Date(now).toISOString())}&order=due_at,id&limit=1`));
  for(const job of due){
   if(!uuid(job.id)||!identifier(job.source_message_id)||job.epoch!==s.epoch||typeof job.body!=='string'||!job.body.trim()||job.body.length>2000||!autoChannels.includes(job.channel))throw new AutoError(503,'Nieprawidlowe zadanie autorespondera.');
+  const replyText=autoReplyText(job.body);
   const t=target(job.channel,job.thread_id),path=`allegro_autoresponder_jobs?id=eq.${job.id}&${owner}&state=eq.pending`;
   if(!await active())return;
   const rule=rules[t.channel];
@@ -59,7 +66,7 @@ export async function processAutoresponder(db:AutoDb,s:AutoSettings,provider:Aut
    // No POST has started: crossing a schedule boundary can safely defer the job.
    if(!scheduleAllows(rule,tickNow())){await db(receiptPath,json({state:'pending',due_at:new Date(tickNow()+60000).toISOString(),reason:'outside_schedule'},'PATCH'));continue;}
    if(tickNow()-Date.parse(finalMessage.createdAt)>rule.maxAge*60000){await db(receiptPath,json({state:'skipped',reason:'message_expired'},'PATCH'));continue;}
-   const result=await sendReply(provider,t,job.body);
+   const result=await sendReply(provider,t,replyText);
    if(!identifier(result.id))throw new AutoError(502,'Nie potwierdzono identyfikatora wyslanej wiadomosci.');
    await db(receiptPath,json({state:'sent',sent_message_id:result.id,reason:'acknowledgement_only',updated_at:new Date().toISOString()},'PATCH'));
   }catch{
