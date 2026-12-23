@@ -27,10 +27,12 @@ try{
  await page.getByRole('button',{name:'Zaznaczone (2)',exact:true}).click();assert.equal(await page.locator('[data-mobile-key]').count(),2);
  await page.getByRole('button',{name:'Wycofaj zaznaczone',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Zbiorcze wycofanie'});assert.equal(calls.length,0,'Opening confirmation must not prepare or execute');
  await dialog.getByRole('button',{name:'Potwierdz wycofanie zaznaczonych',exact:true}).dblclick();
- await dialog.getByRole('button',{name:'Zamknij',exact:true}).waitFor();await page.waitForFunction(()=>window.inventoryReads>=2);
- assert.equal(calls.filter(c=>c.operation==='prepare').length,2);assert.equal(calls.filter(c=>c.operation==='execute').length,2);assert.ok(calls.filter(c=>c.operation==='execute').every(c=>c.confirm===true));
+ await page.waitForFunction(()=>[...document.querySelectorAll('dialog button')].some(button=>button.textContent==='Zamknij i odswiez liste'&&!button.disabled));
+ assert.equal(await page.evaluate(()=>window.inventoryReads),1,'Keep the result dialog and selection until explicitly closed');
+ assert.equal(calls.filter(c=>c.operation==='prepare').length,1);assert.equal(calls.filter(c=>c.operation==='execute').length,1);assert.ok(calls.filter(c=>c.operation==='execute').every(c=>c.confirm===true));
+ assert.ok(await dialog.getByText('Nie uruchomiono',{exact:true}).count()>0,'Uncertain first part stops later writes');
  const oldWrites=calls.filter(c=>c.operation==='execute').length;await dialog.getByRole('button',{name:'Sprawdz wynik bez ponawiania'}).first().click();assert.equal(calls.filter(c=>c.operation==='execute').length,oldWrites);assert.equal(calls.at(-1).operation,'status');
- await dialog.getByRole('button',{name:'Zamknij',exact:true}).click();await page.getByRole('searchbox').fill('radio');await page.getByRole('checkbox').check();
+ await dialog.getByRole('button',{name:'Zamknij i odswiez liste',exact:true}).click();await page.waitForFunction(()=>window.inventoryReads>=2);await page.getByRole('searchbox').fill('radio');await page.getByRole('checkbox').check();
  await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:false});dispatchEvent(new Event('offline'));});await page.getByText(/Brak internetu. Wycofywanie jest zablokowane/).waitFor();assert.equal(await page.getByRole('button',{name:'Wycofaj zaznaczone',exact:true}).isDisabled(),true);
  const before=calls.length;await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:true});dispatchEvent(new Event('online'));});assert.equal(calls.length,before,'Reconnect does not replay a write');
  await page.getByRole('button',{name:'Dodaj na telefon'}).click();await page.getByText(/iPhone: Udostepnij/).waitFor();assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
