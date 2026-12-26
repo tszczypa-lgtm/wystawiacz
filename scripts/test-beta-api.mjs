@@ -219,10 +219,16 @@ try {
   assert.match(sentInstructions(sessionRequest),/zamiast prosic o ich wklejenie/);
   remembered.context.memory.sessionExamples=Array.from({length:9},(_,i)=>({ordinal:i+1}));user++;
   assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env)).status,400);
-  const photoInput={comment:"Sterownik silnika",context:{labelNumbers:[{number:"0 261 201 110",kind:"supplier"}]}};
-  customProposal={...proposal(),partNumber:"0 261 201 110",evidence:[{field:"partNumber",source:"web",detail:"Pelny numer 0 261 201 110",url:"https://example.com/part"}]};
+  const photoInput={comment:"Modul nadwozia",context:{labelNumbers:[{number:"98 019 166 80",kind:"unknown"}]}};
+  customProposal={...proposal(),partNumber:"9801916680",evidence:[{field:"partNumber",source:"web",detail:"OEM 9801916680 - modul nadwozia",url:"https://example.com/part"}]};
   user++;const researched=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(photoInput)),env)).json();
-  assert.equal(researched.proposal.partNumber,"0 261 201 110","A visible OCR candidate may be selected after cited web confirmation");
+  assert.equal(researched.proposal.partNumber,"98 019 166 80","A visible OEM candidate is selected by main analysis without losing its original formatting");
+  assert.deepEqual(researched.verifiedLabelNumber,{number:'98 019 166 80',sourceUrl:'https://example.com/part'});
+  for(const detail of ['Supplier 9801916680','OEM 9801916680999','OEM 1111111111']){
+    user++;customProposal.evidence=[{field:'partNumber',source:'web',detail,url:'https://example.com/part'}];
+    const unproven=await(await handleBetaApi(request('/suggest','POST',JSON.stringify(photoInput)),env)).json();
+    assert.equal(unproven.proposal.partNumber,null);assert.equal(unproven.verifiedLabelNumber,undefined,'Generic web evidence cannot promote an arbitrary OEM');
+  }
   customProposal.evidence=[{field:"partNumber",source:"current",detail:"Domysl",url:null}];
   user++;const unverifiedPhoto=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(photoInput)),env)).json();
   assert.equal(unverifiedPhoto.proposal.partNumber,null,"An unknown OCR candidate cannot be promoted without a confirmed source");

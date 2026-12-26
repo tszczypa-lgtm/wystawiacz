@@ -406,6 +406,7 @@
           if(selected.number!==null&&(!Number.isInteger(selected.index)||candidates[selected.index]?.number!==selected.number||candidates[selected.index]?.legibility!=='clear'||selected.verifiedOEM!==true||selected.needsReview||selected.method!=='ai-oem-v2'||!selected.sourceUrl))throw Error('Niepotwierdzony wybor OEM.');
         }catch(error){
           if(error.name==='AbortError'||signal.aborted)throw error;
+          product.betaNumberSelectionIssue=diagnosticText(error.message);
           selected=null;
         }
         if(!unchanged())throw Error('Dane lub zdjecia zmienily sie podczas wyboru numeru. Pola pozostaly bez zmian.');
@@ -413,7 +414,7 @@
       }
       if(selected?.verifiedOEM&&selected.number){product.betaNumberNeedsOEMReview=false;return {number:selected.number,replaceAuto,partName:selected.partName,numbers:[{number:selected.number,kind:'oem'}],warning:[...data.warnings,`OEM: ${selected.reason} Zrodlo: ${selected.sourceUrl}`].join(' '),review};}
       product.betaNumberNeedsOEMReview=true;schedule();
-      return {number:'',numbers:[],warning:[...data.warnings,'Nie potwierdzono numeru OE/OEM producenta auta. Nie wpisano numeru zlacza, typu modulu ani numeru seryjnego zamiast OEM.',...(replaceAuto?['Poprzedni automatyczny numer wymaga sprawdzenia; nie skasowano go ani nie uzyto jako potwierdzonego OEM.']:[])].join(' '),review};
+      return {number:'',replaceAuto,numbers:candidates.filter(item=>item.legibility==='clear').map(item=>({number:item.number,kind:item.kind})),warning:[...data.warnings,'Osobny wybor OEM nie dal wyniku. Przekazano czytelne numery do analizy aukcji i sprawdzenia zrodel.',...(product.betaNumberSelectionIssue?[`Wybor OEM: ${product.betaNumberSelectionIssue}`]:[]),...(replaceAuto?['Poprzedni automatyczny numer wymaga sprawdzenia; nie skasowano go ani nie uzyto jako potwierdzonego OEM.']:[])].join(' '),review};
     }
     if(!data.numbers.length)return {number:numberBefore,numbers:[],warning:`Sprawdzono ${available.length} zdjec; nie odczytano numeru. AI korzystalo z komentarza i wpisanych danych. `+data.warnings.join(" ")};
     if(!numberBefore&&clear.length===data.numbers.length)return {number:"",numbers:clear.map(item=>({number:item.number,kind:item.kind})),warning:data.warnings.join(" "),review};
@@ -427,7 +428,8 @@
     }
     values.evidence=[...(next.proposal.evidence||[]),...(first.proposal.evidence||[]).filter(item=>retained.has(item.field))];
     values.warnings=[...new Set([...(first.proposal.warnings||[]),...(next.proposal.warnings||[])])];
-    return {...next,proposal:values,sources:[...new Set([...(first.sources||[]),...(next.sources||[])])]};
+    const verifiedLabelNumber=[next.verifiedLabelNumber,first.verifiedLabelNumber].find(value=>value?.number===values.partNumber);
+    return {...next,proposal:values,verifiedLabelNumber,sources:[...new Set([...(first.sources||[]),...(next.sources||[])])]};
   }
   function waitAI(milliseconds) {
     const signal=controller.signal;
@@ -553,6 +555,32 @@
     product.betaAIResult="AI: w kolejce.";
     if(!options.defer){renderProducts();schedule();void pumpBackgroundAI();}
   }
+  async function acceptResearchedNumber(product,job,data,label,payload) {
+    const proof=data.verifiedLabelNumber;
+    if(label.number||!proof?.number||proof.number!==data.proposal.partNumber||!label.numbers?.some(item=>item.number===proof.number)||!data.sources?.includes(proof.sourceUrl))return label;
+    const candidates=window.LabelOCR.selectionCandidates(product.betaLabelOCR||{}),index=candidates.findIndex(item=>item.number===proof.number&&item.legibility==='clear');
+    if(index<0)return label;
+    if(activeProductId===job.id)saveActiveProductDraft();
+    const unchanged=(product.enteredPartNumber||'')===(job.baseline.enteredPartNumber||'')&&(product.betaComment||'')===(job.baseline.betaComment||'')&&JSON.stringify(product.photoNames||[])===JSON.stringify(job.baseline.photoNames||[])&&job.photos.every(photo=>state.localPhotosByName.get(photo.name)?.file===photo.file);
+    if(!unchanged||product.allegroOfferId||product.ovokoResult?.done||product.ovokoNativeStarted)return label;
+    product.betaNumberChoice={...proof,index,verifiedOEM:true,needsReview:false,method:'ai-oem-v2',reason:'OEM potwierdzony podczas analizy aukcji.',partName:data.proposal.partName,selectionKey:'oem-v2:'+JSON.stringify(candidates),selectedAt:new Date().toISOString()};
+    product.betaNumberNeedsOEMReview=false;delete product.betaNumberSelectionIssue;
+    if(job.fill&&(!job.baseline.enteredPartNumber||label.replaceAuto)&&!(activeProductId===job.id&&document.activeElement===partNumber)){
+      product.enteredPartNumber=proof.number;product.betaAIApplied={...product.betaAIApplied,number:proof.number};
+      job.baseline.enteredPartNumber=proof.number;job.ocrNumber=proof.number;
+      if(activeProductId===job.id)partNumber.value=proof.number;
+      if(!(activeProductId===job.id&&document.activeElement===titleInput)){
+        const title=data.proposal.title||[data.proposal.partName,proof.number].filter(Boolean).join(' ');
+        if(title&&title.length<=75&&title!==proof.number){
+          const result=window.BackgroundAI.safeApply(product,job.baseline,{title:job.uppercase?title.toUpperCase():title});
+          if(result.appliedKeys.includes('title')){job.baseline.title=product.title;job.ocrTitle=product.title;if(activeProductId===job.id)titleInput.value=product.title;}
+        }
+      }
+      renderProducts();schedule();await save();
+    }
+    payload.context.current.partNumber=proof.number;payload.context.current.title=product.title;
+    return {...label,number:proof.number,numbers:[{number:proof.number,kind:'oem'}],warning:`OEM potwierdzony w analizie aukcji. Zrodlo: ${proof.sourceUrl}`};
+  }
   async function runBackgroundAI(job) {
     const product=state.products.find(item=>item.id===job.id);
     if(!product)return;
@@ -613,12 +641,14 @@
     const reviewPayload={...payload,review:true};
     const resumeReview=product.betaAIJob?.review===true&&product.betaAIJob.expires>Date.now()&&product.betaAIJob.inputKey===JSON.stringify(reviewPayload);
     let data=await analyzeJob(product,resumeReview?reviewPayload:payload);
+    label=await acceptResearchedNumber(product,job,data,label,payload);
     const unresolved=(!data.proposal.title&&!data.proposal.partName)||(payload.useWeb&&label.numbers?.length&&!data.proposal.partNumber&&!label.number&&!job.baseline.enteredPartNumber);
     if(unresolved&&(label.number||label.numbers?.length||job.baseline.betaComment?.trim())&&data.model!==fieldReviewModel&&!resumeReview&&!product.betaAIReviewUsed){
       product.betaAIReviewUsed=true;schedule();
       try{data=mergeAnalysis(data,await analyzeJob(product,reviewPayload));}
       catch(error){if(error.name==="AbortError"||product.betaAIJob?.review)throw error;data.proposal.warnings=[...(data.proposal.warnings||[]),"Mocniejsza analiza niedostepna; zachowano wynik pierwszej."];}
     }
+    label=await acceptResearchedNumber(product,job,data,label,payload);
     const phrase=data.proposal.title||data.proposal.partName;
     const manualCategory=job.baseline.categorySelection?.mode==="manual";
     if(phrase && job.connected && (!job.baseline.categoryId || !manualCategory)){

@@ -36,6 +36,7 @@ const server=createServer(async(req,res)=>{
     if(path.endsWith('/status'))return res.end(JSON.stringify({aiEnabled:true,publishing:true}));
     if(path.endsWith('/suggest')){
       if(failSuggest){res.statusCode=502;return res.end(JSON.stringify({message:'AI nie zwrocilo kompletnych danych.'}));}
+      if(reportMode&&body.context.labelNumbers.some(item=>item.number==='98 019 166 80'))return res.end(JSON.stringify({model:'fixture',sources:['https://example.com/oem'],verifiedLabelNumber:{number:'98 019 166 80',sourceUrl:'https://example.com/oem'},proposal:{title:'Modul nadwozia 98 019 166 80',partName:'Modul nadwozia',partNumber:'98 019 166 80',description:null,pricePLN:null,parameters:[],evidence:[{field:'partNumber',source:'web',detail:'OEM 9801916680',url:'https://example.com/oem'}],warnings:[],questions:[]}}));
       const reply={model:'fixture',proposal:{title:body.comment?.includes('Druga')?'MODUL DRUGI':'POMPA TEST',partNumber:null,description:null,pricePLN:null,parameters:[],evidence:[],warnings:[],questions:[]}};
       if(holdSuggestions){heldSuggestions.push(()=>res.end(JSON.stringify(reply)));return;}
       return res.end(JSON.stringify(reply));
@@ -242,6 +243,16 @@ try {
   await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
   assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'','No random fallback when selector and suggest both fail');
   assert.equal(localJobs.size,beforeFallback,'Retry reuses OCR instead of sending photos again');
+  const passedNumbers=calls.filter(call=>call.path.endsWith('/suggest')).at(-1).body.context.labelNumbers.map(item=>item.number);
+  assert.ok(passedNumbers.includes('98 019 166 80'),'Selector failure does not discard the correct OCR candidate before main research');
+  failSuggest=false;
+  await page.locator('#betaSuggest').click();await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
+  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'98 019 166 80','Main analysis saves the verified OEM even when the separate selector is unavailable');
+  assert.equal(await page.evaluate(()=>state.products[0].betaNumberNeedsOEMReview),false,'Confirmed main-analysis result clears the stale no-OEM warning');
+  assert.equal(await page.evaluate(()=>state.products[0].betaNumberChoice.sourceUrl),'https://example.com/oem');
+  assert.equal(await page.evaluate(()=>state.products[0].title),'Modul nadwozia 98 019 166 80');
+  assert.equal(localJobs.size,beforeFallback,'Main-research recovery uses saved OCR, no new photos');
+  failSuggest=true;
   failSelection=false;
   await page.evaluate(()=>{
     const product=state.products[0],number='0-1801095-5';
