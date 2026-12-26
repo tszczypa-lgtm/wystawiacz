@@ -24,6 +24,7 @@
     } finally { URL.revokeObjectURL(url); }
   }
   const compact = value => String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const nonPartMarking=value=>/^(?:dane|data|example|placeholder)_\d+$/i.test(value)||/^(?:PBT|PA6|PA66|PP|ABS)[ +_-]*(?:GF|TD)\d{1,2}$/i.test(value)||/^\d{1,3}\s*V(?:DC|AC)?$/i.test(value);
   function reviewPriority(data) {
     if(data.tier==="review"||data.model==="gpt-4.1")return 0;
     if(data.numbers.some(item=>item.legibility!=="clear"))return 3;
@@ -74,7 +75,7 @@
     return ranked[0]?.item||null;
   }
   function selectionCandidates(data){
-    const candidates=(data.numbers||[]).filter(item=>!/^[A-HJ-NPR-Z0-9]{17}$/i.test(compact(item.number))&&!item.evidence?.every(value=>value.kind==='serial'))
+    const candidates=(data.numbers||[]).filter(item=>!nonPartMarking(item.number)&&!/^[A-HJ-NPR-Z0-9]{17}$/i.test(compact(item.number))&&!item.evidence?.every(value=>value.kind==='serial'))
       .slice(0,64).map(item=>({number:item.number,kind:['oem','supplier'].includes(item.kind)?item.kind:'unknown',legibility:item.legibility==='clear'?'clear':'uncertain',lines:[...new Set((item.evidence||[]).map(value=>value.line).filter(Boolean))].slice(0,4)}));
     // Recover an omitted whole numeric line only when separate photos agree.
     // It still needs the same independent OEM/source check, not a pattern autofill.
@@ -92,6 +93,7 @@
     for(const read of reads){
       for(const warning of read.data.warnings||[])warnings.push(`${read.name}: ${warning}`);
       for(const item of read.data.numbers||[]){
+        if(nonPartMarking(item.number))continue;
         const key=compact(item.number);
         if(!key)continue;
         if(!numbers.has(key))numbers.set(key,[]);

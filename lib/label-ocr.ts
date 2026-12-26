@@ -48,6 +48,7 @@ export function labelResult(data: any) {
   for (const item of result.numbers) {
     if (!item || typeof item.number !== "string" || !/^[A-Za-z0-9][A-Za-z0-9 ./_-]{2,79}$/.test(item.number) || !/\d/.test(item.number) || !["oem", "supplier", "unknown"].includes(item.kind) || !["clear", "uncertain"].includes(item.legibility)) throw Error("schema");
     const key=compact(item.number);
+    if(/^(?:dane|data|example|placeholder)_\d+$/i.test(item.number)||/^(?:PBT|PA6|PA66|PP|ABS)[ +_-]*(?:GF|TD)\d{1,2}$/i.test(item.number)||/^\d{1,3}\s*V(?:DC|AC)?$/i.test(item.number)){warnings.push("Pominieto placeholder lub oznaczenie materialu/napiecia, nie numer czesci.");continue;}
     if (/^[A-HJ-NPR-Z0-9]{17}$/i.test(key)) continue;
     if (!Number.isInteger(item.lineIndex) || !result.lines[item.lineIndex] || !visible(result.lines[item.lineIndex]).includes(visible(item.number)) || /[A-Z]\d{6,}\s+[A-Z]\s*[\d ]{6,}/i.test(item.number)) { warnings.push("Pominieto odczyt bez potwierdzenia w wierszu etykiety lub sklejajacy kilka oznaczen.");continue; }
     const previous=found.get(key);

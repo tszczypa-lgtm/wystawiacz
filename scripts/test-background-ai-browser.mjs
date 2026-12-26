@@ -181,6 +181,19 @@ try {
   await batchPage.locator('#betaSuggest').click();await waitCalls(17);
   assert.equal(calls[16].body.job,'transport-ticket','Transient retry reuses paid job without duplication');
   release(result('GATEWAY OEM',null));await batchPage.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
+  await batchPage.evaluate(()=>{
+    const now=Date.now;Date.now=()=>now()+120000;
+    const base=getFormProduct('budget-a');state.products=['budget-a','budget-b'].map((id,index)=>({...base,id,title:'Czesc '+(index+1),enteredPartNumber:'',photoNames:[],betaComment:'Budget fixture '+index}));
+    selectedProductIds.clear();for(const product of state.products)selectedProductIds.add(product.id);editProduct('budget-a');
+  });
+  await batchPage.locator('#betaSuggestSelected').click();await waitCalls(18);
+  release({pending:true,job:'budget-ticket',retryAfter:3});await waitCalls(19);
+  const noBudget=held.shift();noBudget.statusCode=429;noBudget.end(JSON.stringify({message:'OpenAI: brak srodkow API.',errorCode:'credit_balance_exhausted',terminal:true,stopQueue:true,providerState:'failed',model:'fixture',responseId:'resp_budget'}));
+  await batchPage.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
+  assert.equal(calls.length,19,'No next paid job starts after exhausted credit balance');
+  assert.equal(await batchPage.evaluate(()=>state.products[0].betaAIJob),undefined,'Terminal failed background ticket is discarded');
+  assert.match(await batchPage.evaluate(()=>state.products[1].betaAIResult),/wstrzymano kolejke/);
+  assert.equal(await batchPage.evaluate(()=>state.products[0].betaAIError.code),'credit_balance_exhausted');
   await batchContext.close();
   assert.deepEqual(errors, []);
   console.log("Background AI: single + selected queues, ready-item skipping, no duplicate jobs, stable snapshots, pending reuse, navigation/publishing other items, safe autofill, OCR, quiet details, stale-input guard, cancellation and unload warning passed. No live AI/portal calls.");

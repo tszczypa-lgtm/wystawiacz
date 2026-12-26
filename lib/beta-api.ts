@@ -6,16 +6,18 @@ import { numberCandidates, numberSelectionRequest, numberSelectionResult } from 
 export type BetaEnv = AccountEnv & { BETA_ENABLED?: string; LISTING_TOOLS_ENABLED?: string; BETA_AI_ENABLED?: string; BETA_AI_MODEL?:string; BETA_AI_REVIEW_MODEL?:string; BETA_OCR_MODEL?:string; BETA_OCR_REVIEW_MODEL?:string; OPENAI_API_KEY?: string };
 const limits = new Map<string, number[]>();
 async function providerFailure(response: Response, stage: string) {
-  const knownCodes = new Set(["invalid_api_key", "insufficient_permissions", "model_not_found", "insufficient_quota", "billing_hard_limit_reached", "billing_not_active", "rate_limit_exceeded", "invalid_json_schema", "unsupported_parameter", "unsupported_value"]);
+  const budgetCodes=["insufficient_quota","billing_hard_limit_reached","billing_not_active","credit_balance_exhausted","organization_spend_limit_exceeded","organization_usage_limit_exceeded","api_key_spend_limit_exceeded"];
+  const knownCodes = new Set([...budgetCodes,"invalid_api_key", "insufficient_permissions", "model_not_found", "rate_limit_exceeded", "slow_down", "invalid_json_schema", "unsupported_parameter", "unsupported_value","server_error","server_is_overloaded","invalid_prompt","context_length_exceeded"]);
   let code = "provider_error";
   try {
     const raw = await boundedBody(response, 16384);
     const data = JSON.parse(new TextDecoder().decode(raw));
     if (knownCodes.has(data?.error?.code)) code = data.error.code;
     else if (knownCodes.has(data?.error?.type)) code = data.error.type;
+    else if(typeof data?.error?.message==='string'&&/you have no credits remaining|credit balance.*exhausted/i.test(data.error.message))code='credit_balance_exhausted';
   } catch { /* Never expose raw provider responses or echoed credentials. */ }
   let message: string;
-  if (["insufficient_quota", "billing_hard_limit_reached", "billing_not_active"].includes(code)) message = "OpenAI: brak dostepnego budzetu API. Sprawdz rozliczenia i limit wydatkow projektu OpenAI.";
+  if (budgetCodes.includes(code)) message = "OpenAI: brak srodkow lub dostepnego budzetu API. Uzupelnij srodki albo sprawdz limit w OpenAI Settings > Billing. Kolejka AI zostala wstrzymana; odczyty zdjec sa zachowane.";
   else if (response.status === 401 || code === "invalid_api_key") message = "OpenAI odrzucilo klucz API. Sprawdz sekret OPENAI_API_KEY w Cloudflare i czy klucz jest aktywny.";
   else if (code === "model_not_found") message = "OpenAI: model nie istnieje lub projekt nie ma do niego dostepu. Sprawdz dostep projektu do modelu.";
   else if (response.status === 403 || code === "insufficient_permissions") message = "OpenAI: brak uprawnien. Sprawdz uprawnienia klucza i projektu do tej operacji.";
@@ -26,7 +28,8 @@ async function providerFailure(response: Response, stage: string) {
   const rawId = response.headers.get("x-request-id") || "";
   const requestId = /^[a-zA-Z0-9_-]{1,160}$/.test(rawId) ? rawId : undefined;
   console.warn("beta_ai_provider_error", { stage, providerStatus: response.status, code, requestId });
-  return { message: `${message} [${stage}; HTTP ${response.status}; ${code}${requestId ? `; ${requestId}` : ""}] Dane aukcji i nagranie pozostaly bez zmian.`, errorCode: code, providerStatus: response.status, ...(requestId ? { requestId } : {}) };
+  const stopQueue=budgetCodes.includes(code)||["invalid_api_key","insufficient_permissions","model_not_found","invalid_json_schema","unsupported_parameter","unsupported_value"].includes(code);
+  return { message: `${message} [${stage}; HTTP ${response.status}; ${code}${requestId ? `; ${requestId}` : ""}] Dane aukcji i nagranie pozostaly bez zmian.`, errorCode: code, providerStatus: response.status, stopQueue, ...(requestId ? { requestId } : {}) };
 }
 async function boundedBody(request: Pick<Request, "headers" | "body">, limit: number) {
   if (Number(request.headers.get("Content-Length")) > limit) throw new Error("size");

@@ -60,6 +60,10 @@
   const backgroundQueue = [];
   let backgroundJob = null, backgroundPumping = false, photoAhead = null;
   const queuedAI = id => backgroundJob?.id === id || backgroundQueue.some(job => job.id === id);
+  function pauseAIQueue(message){
+    for(const waiting of backgroundQueue){const item=state.products.find(value=>value.id===waiting.id);if(item){item.betaAIResult='AI: wstrzymano kolejke - sprawdz budzet lub dostep API.';item.betaAIDetail=message;}}
+    backgroundQueue.length=0;photoAhead?.controller.abort();schedule();
+  }
   const statusDetails = document.createElement("p"); statusDetails.id = "betaStatusDetails"; statusDetails.setAttribute("role", "status"); intelligence.after(statusDetails);
   const categoryLoads = new Set();
   function trackCategoryLoad(original) { return function (...args) {
@@ -72,7 +76,7 @@
   const current = () => state.products.find(product => product.id === activeProductId);
   const diagnosticText = value => String(value || '').replace(/Bearer\s+\S+/gi,'Bearer [ukryto]').replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization)\s*[=:]\s*)[^\s,;]+/gi,'$1[ukryto]').slice(0,4000);
   function recordAIError(product,error) {
-    product.betaAIError={time:new Date().toISOString(),message:diagnosticText(error.message||'Nieznany blad AI.'),http:Number(error.http)||null,code:diagnosticText(error.code),endpoint:diagnosticText(error.endpoint),requestId:diagnosticText(error.requestId),cancelled:error.name==='AbortError'};
+    product.betaAIError={time:new Date().toISOString(),message:diagnosticText(error.message||'Nieznany blad AI.'),http:Number(error.http)||null,code:diagnosticText(error.code),endpoint:diagnosticText(error.endpoint),requestId:diagnosticText(error.requestId),providerState:diagnosticText(error.providerState),model:diagnosticText(error.model),responseId:diagnosticText(error.responseId),cancelled:error.name==='AbortError'};
     product.betaAIDetail=product.betaAIError.message;
     document.dispatchEvent(new Event('wystawiacz-ai-diagnostics'));
   }
@@ -223,7 +227,7 @@
     let data;
     try { data=await response.json(); }
     catch { const error=new Error(`Serwer nie zwrocil poprawnej odpowiedzi JSON (HTTP ${response.status}).`);error.http=response.status;error.endpoint=path;throw error; }
-    if (!response.ok) {const error=new Error(data.message || `Blad AI (HTTP ${response.status}).`);error.http=response.status;error.code=data.errorCode||data.code;error.endpoint=path;error.requestId=response.headers.get('x-request-id')||data.requestId;throw error;}
+    if (!response.ok) {const error=new Error(data.message || `Blad AI (HTTP ${response.status}).`);error.http=response.status;error.code=data.errorCode||data.code;error.endpoint=path;error.requestId=response.headers.get('x-request-id')||data.requestId;error.terminal=data.terminal===true;error.stopQueue=data.stopQueue===true;error.providerState=data.providerState;error.model=data.model;error.responseId=data.responseId;throw error;}
     return data;
   }
   const labelCache = new WeakMap();
@@ -406,6 +410,7 @@
           if(selected.number!==null&&(!Number.isInteger(selected.index)||candidates[selected.index]?.number!==selected.number||candidates[selected.index]?.legibility!=='clear'||selected.verifiedOEM!==true||selected.needsReview||selected.method!=='ai-oem-v2'||!selected.sourceUrl))throw Error('Niepotwierdzony wybor OEM.');
         }catch(error){
           if(error.name==='AbortError'||signal.aborted)throw error;
+          if(error.stopQueue)throw error;
           product.betaNumberSelectionIssue=diagnosticText(error.message);
           selected=null;
         }
@@ -417,6 +422,7 @@
       return {number:'',replaceAuto,numbers:candidates.filter(item=>item.legibility==='clear').map(item=>({number:item.number,kind:item.kind})),warning:[...data.warnings,'Osobny wybor OEM nie dal wyniku. Przekazano czytelne numery do analizy aukcji i sprawdzenia zrodel.',...(product.betaNumberSelectionIssue?[`Wybor OEM: ${product.betaNumberSelectionIssue}`]:[]),...(replaceAuto?['Poprzedni automatyczny numer wymaga sprawdzenia; nie skasowano go ani nie uzyto jako potwierdzonego OEM.']:[])].join(' '),review};
     }
     if(!data.numbers.length)return {number:numberBefore,numbers:[],warning:`Sprawdzono ${available.length} zdjec; nie odczytano numeru. AI korzystalo z komentarza i wpisanych danych. `+data.warnings.join(" ")};
+    if(!numberBefore&&!selectionRows.length)return {number:'',numbers:[],warning:'Odczytane napisy nie sa kandydatami na numer czesci. Zachowano oryginalne wiersze etykiety do sprawdzenia.',review};
     if(!numberBefore&&clear.length===data.numbers.length)return {number:"",numbers:clear.map(item=>({number:item.number,kind:item.kind})),warning:data.warnings.join(" "),review};
     review();product.betaAIResult="AI: niepewne numery pozostawiono do sprawdzenia; uzupelniam pozostale dane.";
     return {number:numberBefore,numbers:numberBefore?[]:clear.map(item=>({number:item.number,kind:item.kind})),warning:"Niepewnych numerow nie wpisano automatycznie. Pozostale dane uzupelniono z komentarza i potwierdzonych zrodel.",review};
@@ -459,7 +465,8 @@
     return data;
     } catch(error) {
       // Terminal results cannot improve by polling the same completed response.
-      if(['invalid_ai_result','invalid_job'].includes(error.code)){delete product.betaAIJob;schedule();}
+      if(error.terminal||['invalid_ai_result','invalid_job'].includes(error.code)){delete product.betaAIJob;schedule();}
+      if(error.stopQueue)pauseAIQueue(error.message);
       throw error;
     }
   }
@@ -718,6 +725,10 @@
           if(product){
             recordAIError(product,error);
             product.betaAIResult=error.name==='AbortError'?'AI: przerwano oczekiwanie.':'AI: blad - otworz Szczegoly AI.';
+            if(error.stopQueue){
+              product.betaAIResult='AI: wstrzymano - sprawdz dostep lub budzet API.';
+              pauseAIQueue(product.betaAIDetail);
+            }
             if(error.name!=='AbortError'&&backgroundJob.ocrNumber&&product.enteredPartNumber===backgroundJob.ocrNumber){
               product.betaAIResult=backgroundJob.ocrTitle?'AI: OEM i tytul zapisane; blad dalszej analizy.':'AI: OEM zapisany; blad dalszej analizy.';
               product.betaAIDetail+=` Numer z etykiety ${backgroundJob.ocrNumber} zostal zapisany i nie zostal cofniety. Blad dotyczy dalszej analizy aukcji.`;
