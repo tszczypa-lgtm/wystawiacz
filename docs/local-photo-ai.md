@@ -55,6 +55,20 @@ zwracana przez model (`clear` lub `uncertain`), tak jak w chmurowym OCR.
 poprawnego odczytu OEM ani zgodnosci z autem. Lokalny model nie ma narzedzi
 wyszukiwania, dostepu do plikow ani uprawnien publikacji.
 
+Gdy OCR nie sklasyfikuje glownego numeru jako OEM, Wystawiacz wybiera go
+niezaleznie od tworzenia opisu. Jeden kandydat jest wybierany bez dodatkowego
+zapytania. Dla kilku oznaczen /select-number wysyla tylko tekst kandydatow
+i wierszy do modelu BETA_OCR_MODEL (domyslnie gpt-4.1-mini), bez zdjec,
+internetu, narzedzi ani zapisu odpowiedzi u dostawcy. To dodatkowe, krotkie
+platne zapytanie tekstowe; obrazy lokalnego OCR nie trafiaja do OpenAI.
+Model moze zwrocic tylko indeks istniejacego kandydata. Nie poprawiamy cyfr.
+Przy niedostepnosci selektora dziala ujawniony wybor regulowy, rozrozniajacy
+typowe numery katalogowe od dat, HW/SW i nazw modulow. Nie oznacza to
+potwierdzenia katalogowego. Metoda, powod i potrzeba sprawdzenia sa w raporcie.
+Reczny numer nie jest nadpisywany; tryb samych propozycji pozostaje zachowany.
+Wybor jest zapamietywany dla tej samej listy OCR, a jego numer zapisywany
+przed analiza tytulu i opisu. Blad suggest 502 nie cofa zapisanego numeru.
+
 Lokalny OCR najpierw sprawdza kazde zdjecie jeden raz. Gdy cala aukcja nie
 ma zadnego odczytanego numeru, wybiera najwyzej jedna fotografie z wierszami
 zawierajacymi cyfry lub wykrytym kodem i probuje obrotow 180, 90 i 270 stopni.

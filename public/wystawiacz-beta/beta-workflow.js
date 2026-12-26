@@ -85,6 +85,7 @@
       ...(!(ocr.numbers||[]).length?['Brak numerow w zapisanym wyniku OCR.']:[]),
       ...(ocr.photos||[]).slice(0,40).flatMap(photo=>[`Zdjecie: ${photo.photoName}`,...(photo.lines||[]).slice(0,12)]),
       ...(ocr.warnings||[]).slice(0,8),
+      ...(product.betaNumberChoice?[`Wybrany numer: ${product.betaNumberChoice.number} | ${product.betaNumberChoice.method} | ${product.betaNumberChoice.reason}`]:[]),
     ].map(diagnosticText).join('\n'):'';
     return {auction:product?`${state.products.indexOf(product)+1}. ${product.title||'Bez tytulu'}`:'Nie wybrano aukcji',photoRead,status:diagnosticText(product?.betaAIResult||el('betaStatus').textContent||'Brak analizy AI.'),detail:diagnosticText(product?.betaAIDetail||statusDetails.textContent),error:error?{...error,message:diagnosticText(error.message),code:diagnosticText(error.code),endpoint:diagnosticText(error.endpoint),requestId:diagnosticText(error.requestId)}:null,warnings:(product?.betaAIProposal?.warnings||[]).filter(value=>typeof value==='string').slice(0,20).map(diagnosticText)};
   }
@@ -213,11 +214,11 @@
     } catch { recording = false; stopTracks(); sync(); status("Brak dostepu do mikrofonu. Zezwol w przegladarce albo wpisz komentarz.", true); }
   };
   el("betaDownloadAudio").onclick = () => { const blob = recordings.get(activeProductId); if (!blob) return; const url = URL.createObjectURL(blob), link = document.createElement("a"); link.href = url; link.download = `beta-komentarz-${activeProductId}.${blob.type.includes("mp4") ? "mp4" : blob.type.includes("ogg") ? "ogg" : "webm"}`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); };
-  async function ai(path, body, type) {
+  async function ai(path, body, type, signal = controller.signal) {
     if (!el("betaConsent").checked) throw new Error("Najpierw zaznacz zgode na wyslanie wybranego komentarza do AI.");
     const token = await window.getWystawiaczToken();
     let response;
-    try { response = await fetch(`/api/beta/${path}`, { method: "POST", signal: controller.signal, headers: { Authorization: `Bearer ${token}`, ...(type ? { "Content-Type": type } : {}) }, body }); }
+    try { response = await fetch(`/api/beta/${path}`, { method: "POST", signal, headers: { Authorization: `Bearer ${token}`, ...(type ? { "Content-Type": type } : {}) }, body }); }
     catch(error){error.endpoint=path;throw error;}
     let data;
     try { data=await response.json(); }
@@ -395,6 +396,25 @@
       if(product.betaOEMNumbers.length>1)review();
       return {number:primary.number,numbers:clear.map(item=>({number:item.number,kind:item.kind})),warning:[...data.warnings,...(product.betaOEMNumbers.length>1?[`Odczytano kilka OEM: ${product.betaOEMNumbers.join(", ")}. Glowny numer: ${primary.number}.`]:[])].join(" ")};
     }
+    if(!numberBefore&&data.numbers.length){
+      const candidates=window.LabelOCR.selectionCandidates(data),selectionKey=JSON.stringify(candidates);
+      let selected=product.betaNumberChoice?.selectionKey===selectionKey?product.betaNumberChoice:null;
+      if(selected&&!candidates.some(candidate=>candidate.number===selected.number))selected=null;
+      if(candidates.length&&!selected){
+        product.betaAIDetail='OCR zakonczony. Automatyczny wybor glownego numeru z etykiety...';
+        if(visible())status(product.betaAIDetail);
+        try{
+          selected=candidates.length===1?{index:0,number:candidates[0].number,method:'single',reason:'Jedyny odczytany numer na etykiecie.',needsReview:candidates[0].kind!=='oem'||candidates[0].legibility!=='clear'}:await ai('select-number',JSON.stringify({candidates}),'application/json',AbortSignal.any([signal,AbortSignal.timeout(10000)]));
+          if(!Number.isInteger(selected.index)||candidates[selected.index]?.number!==selected.number)throw Error('Nieprawidlowy wybor numeru.');
+        }catch(error){
+          if(error.name==='AbortError'||signal.aborted)throw error;
+          selected=window.LabelOCR.chooseFallback(candidates);
+        }
+        if(!unchanged())throw Error('Dane lub zdjecia zmienily sie podczas wyboru numeru. Pola pozostaly bez zmian.');
+        if(selected){product.betaNumberChoice={...selected,selectionKey,selectedAt:new Date().toISOString()};schedule();}
+      }
+      if(selected)return {number:selected.number,numbers:clear.map(item=>({number:item.number,kind:item.kind})),warning:[...data.warnings,`Wybor numeru (${selected.method}): ${selected.reason}${selected.needsReview?' Sprawdz wybrany numer przed wystawieniem.':''}`].join(' '),review};
+    }
     if(!data.numbers.length)return {number:numberBefore,numbers:[],warning:`Sprawdzono ${available.length} zdjec; nie odczytano numeru. AI korzystalo z komentarza i wpisanych danych. `+data.warnings.join(" ")};
     if(!numberBefore&&clear.length===data.numbers.length)return {number:"",numbers:clear.map(item=>({number:item.number,kind:item.kind})),warning:data.warnings.join(" "),review};
     review();product.betaAIResult="AI: niepewne numery pozostawiono do sprawdzenia; uzupelniam pozostale dane.";
@@ -555,7 +575,7 @@
     product.betaAIResult='AI: tytul i opis...';
     product.betaAIDetail='OCR zakonczony. Analiza numeru, tytulu i opisu...';
     if(activeProductId===job.id)status(product.betaAIDetail);
-    // A clear photo number is independent of the later enrichment request.
+    // The selected photo number is independent of the later enrichment request.
     // Update its baseline too, so our own fill is not mistaken for a manual edit.
     if(job.fill&&label.number&&!job.baseline.enteredPartNumber){
       if(activeProductId===job.id)saveActiveProductDraft();
@@ -643,7 +663,17 @@
       while(backgroundQueue.length){
         backgroundJob=backgroundQueue.shift();controller=new AbortController();sync();
         try{await runBackgroundAI(backgroundJob);}
-        catch(error){const product=state.products.find(item=>item.id===backgroundJob.id);if(product){recordAIError(product,error);product.betaAIResult=error.name==="AbortError"?"AI: przerwano oczekiwanie.":"AI: blad - otworz Szczegoly AI.";} }
+        catch(error){
+          const product=state.products.find(item=>item.id===backgroundJob.id);
+          if(product){
+            recordAIError(product,error);
+            product.betaAIResult=error.name==='AbortError'?'AI: przerwano oczekiwanie.':'AI: blad - otworz Szczegoly AI.';
+            if(error.name!=='AbortError'&&backgroundJob.ocrNumber&&product.enteredPartNumber===backgroundJob.ocrNumber){
+              product.betaAIResult='AI: numer zapisany; blad tytulu/opisu.';
+              product.betaAIDetail+=` Numer z etykiety ${backgroundJob.ocrNumber} zostal zapisany i nie zostal cofniety. Blad dotyczy dalszej analizy aukcji.`;
+            }
+          }
+        }
         finally{
           if(photoAhead?.job===backgroundJob){photoAhead.controller.abort();await photoAhead.promise;photoAhead=null;}
           backgroundJob=null;controller=null;renderProducts();schedule();await save();await window.BetaShared?.save();

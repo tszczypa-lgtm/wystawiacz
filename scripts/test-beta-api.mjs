@@ -48,6 +48,11 @@ globalThis.fetch = async (input, options = {}) => {
   if (url.pathname.endsWith("/transcriptions")) return Response.json({ text: "Pompa ABS, numer 1234567, cena 200 zl." });
   if(options.method==="POST"){
     const inputBody = JSON.parse(options.body);
+    if(inputBody.text?.format?.name==='main_part_number'){
+      assert.equal(inputBody.store,false);assert.equal(inputBody.tools,undefined);assert.equal(inputBody.model,'gpt-4.1-mini');
+      assert.equal(typeof inputBody.input,'string');assert.equal(inputBody.input.includes('data:image/'),false,'Number selection sends text only');
+      return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({index:0,reason:'Numer glowny z etykiety',needsReview:true})}]}]});
+    }
     if (inputBody.text?.format?.name === "part_label") {
       assert.equal(inputBody.store, false); assert.equal(inputBody.input[0].content[1].detail, "high");
       assert.equal(inputBody.tools, undefined, "OCR only reads the label, never web instructions");
@@ -234,6 +239,11 @@ try {
   entitled=false; assert.equal((await handleBetaApi(releasedRequest("/ocr", "POST", JSON.stringify({image})),releasedEnv)).status,403);
   entitled=true; assert.equal((await handleBetaApi(releasedRequest("/ocr", "POST", JSON.stringify({image})),releasedEnv)).status,200);
   admin=true;
+  const candidates=[{number:'98 019 166 80',kind:'unknown',legibility:'clear',lines:['98 019 166 80']}];
+  user++;const chosen=await(await handleBetaApi(request('/select-number','POST',JSON.stringify({candidates})),env)).json();
+  assert.equal(chosen.number,'98 019 166 80','Independent selection returns an exact OCR candidate');
+  user++;assert.equal((await handleBetaApi(request('/select-number','POST',JSON.stringify({candidates}),false),env)).status,403);
+  user++;assert.equal((await handleBetaApi(request('/select-number','POST',JSON.stringify({candidates:[] })),env)).status,400);
   assert.ok(calls.every(call => call.url.hostname === "api.openai.com"), "AI has no Allegro or workspace mutation capability");
   console.log("Beta API: admin-only access, kill switches, CSRF, size/rate limits, schema validation, audio and no listing mutations passed. Provider calls mocked.");
 } finally { globalThis.fetch = originalFetch; }

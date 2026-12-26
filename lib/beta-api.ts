@@ -1,6 +1,7 @@
 import { accountContext, accountAccess, type AccountEnv } from "./account-api";
 import { betaSuggest } from "./beta-ai";
 import { labelImage, labelRequest, labelResult } from "./label-ocr";
+import { numberCandidates, numberSelectionRequest, numberSelectionResult } from './part-number-selection';
 
 export type BetaEnv = AccountEnv & { BETA_ENABLED?: string; LISTING_TOOLS_ENABLED?: string; BETA_AI_ENABLED?: string; BETA_AI_MODEL?:string; BETA_AI_REVIEW_MODEL?:string; BETA_OCR_MODEL?:string; BETA_OCR_REVIEW_MODEL?:string; OPENAI_API_KEY?: string };
 const limits = new Map<string, number[]>();
@@ -48,17 +49,24 @@ export async function handleBetaApi(request: Request, env: BetaEnv) {
     const access = accountAccess(context.account, env.BILLING_ENFORCED === "true", context.isAdmin);
     const enabled = env.BETA_AI_ENABLED === "true" && Boolean(env.OPENAI_API_KEY);
     if (path === "/status" && request.method === "GET") return reply({ allowed: true, owner: context.user.id, aiEnabled: enabled && (!released || access.allowed), publishing: released && access.allowed, model: env.BETA_AI_MODEL||"gpt-6.2-sol", reviewModel:env.BETA_AI_REVIEW_MODEL||"gpt-6.2-astra", ocrModel: env.BETA_OCR_MODEL||"gpt-4.1-mini", ocrReviewModel:env.BETA_OCR_REVIEW_MODEL||"gpt-4.1" });
-    if (!["/suggest", "/transcribe", "/ocr"].includes(path)) return reply({ message: "Nieznana operacja bety." }, 404);
+    if (!["/suggest", "/transcribe", "/ocr", "/select-number"].includes(path)) return reply({ message: "Nieznana operacja bety." }, 404);
     if (request.method !== "POST") return reply({ message: "Nieprawidlowa metoda." }, 405);
     if (request.headers.get("Origin") !== url.origin || (env.APP_ORIGIN && env.APP_ORIGIN !== url.origin)) return reply({ message: "Nieprawidlowe zrodlo." }, 403);
     if (released && !access.allowed) return reply({ message: access.reason }, 403);
     if (!enabled) return reply({ message: "AI bety nie jest wlaczone. Administrator musi ustawic BETA_AI_ENABLED=true i serwerowy OPENAI_API_KEY. Zdjecia i nagrania mozna przygotowywac bez AI." }, 503);
     if(path==="/suggest"&&!request.headers.get("Content-Type")?.startsWith("application/json"))return reply({message:"Wyslij komentarz i kontekst jako JSON."},400);
     const suggestInput=path==="/suggest"?JSON.parse(new TextDecoder().decode(await boundedBody(request,262144))):undefined;
-    const polling=Boolean(suggestInput?.job),ocr=path==="/ocr",limitKey=context.user.id+(polling?":poll":ocr?":ocr":""),now = Date.now(), recent = (limits.get(limitKey) || []).filter(time => now - time < 60000);
-    if (recent.length >= (polling?30:ocr?60:6)) return reply({ message: polling?"Poczekaj przed kolejnym odczytem AI.":ocr?"Limit 60 odczytow zdjec na minute. Poczekaj chwile.":"Limit 6 zadan AI na minute. Poczekaj chwile." }, 429);
+    const polling=Boolean(suggestInput?.job),ocr=path==="/ocr",selection=path==='/select-number',limitKey=context.user.id+(polling?":poll":ocr?":ocr":selection?':number':""),now = Date.now(), recent = (limits.get(limitKey) || []).filter(time => now - time < 60000);
+    if (recent.length >= (polling?30:ocr?60:selection?30:6)) return reply({ message: polling?"Poczekaj przed kolejnym odczytem AI.":ocr?"Limit 60 odczytow zdjec na minute. Poczekaj chwile.":selection?'Limit 30 wyborow numeru na minute.':"Limit 6 zadan AI na minute. Poczekaj chwile." }, 429);
     if (limits.size > 100) limits.delete(limits.keys().next().value!);
     limits.set(limitKey, [...recent, now]);
+    if(selection){
+      if(!request.headers.get('Content-Type')?.startsWith('application/json'))return reply({message:'Wymagany JSON.'},400);
+      const candidates=numberCandidates(JSON.parse(new TextDecoder().decode(await boundedBody(request,65536))));
+      const response=await fetch('https://api.openai.com/v1/responses',{method:'POST',redirect:'manual',headers:{Authorization:`Bearer ${env.OPENAI_API_KEY}`,'Content-Type':'application/json'},body:JSON.stringify(numberSelectionRequest(candidates,env.BETA_OCR_MODEL||'gpt-4.1-mini')),signal:AbortSignal.timeout(20000)});
+      if(!response.ok)return reply(await providerFailure(response,'wybor numeru'),response.status===429?429:502);
+      return reply(numberSelectionResult(JSON.parse(new TextDecoder().decode(await boundedBody(response,16384))),candidates));
+    }
     if (path === "/ocr") {
       if (!request.headers.get("Content-Type")?.startsWith("application/json")) return reply({ message: "Wyslij jedno zdjecie jako JSON." }, 400);
       const raw=JSON.parse(new TextDecoder().decode(await boundedBody(request, 4 * 1024 * 1024 + 128)));
