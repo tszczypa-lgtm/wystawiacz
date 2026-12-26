@@ -3,12 +3,13 @@ import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {pathToFileURL} from 'node:url';
 const root=new URL('../public/',import.meta.url),calls=[],errors=[];
+let textOnline=true;
 const result={catalogVerified:false,provider:'local-trial',proposal:{title:'Sterownik silnika 169102698R',partName:'Sterownik silnika',partNumber:'169102698R',description:'Dodatkowe oznaczenie Bosch: 0261 S16 707',additionalNumbers:['0261 S16 707'],pricePLN:null,conditionNotes:null,side:null,location:null,vehicleId:null,categoryId:null,parameters:[],evidence:[],warnings:['PROBA bez katalogu'],questions:[]}};
 const server=createServer(async(req,res)=>{
  const path=new URL(req.url,'http://fixture').pathname;let body='';for await(const chunk of req)body+=chunk;
  if(path.startsWith('/api/')){
   calls.push({path,method:req.method,body:body?JSON.parse(body):null});res.setHeader('Content-Type','application/json');
-  if(path==='/api/local-photo-ai/draft/status')return res.end(JSON.stringify({enabled:true,online:true}));
+  if(path==='/api/local-photo-ai/draft/status')return res.end(JSON.stringify({enabled:true,online:textOnline}));
   if(path==='/api/local-photo-ai/draft/job')return res.end(JSON.stringify(req.method==='GET'?{state:'done',result}:{}));
   if(path==='/api/local-photo-ai/status')return res.end(JSON.stringify({parallel:{ready:true,parallelism:1}}));
   if(path.endsWith('/status'))return res.end(JSON.stringify({aiEnabled:false,publishing:false,connected:false}));
@@ -35,7 +36,33 @@ try{
  assert.equal(calls.some(call=>/\/(suggest|ocr|select-number)$/.test(call.path)),false,'No OpenAI routes even when AI is disabled');
  await page.getByRole('button',{name:'Zastosuj po sprawdzeniu',exact:true}).click();
  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'169102698R');assert.equal(await page.evaluate(()=>state.products[0].price),'900','Manual price protected');
+ await page.getByRole('button',{name:'Zamknij bez zmian',exact:true}).click();
+ await page.locator('#localPhotoProvider').selectOption('local-full');
+ assert.equal(await page.locator('#betaConsent').isVisible(),false);
+ assert.equal(await page.locator('#betaUseWeb').isVisible(),false);
+ assert.equal(await page.locator('#betaTranscribe').isVisible(),false);
+ await page.evaluate(()=>document.getElementById('betaAIDialog').close());
+ await page.evaluate(()=>{
+  const original=state.products[0];state.products=[1,2].map(n=>({...getFormProduct('normal-'+n),id:'normal-'+n,title:'Czesc '+n,enteredPartNumber:'',price:'900',betaComment:'Sterownik',photoNames:original.photoNames,betaLabelOCR:original.betaLabelOCR}));
+  editProduct('normal-1');document.getElementById('betaConsent').checked=false;document.getElementById('betaFillEmpty').checked=true;
+ });
+ await page.locator('#betaSuggest').click();
+ await page.waitForFunction(()=>state.products[0].enteredPartNumber==='169102698R'&&/uzupelniono/.test(state.products[0].betaAIResult));
+ await page.waitForFunction(()=>document.getElementById('betaCancelAI').disabled);
+ assert.equal(await page.evaluate(()=>state.products[0].price),'900');
+ assert.equal(await page.locator('#localDraftTrialResult').count(),0,'Normal local flow needs no extra preview dialog');
+ await page.evaluate(()=>{selectedProductIds.clear();selectedProductIds.add('normal-2');BetaWorkflow.refresh();});
+ await page.locator('#betaSuggestSelected').click();
+ await page.waitForFunction(()=>state.products[1].enteredPartNumber==='169102698R'&&/uzupelniono/.test(state.products[1].betaAIResult));
+ await page.waitForFunction(()=>document.getElementById('betaCancelAI').disabled);
+ assert.equal(calls.some(call=>/\/(suggest|ocr|select-number|transcribe)$/.test(call.path)),false,'Normal and batch local routes never call OpenAI');
+ textOnline=false;
+ await page.evaluate(()=>{state.products[0].enteredPartNumber='';state.products[0].title='Czesc 1';editProduct('normal-1');});
+ const beforeOffline=calls.filter(call=>call.path.endsWith('/draft/job')&&call.method==='POST').length;
+ await page.locator('#betaSuggest').click();
+ await page.waitForFunction(()=>/wstrzymano/.test(state.products[0].betaAIResult));
+ assert.equal(calls.filter(call=>call.path.endsWith('/draft/job')&&call.method==='POST').length,beforeOffline,'Offline fails before inference, without cloud fallback');
  assert.equal(calls.some(call=>/publish|reservation/.test(call.path)),false);
  assert.deepEqual(errors,[]);
- console.log('Local full trial browser: disabled cloud AI works, cached OCR reused, complete preview, explicit application, manual protection, text-only payload, no OpenAI/publication passed.');
+ console.log('Local browser: trial preview, normal button and selected queue with cloud disabled, manual protection, cached OCR, text-only payload, offline fail-closed, no OpenAI/publication passed.');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

@@ -1,6 +1,7 @@
 (function () {
   const storage = () => window.BetaStorage;
-  function selected() { return storage().getItem('photo-ai-provider') === 'local' ? 'local' : 'cloud'; }
+  function fullSelected() { return storage().getItem('photo-ai-provider') === 'local-full'; }
+  function selected() { return fullSelected() || storage().getItem('photo-ai-provider') === 'local' ? 'local' : 'cloud'; }
   function consentKey(provider = selected()) { return provider === 'local' ? 'local-photo-ai-consent' : 'label-ocr-all-consent'; }
   function consentMessage(provider = selected()) {
     return provider === 'local' ? 'Wyslac zdjecia tej aukcji przez serwer Wystawiacza do Twojego komputera AI? Kopie sa tymczasowo przechowywane w prywatnej kolejce do 20 minut (usuwanie przez zadanie serwera). Bez wysylania zdjec do OpenAI.' : 'AI sprawdzi zdjecia tej aukcji przez platne API OpenAI. Inne aukcje i oryginaly pozostana bez zmian. Zezwolic?';
@@ -54,12 +55,12 @@
   function mount(container) {
     const label = document.createElement('label'), select = document.createElement('select'), link = document.createElement('a');
     select.id = 'localPhotoProvider'; select.setAttribute('aria-label', 'Odczyt zdjec');
-    for (const [value, text] of [['cloud','Zdjecia: OpenAI'],['local','Zdjecia: moj komputer']]) { const option = document.createElement('option'); option.value = value; option.textContent = text; select.append(option); }
-    select.value = selected(); select.onchange = () => storage().setItem('photo-ai-provider', select.value);
+    for (const [value, text] of [['local-full','AI: moj komputer (zdjecia i opisy)'],['cloud','AI: OpenAI'],['local','Zdjecia lokalnie, opisy OpenAI']]) { const option = document.createElement('option'); option.value = value; option.textContent = text; select.append(option); }
+    select.value = fullSelected() ? 'local-full' : selected(); select.onchange = () => {if(window.BetaWorkflow?.canChangeAIProvider?.()===false){select.value=fullSelected()?'local-full':selected();return;}storage().setItem('photo-ai-provider',select.value);window.BetaWorkflow?.refresh();};
     label.append(select); link.href = '/panel/local-ai'; link.target = '_blank'; link.rel = 'noopener'; link.textContent = 'Polacz komputer AI';
-    link.title = 'Dotyczy tylko odczytu zdjec. Opisy i wyszukiwanie nadal korzystaja z dotychczasowego AI.';
+    link.title = 'Polaczenie modeli zdjec i opisow. W trybie lokalnym nie uzywamy OpenAI.';
     container.append(label, link);
     const trial=document.createElement('button');trial.id='localDraftTrialButton';trial.type='button';trial.textContent='Pelna propozycja lokalna (proba)';trial.onclick=()=>void window.BetaWorkflow?.localTrial();container.append(trial);
   }
-  window.LocalPhotoAI = { selected, consentKey, consentMessage, read, mount, concurrency, mapPhotos };
+  window.LocalPhotoAI = { selected, fullSelected, consentKey, consentMessage, read, mount, concurrency, mapPhotos };
 })();

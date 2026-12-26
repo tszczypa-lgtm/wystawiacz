@@ -40,11 +40,14 @@ Nie obiecuj tej samej jakosci lub wiedzy co usluga OpenAI.
    w srodowisku tego procesu. Token LM Studio nie jest wysylany na internet.
    Programy lacza sie WYCHODZACO HTTPS z Wystawiaczem. CORS, Serve on Local
    Network i przekierowania routera pozostaja OFF.
-8. W Wystawiaczu wybierz JEDNA aukcje i w Opcjach AI kliknij
-   "Pelna propozycja lokalna (proba)". Sprawdzane sa wszystkie jej zdjecia;
-   poprawne odczyty sa wykorzystywane ponownie. Nie wywolujemy OpenAI.
-   Okno wyniku pokazuje wszystkie pola. Bez klikniecia "Zastosuj po sprawdzeniu"
-   aukcja nie zostaje zmieniona. Publikacja nigdy nie jest automatyczna.
+8. W Wystawiaczu w Opcjach AI wybierz raz "AI: moj komputer (zdjecia i opisy)".
+   Potem uzywaj zwyklego "Wypelnij AI" oraz "Wypelnij AI zaznaczone".
+   Sprawdzane sa wszystkie przypisane zdjecia; poprawne odczyty sa uzywane
+   ponownie. Nie wywolujemy OpenAI, nawet gdy komputer jest offline.
+   Zaznaczenie "Wypelniaj puste pola" dziala jak dotychczas i chroni reczne
+   wartosci. Bez tego zaznaczenia wynik czeka w Opcjach AI.
+   Internet i transkrypcja nagran sa w tym trybie wylaczone.
+   Publikacja nigdy nie jest automatyczna. Zacznij od JEDNEJ aukcji.
 9. Zmierz 20 etykiet: zgodnosc wszystkich znakow OEM, rozdzielenie dostawcy,
    poprawna nazwa, brak wymyslonej ceny/stanu/zastosowania, czas. Nie wlaczaj
    masowego uzupelniania na podstawie jednej udanej proby.

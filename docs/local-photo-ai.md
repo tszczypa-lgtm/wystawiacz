@@ -1,5 +1,18 @@
 # Wlasny komputer AI przez internet
 
+## Zwykle Wypelnij AI bez OpenAI
+
+W Opcjach AI wybierz `AI: moj komputer (zdjecia i opisy)`. Zwykly przycisk
+oraz kolejka zaznaczonych aukcji korzystaja wtedy z lokalnego OCR i modelu
+tekstowego. Checkbox wypelniania pustych pol i ochrona recznych wartosci
+pozostaja bez zmian. Brak internetu/katalogu i transkrypcji nagran.
+Nie ma platnego fallbacku, selektora OEM ani ponownej analizy przez OpenAI.
+Niedostepny lub niewlaczony model tekstowy zatrzymuje kolejke przed OCR.
+Wybor silnika jest zapisany lokalnie dla konta; zmiana jest blokowana
+podczas pracy kolejki. Stary wybor samego OCR lokalnego pozostaje osobny.
+Wymagana jest ta sama konfiguracja i zgoda urzadzenia z migracji 036,
+ale normalna praca nie wymaga osobnego okna proby ani importu plikow.
+
 ## Pelna lokalna propozycja - opcjonalna proba
 
 Migracja `036_local_listing_trial.sql` dodaje osobne prywatne tabele i RPC
