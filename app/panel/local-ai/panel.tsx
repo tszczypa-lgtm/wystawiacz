@@ -15,18 +15,29 @@ async function api(path: string, method = 'GET', body?: unknown) {
 }
 export function LocalAIPanel() {
   const changing = useRef(false);
+  const instructionField = useRef<HTMLTextAreaElement>(null);
   const button = 'rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-bold hover:bg-white/10 disabled:opacity-40';
   const [device, setDevice] = useState<Device | null>(null), [token, setToken] = useState(''), [message, setMessage] = useState(''), [busy, setBusy] = useState(false);
   const [parallel, setParallel] = useState({ready:false,parallelism:1});
+  const [instruction, setInstruction] = useState(''), [copyStatus, setCopyStatus] = useState('');
   async function refresh() { try { const result = await api('status'); setDevice(result.device || null); setParallel(result.parallel || {ready:false,parallelism:1}); setMessage(''); } catch (error) { setMessage((error as Error).message); } }
   useEffect(() => {
     let active = true;
+    const instructionsAbort = new AbortController();
+    void fetch('/KOMPUTER-AI-DWIE-KARTY.md', { credentials:'omit', cache:'no-store', signal:instructionsAbort.signal })
+      .then(async response => { if(!response.ok)throw Error();const text=await response.text();if(!text.startsWith('# Komputer AI v3:')||text.length>20000)throw Error();if(active)setInstruction(text); })
+      .catch(() => { if(active)setCopyStatus('Nie wczytano instrukcji. Odswiez strone lub pobierz plik ponizej.'); });
     void api('status').then(result => { if (active) {setDevice(result.device || null);setParallel(result.parallel || {ready:false,parallelism:1});} }).catch(error => { if (active) setMessage(error.message); });
     const { data } = createSupabaseBrowserClient().auth.onAuthStateChange(event => {
       if (event === 'SIGNED_OUT') { setToken(''); setDevice(null); setParallel({ready:false,parallelism:1}); }
     });
-    return () => { active = false; data.subscription.unsubscribe(); };
+    return () => { active = false; instructionsAbort.abort(); data.subscription.unsubscribe(); };
   }, []);
+  async function copyInstruction(){
+    if(!instruction)return;
+    try{await navigator.clipboard.writeText(instruction);setCopyStatus('Skopiowano instrukcje. Wklej ja do GPT na drugim komputerze.');}
+    catch{instructionField.current?.focus();instructionField.current?.select();setCopyStatus('Zaznaczono cala instrukcje. Nacisnij Ctrl+C.');}
+  }
   async function change(method: 'POST' | 'DELETE') {
     if (changing.current) return;
     if (!confirm(method === 'POST' ? 'Utworzyc klucz tylko do odczytu zdjec? Poprzedni komputer i jego zadania zostana odlaczone.' : 'Odlaczyc komputer AI i anulowac jego zadania? Sesje i oryginalne zdjecia zostaja bez zmian.')) return;
@@ -50,8 +61,13 @@ export function LocalAIPanel() {
     <p>Odczyt zdjec przez internet. Bez dostepu do ofert, rezerwacji i sesji.</p>
     <p role="status">{message || (device ? `${device.online ? 'Online' : 'Offline'} · ${device.model || 'Model jeszcze niepolaczony'}` : 'Brak polaczonego komputera.')}</p>
     <div className="flex flex-wrap gap-3"><button className={button} disabled={busy} onClick={() => void refresh()}>Odswiez</button><button className={button} disabled={busy} onClick={() => void change('POST')}>Utworz klucz komputera</button><button className={button} disabled={busy || !device} onClick={() => void change('DELETE')}>Odlacz komputer</button></div>
-    <div className="flex flex-wrap items-center gap-3"><label>Wykonawcy <select className={button} value={parallel.parallelism} disabled={busy || !device || !parallel.ready} onChange={event=>void changeParallelism(Number(event.target.value))}><option value={1}>1 - dotychczasowy tryb</option><option value={2}>2 - osobny model na kazdej karcie</option></select></label><a className="text-orange-400 underline" href="/KOMPUTER-AI-DWIE-KARTY.md" download>Instrukcja dla drugiego komputera / GPT</a></div>
+    <div className="flex flex-wrap items-center gap-3"><label>Wykonawcy <select className={button} value={parallel.parallelism} disabled={busy || !device || !parallel.ready} onChange={event=>void changeParallelism(Number(event.target.value))}><option value={1}>1 - dotychczasowy tryb</option><option value={2}>2 - osobny model na kazdej karcie</option></select></label></div>
     {!parallel.ready && <p className="text-sm text-white/60">Dwie karty wymagaja migracji 035_local_photo_parallel.sql. Dotychczasowy tryb dziala bez niej.</p>}
+    <section className="space-y-3 rounded-xl border border-white/15 p-4" aria-labelledby="dualGpuInstructions"><h2 id="dualGpuInstructions" className="font-bold">Instrukcja na drugi komputer / dla GPT</h2>
+      <div className="flex flex-wrap items-center gap-3"><button className={button} disabled={!instruction} onClick={()=>void copyInstruction()}>Kopiuj dla GPT</button><a className="text-orange-400 underline" href="/KOMPUTER-AI-DWIE-KARTY.md" download>Pobierz instrukcje</a></div>
+      <textarea ref={instructionField} aria-label="Instrukcja konfiguracji dwoch kart dla GPT" readOnly rows={8} value={instruction || 'Wczytywanie instrukcji...'} className="w-full rounded-lg border border-white/15 bg-black/20 p-3 font-mono text-sm" />
+      <p className="text-sm text-white/60" role="status">{copyStatus || 'Mozesz tez zaznaczyc i skopiowac tekst. Instrukcja nie zawiera Twojego klucza ani danych sesji.'}</p>
+    </section>
     {token && <div className="space-y-3 rounded-xl border border-orange-500 p-4"><p>Klucz jest dostepny tylko teraz. Pliku nie publikuj ani nie wysylaj na czat.</p><div className="flex flex-wrap gap-3"><button className={button} onClick={download}>Pobierz komputer-ai.json</button><button className={button} onClick={() => setToken('')}>Ukryj klucz</button></div></div>}
     <ol className="list-inside list-decimal space-y-3"><li>Na komputerze z GTX 1070 uruchom model VL i serwer LM Studio pod 127.0.0.1:1234. Serve on Local Network i CORS pozostaja wylaczone.</li>
       <li>Pobierz <a className="text-orange-400 underline" href="/local-photo-worker.mjs?v=two-lanes-3" download>program komputera AI v3</a>, <a className="text-orange-400 underline" href="/URUCHOM-KOMPUTER-AI.cmd" download>skrot uruchamiania</a> oraz konfiguracje powyzej do jednego folderu. Przy aktualizacji zachowaj obecny komputer-ai.json, nie tworz nowego klucza.</li>
