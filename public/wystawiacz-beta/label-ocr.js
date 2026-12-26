@@ -77,21 +77,6 @@
     return (data.numbers||[]).filter(item=>!/^[A-HJ-NPR-Z0-9]{17}$/i.test(compact(item.number))&&!item.evidence?.every(value=>value.kind==='serial'))
       .slice(0,64).map(item=>({number:item.number,kind:['oem','supplier'].includes(item.kind)?item.kind:'unknown',legibility:item.legibility==='clear'?'clear':'uncertain',lines:[...new Set((item.evidence||[]).map(value=>value.line).filter(Boolean))].slice(0,4)}));
   }
-  function chooseFallback(candidates){
-    const ranked=candidates.map((item,index)=>{
-      const value=compact(item.number),digits=value.replace(/\D/g,'');
-      let score=(item.kind==='oem'?200:item.kind==='supplier'?20:0)+(item.legibility==='clear'?30:0);
-      if(digits.length>=7)score+=20;
-      if(/^\d{10}$/.test(value))score+=30;
-      if(/^[A-Z]\d{10}$/.test(value))score+=25;
-      if(digits.length<4||/[A-Z]{4,}/.test(value))score-=100;
-      if(/\b(?:HW|SW|SERIAL|S\/N|REV|RELAIS|BCP)\b/i.test(item.number)||/^\d{2} \d{2} \d{2} \d{4,}$/.test(item.number))score-=70;
-      return {index,score};
-    }).sort((a,b)=>b.score-a.score||a.index-b.index);
-    if(!ranked.length)return null;
-    const index=ranked[0].index;
-    return {index,number:candidates[index].number,method:'rules',needsReview:true,reason:'Automatyczny wybor regulowy z odczytanych oznaczen; osobna analiza AI byla niedostepna. To nie jest potwierdzenie katalogowe.'};
-  }
   function combine(reads) {
     const numbers=new Map(),warnings=[];
     for(const read of reads){
@@ -142,5 +127,5 @@
     }
     const close = document.createElement("button"); close.type = "button"; close.textContent = "Zamknij odczyt"; close.onclick = () => { container.hidden = true; }; container.append(close);
   }
-  window.LabelOCR = { imageData, show, combine, fingerprint, reviewPriority, chooseOEM, selectionCandidates, chooseFallback };
+  window.LabelOCR = { imageData, show, combine, fingerprint, reviewPriority, chooseOEM, selectionCandidates };
 })();

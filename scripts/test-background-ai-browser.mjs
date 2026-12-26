@@ -8,6 +8,11 @@ const server = createServer(async (req, res) => {
   if (path.startsWith("/api/")) {
     seen.push([req.method,path]);
     res.setHeader("Content-Type", "application/json");
+    if(path==='/api/beta/select-number'){
+      let raw='';for await(const chunk of req)raw+=chunk;
+      const {candidates}=JSON.parse(raw);
+      return res.end(JSON.stringify({index:0,number:candidates[0].number,method:'ai-oem-v2',verifiedOEM:true,needsReview:false,sourceUrl:'https://example.com/oem',partName:null,reason:'Fixture verified OEM'}));
+    }
     if (path === "/api/beta/suggest" || path === "/api/beta/ocr") {
       let raw = ""; for await (const chunk of req) raw += chunk;
       calls.push({ path, body: JSON.parse(raw) }); held.push(res); return;
@@ -157,6 +162,25 @@ try {
   const failed=held.shift();failed.statusCode=503;failed.end(JSON.stringify({message:'Fixture enrichment unavailable'}));
   await batchPage.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
   assert.equal(await batchPage.locator('#partNumber').inputValue(),'5Q0907530AJ','OCR number remains saved when later AI enrichment fails');
+  await batchPage.evaluate(()=>{const now=Date.now;Date.now=()=>now()+120000;document.querySelector('#betaComment').value='Retry fixture';document.querySelector('#betaComment').dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#titleInput').blur();});
+  await batchPage.locator('#betaSuggest').click();await waitCalls(13);
+  release({pending:true,job:'invalid-result-ticket',retryAfter:3});await waitCalls(14);
+  const invalidResult=held.shift();invalidResult.statusCode=502;invalidResult.end(JSON.stringify({message:'Invalid AI structure [schema]',errorCode:'invalid_ai_result',validationStage:'schema'}));
+  await batchPage.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
+  assert.equal(await batchPage.evaluate(()=>state.products[0].betaAIJob),undefined,'Terminal validation failure clears the unusable response ticket');
+  assert.equal(await batchPage.evaluate(()=>state.products[0].betaAIError.code),'invalid_ai_result');
+  await batchPage.locator('#betaOpenAIDiagnostics').click();
+  assert.match(await batchPage.locator('#betaAIDiagnosticReport').inputValue(),/Odrzucono wynik analizy, nie odczyt zdjec/);
+  await batchPage.evaluate(()=>document.querySelector('#betaAIDiagnosticsDialog').close());
+  await batchPage.locator('#betaSuggest').click();await waitCalls(15);
+  assert.equal(calls[14].body.job,undefined,'Explicit retry starts fresh instead of polling a permanently invalid result');
+  release({pending:true,job:'transport-ticket',retryAfter:3});await waitCalls(16);
+  const transport=held.shift();transport.statusCode=503;transport.end(JSON.stringify({message:'Temporary transport failure',errorCode:'provider_error'}));
+  await batchPage.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
+  assert.equal(await batchPage.evaluate(()=>state.products[0].betaAIJob.job),'transport-ticket','Transient errors retain the running ticket');
+  await batchPage.locator('#betaSuggest').click();await waitCalls(17);
+  assert.equal(calls[16].body.job,'transport-ticket','Transient retry reuses paid job without duplication');
+  release(result('GATEWAY OEM',null));await batchPage.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
   await batchContext.close();
   assert.deepEqual(errors, []);
   console.log("Background AI: single + selected queues, ready-item skipping, no duplicate jobs, stable snapshots, pending reuse, navigation/publishing other items, safe autofill, OCR, quiet details, stale-input guard, cancellation and unload warning passed. No live AI/portal calls.");

@@ -19,7 +19,8 @@ const server=createServer(async(req,res)=>{
     if(path.endsWith('/select-number')){
       if(failSelection){res.statusCode=502;return res.end(JSON.stringify({message:'selection unavailable'}));}
       const index=Math.max(0,body.candidates.findIndex(item=>item.number==='98 019 166 80'));
-      return res.end(JSON.stringify({index,number:body.candidates[index].number,method:'ai',reason:'Glowny numer z etykiety',needsReview:true}));
+      if(body.candidates[index].legibility!=='clear')return res.end(JSON.stringify({index:null,number:null,method:'ai-oem-v2',reason:'Niepewny odczyt',needsReview:true,verifiedOEM:false}));
+      return res.end(JSON.stringify({index,number:body.candidates[index].number,method:'ai-oem-v2',reason:'OEM ze zrodla',needsReview:false,verifiedOEM:true,sourceUrl:'https://example.com/catalog',partName:reportMode?'Modul nadwozia':null}));
     }
     if(path==='/api/local-photo-ai/job') {
       if(req.method==='DELETE')return res.end(JSON.stringify({cancelled:true}));
@@ -101,7 +102,7 @@ try {
   await page.waitForFunction(()=>state.products[0].betaLabelOCR?.complete===true);
   await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
   assert.equal(calls.some(call=>call.path.endsWith('/ocr')),false,'No cloud re-review of local uncertain result');
-  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'1234567','Independent selection fills an exact OCR candidate, retaining uncertainty in the receipt');
+  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'','Uncertain OCR cannot become an automatic OEM');
   assert.equal(await page.evaluate(()=>state.products[0].betaLabelOCR.photos.length),3,'Complete receipt covers all three photos');
   assert.equal(localJobs.size,4,'Retry reuses unchanged successful photo reads, never silently skips failed one');
   assert.ok(calls.some(call=>call.path.endsWith('/suggest')),'Existing text/web analysis remains available');
@@ -132,7 +133,7 @@ try {
   await page.waitForFunction(()=>state.products[0].betaLabelOCR?.photos?.[0]?.localRotationChecked===true);
   await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
   assert.deepEqual(await page.evaluate(()=>window.fixtureRotations),[0,180],'Old empty cache is refreshed; upside-down copy is retried automatically');
-  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'1234567','Selected number is saved independently of later text enrichment');
+  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'','Rotation does not promote uncertain text into a verified OEM');
   assert.equal(calls.filter(call=>call.path.endsWith('/ocr')).length,cloudBefore+1,'Rotation uses local AI only');
   await page.locator('#betaOpenAIDiagnostics').click();
   assert.match(await page.locator('#betaAIDiagnosticReport').inputValue(),/1234567.*niepewny odczyt modelu/,'Diagnostics expose the actual OCR candidate, not just an empty cloud input');
@@ -231,19 +232,28 @@ try {
   await page.waitForFunction(()=>state.products[0].betaAIError?.http===502);
   await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
   assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'98 019 166 80','Unknown OCR reference is selected and saved despite suggest 502');
-  assert.equal(await page.evaluate(()=>state.products[0].betaAIResult),'AI: numer zapisany; blad tytulu/opisu.','Report separates saved number from a later description failure');
-  assert.equal(await page.evaluate(()=>state.products[0].title),'Czesc 13','Failed text analysis does not fabricate a title');
+  assert.equal(await page.evaluate(()=>state.products[0].betaAIResult),'AI: OEM i tytul zapisane; blad dalszej analizy.','Report separates saved OEM/title from a later description failure');
+  assert.equal(await page.evaluate(()=>state.products[0].title),'Modul nadwozia 98 019 166 80','Verified source name creates a title independently of failed full analysis');
   failSelection=true;
-  await page.evaluate(()=>{delete state.products[0].betaNumberChoice;state.products[0].enteredPartNumber='';partNumber.value='';editProduct('report');});
+  await page.evaluate(()=>{delete state.products[0].betaNumberChoice;state.products[0].betaNumberNeedsOEMReview=false;state.products[0].enteredPartNumber='';partNumber.value='';editProduct('report');});
   const beforeFallback=localJobs.size;
   await page.locator('#betaSuggest').click();
-  await page.waitForFunction(()=>state.products[0].betaNumberChoice?.method==='rules');
+  await page.waitForFunction(()=>state.products[0].betaNumberNeedsOEMReview===true);
   await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
-  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'98 019 166 80','Disclosed fallback saves a candidate even when selector and suggest both fail');
+  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'','No random fallback when selector and suggest both fail');
   assert.equal(localJobs.size,beforeFallback,'Retry reuses OCR instead of sending photos again');
+  failSelection=false;
+  await page.evaluate(()=>{
+    const product=state.products[0],number='0-1801095-5';
+    product.enteredPartNumber=number;partNumber.value=number;
+    product.betaNumberChoice={number,method:'rules',selectionKey:'legacy'};
+    product.betaAIApplied={...product.betaAIApplied,number};editProduct('report');
+  });
+  await page.locator('#betaSuggest').click();await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
+  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'98 019 166 80','Legacy heuristic auto-number is replaced only by verified OEM');
   await page.evaluate(()=>{state.products[0].enteredPartNumber='MANUAL-777';partNumber.value='MANUAL-777';editProduct('report');});
   await page.locator('#betaSuggest').click();await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
   assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'MANUAL-777','Manual reference always wins');
   assert.deepEqual(errors,[]);
-  console.log('Local photo AI browser: all photos, bounded retries, pipeline, number selection despite 502, fallback, manual protection, cancellation and cache passed. APIs mocked.');
+  console.log('Local photo AI browser: all photos, bounded retries, pipeline, verified OEM/title despite 502, no random fallback, legacy repair, manual protection, cancellation and cache passed. APIs mocked.');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

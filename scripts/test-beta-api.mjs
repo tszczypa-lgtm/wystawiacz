@@ -27,7 +27,7 @@ assert.deepEqual(grounded.numbers.map(item=>item.number),["0 261 201 110"],"Reje
 assert.deepEqual(parsedLabel({lines:[],numbers:[],warnings:[],codes:["qr","barcode","qr"]}).codes,["qr","barcode"],"Code detection is independent of legible part numbers");
 assert.throws(()=>parsedLabel({lines:[],numbers:[],warnings:[],codes:["guessed-number"]}),/schema/);
 const originalFetch = globalThis.fetch;
-let admin = true, suspended = false, entitled = false, user = 1, calls = [], invalid = false, providerError = null, queued = false, customProposal = null;
+let admin = true, suspended = false, entitled = false, user = 1, calls = [], invalid = false, providerError = null, queued = false, customProposal = null, responseStatus='completed';
 const proposal = () => ({partName:"Pompa ABS",partNumber:"1234567",side:null,conditionNotes:null,pricePLN:invalid?"-10":"200",location:"B3",description:null,vehicleId:null,categoryId:null,parameters:[],evidence:["partName","partNumber","pricePLN","location"].map(field=>({field,source:"comment",detail:"Komentarz sprzedawcy",url:null})),warnings:["Sprawdz numer czesci"],questions:[]});
 const owner = () => `00000000-0000-0000-0000-${String(user).padStart(12, "0")}`;
 const env = { SUPABASE_SERVICE_ROLE_KEY: "db-key", BETA_AI_ENABLED: "true", OPENAI_API_KEY: "fixture-secret" };
@@ -49,9 +49,9 @@ globalThis.fetch = async (input, options = {}) => {
   if(options.method==="POST"){
     const inputBody = JSON.parse(options.body);
     if(inputBody.text?.format?.name==='main_part_number'){
-      assert.equal(inputBody.store,false);assert.equal(inputBody.tools,undefined);assert.equal(inputBody.model,'gpt-4.1-mini');
+      assert.equal(inputBody.store,false);assert.equal(inputBody.tools[0].type,'web_search');assert.equal(inputBody.model,'gpt-4.1-mini');
       assert.equal(typeof inputBody.input,'string');assert.equal(inputBody.input.includes('data:image/'),false,'Number selection sends text only');
-      return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({index:0,reason:'Numer glowny z etykiety',needsReview:true})}]}]});
+      return Response.json({status:'completed',output:[{type:'web_search_call',action:{sources:[{url:'https://example.com/catalog'}]}},{type:'message',content:[{type:'output_text',text:JSON.stringify({index:0,reason:'OE producenta auta',needsReview:false,oem:true,sourceUrl:'https://example.com/catalog',matchText:'OEM 9801916680',partName:'Modul nadwozia'})}]}]});
     }
     if (inputBody.text?.format?.name === "part_label") {
       assert.equal(inputBody.store, false); assert.equal(inputBody.input[0].content[1].detail, "high");
@@ -66,7 +66,7 @@ globalThis.fetch = async (input, options = {}) => {
     assert.deepEqual(inputBody.tools,context.useWeb?[{type:"web_search",search_context_size:"medium"}]:undefined);
     if(queued)return Response.json({id:"resp_fixture",status:"in_progress"});
   }else{assert.equal(options.method,"GET");assert.equal(url.pathname,"/v1/responses/resp_fixture");assert.equal(options.body,undefined);}
-  return Response.json({status:"completed",output:[{type:"web_search_call",action:{sources:[{url:"https://example.com/part"}]}},{type:"message",content:[{type:"output_text",text:JSON.stringify(customProposal||proposal()),annotations:[]}]}]});
+  return Response.json({status:responseStatus,output:[{type:"web_search_call",action:{sources:[{url:"https://example.com/part"}]}},{type:"message",content:[{type:"output_text",text:JSON.stringify(customProposal||proposal()),annotations:[]}]}]});
 };
 try {
   assert.equal((await handleBetaApi(new Request("https://beta.test/api/beta/status"), env)).status, 401);
@@ -107,7 +107,13 @@ try {
   assert.equal(calls.length, 0, "Disabled AI and unauthorized requests never reach provider");
   const response = await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "Pompa ABS 1234567, cena 200 zl, B3" })), env);
   assert.equal(response.status, 200); assert.equal((await response.json()).proposal.pricePLN, "200");
-  invalid = true; user++; assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "Pompa" })), env)).status, 502); invalid = false;
+  invalid = true; user++; const invalidPrice=await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "Pompa" })), env);assert.equal(invalidPrice.status,200);assert.equal((await invalidPrice.json()).proposal.pricePLN,null);invalid = false;
+  for(const [fixture,stage] of [[{...proposal(),evidence:null},'schema'],[null,'incomplete']]){
+    user++;customProposal=fixture;responseStatus=stage==='incomplete'?'incomplete':'completed';
+    const invalidResult=await handleBetaApi(request('/suggest','POST',JSON.stringify({comment:'Pompa 1234567'})),env);
+    assert.equal(invalidResult.status,502);const diagnostic=await invalidResult.json();assert.equal(diagnostic.errorCode,'invalid_ai_result');assert.equal(diagnostic.validationStage,stage);assert.match(diagnostic.message,new RegExp(stage));assert.equal(JSON.stringify(diagnostic).includes('fixture-secret'),false);
+  }
+  customProposal=null;responseStatus='completed';
   user++; assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "" })), env)).status, 400);
   assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "x".repeat(20000) })), env)).status, 400);
   assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "x".repeat(270000) })), env)).status, 413);
@@ -164,7 +170,7 @@ try {
   user++;const grounded=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(payload)),env)).json();
   assert.equal(grounded.proposal.description,null,"Unreturned web citations cannot ground a field");
   assert.equal(grounded.proposal.vehicleId,"car1");assert.deepEqual(grounded.proposal.parameters,[{id:"p1",values:[],valueIds:["left"]}]);
-  customProposal.vehicleId="other-account-car";user++;assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify(payload)),env)).status,502);
+  customProposal.vehicleId="other-account-car";user++;const invalidVehicle=await handleBetaApi(request("/suggest","POST",JSON.stringify(payload)),env);assert.equal(invalidVehicle.status,200);const withoutVehicle=await invalidVehicle.json();assert.equal(withoutVehicle.proposal.vehicleId,null);assert.equal(withoutVehicle.proposal.partName,"Pompa ABS");
   customProposal=null;user++;assert.equal((await handleBetaApi(request("/suggest","POST","null"),env)).status,400);
   user++;assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify({comment:"Pompa",useWeb:false})),env)).status,200);
   const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Warsaw",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
@@ -179,7 +185,7 @@ try {
   customProposal.title="Pompa ABS LEWA Z DEMONTAZU 1234567";customProposal.evidence.push({field:"title",source:"comment",detail:"Pompa i strona z komentarza, uklad wg zasad",url:null});user++;
   const titled=await(await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env)).json();assert.equal(titled.proposal.title,customProposal.title);
   assert.ok(JSON.parse(calls.at(-1).options.body).text.format.schema.required.includes("title"));
-  customProposal.title="x".repeat(76);user++;assert.equal((await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env)).status,502);customProposal.title=null;
+  customProposal.title="x".repeat(76);user++;const longTitle=await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env);assert.equal(longTitle.status,200);const withoutTitle=await longTitle.json();assert.equal(withoutTitle.proposal.title,null);assert.equal(withoutTitle.proposal.partName,"Pompa ABS");customProposal.title=null;
   assert.match(sentInstructions(JSON.parse(calls.at(-1).options.body)),/WYLACZNIE wzorce tonu/);
   remembered.context.memory.date="2000-01-01";user++;
   await handleBetaApi(request("/suggest","POST",JSON.stringify(remembered)),env);

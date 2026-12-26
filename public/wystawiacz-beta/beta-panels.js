@@ -50,7 +50,7 @@
   diagnosticsContent.append(diagnosticNote,report,copyReport,copyStatus);
   function refreshDiagnostics(){
     const data=window.BetaWorkflow.aiDiagnostics(),error=data.error;
-    const advice=error?.http===401||error?.http===403?'Sprawdz logowanie i dostep do AI.':error?.http===429?'Sprawdz limit AI lub srodki. Nie ponawiaj wielokrotnie.':error?.http>=500?'Blad serwera lub dostawcy AI. Zachowaj raport i ponow pozniej.':error?'Przekaz raport do sprawdzenia. Dane aukcji pozostaja zapisane.':'';
+    const advice=error?.code==='invalid_ai_result'?'Odrzucono wynik analizy, nie odczyt zdjec. Ponowienie rozpocznie nowa analize z zapisanym OCR.':error?.code==='invalid_job'?'Poprzednie zadanie wygaslo. Mozesz uruchomic nowa analize.':error?.http===401||error?.http===403?'Sprawdz logowanie i dostep do AI.':error?.http===429?'Sprawdz limit AI lub srodki. Nie ponawiaj wielokrotnie.':error?.http>=500?'Blad serwera lub dostawcy AI. Zachowaj raport i ponow pozniej.':error?'Przekaz raport do sprawdzenia. Dane aukcji pozostaja zapisane.':'';
     report.value=[`Aukcja: ${data.auction}`,`Status: ${data.status}`,data.detail?`Informacja: ${data.detail}`:'',data.photoRead?'\nOdczyt zdjec:\n'+data.photoRead:'',error?'\nOstatni blad:':'',error?.time?`Czas: ${error.time}`:'',error?.message?`Komunikat: ${error.message}`:'',error?.http?`HTTP: ${error.http}`:'',error?.code?`Kod: ${error.code}`:'',error?.endpoint?`Etap / API: ${error.endpoint}`:'',error?.requestId?`Identyfikator zadania: ${error.requestId}`:'',!error?'Brak zapisanego raportu technicznego. Starsze bledy moga miec tylko powyzszy komunikat.':'',advice,data.warnings.length?'\nOstrzezenia:\n'+data.warnings.join('\n'):''].filter(Boolean).join('\n');
     copyStatus.textContent='';
   }

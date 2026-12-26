@@ -223,7 +223,7 @@
     let data;
     try { data=await response.json(); }
     catch { const error=new Error(`Serwer nie zwrocil poprawnej odpowiedzi JSON (HTTP ${response.status}).`);error.http=response.status;error.endpoint=path;throw error; }
-    if (!response.ok) {const error=new Error(data.message || `Blad AI (HTTP ${response.status}).`);error.http=response.status;error.code=data.code;error.endpoint=path;error.requestId=response.headers.get('x-request-id')||data.requestId;throw error;}
+    if (!response.ok) {const error=new Error(data.message || `Blad AI (HTTP ${response.status}).`);error.http=response.status;error.code=data.errorCode||data.code;error.endpoint=path;error.requestId=response.headers.get('x-request-id')||data.requestId;throw error;}
     return data;
   }
   const labelCache = new WeakMap();
@@ -390,30 +390,28 @@
         }
       });
     };
-    if(numberBefore&&clear.some(item=>compact(item.number)===compact(numberBefore)))return {number:numberBefore,numbers:[],warning:data.warnings.join(" ")};
-    const primary=window.LabelOCR.chooseOEM(data);
-    if(!numberBefore&&primary){
-      if(product.betaOEMNumbers.length>1)review();
-      return {number:primary.number,numbers:clear.map(item=>({number:item.number,kind:item.kind})),warning:[...data.warnings,...(product.betaOEMNumbers.length>1?[`Odczytano kilka OEM: ${product.betaOEMNumbers.join(", ")}. Glowny numer: ${primary.number}.`]:[])].join(" ")};
-    }
-    if(!numberBefore&&data.numbers.length){
-      const candidates=window.LabelOCR.selectionCandidates(data),selectionKey=JSON.stringify(candidates);
+    const replaceAuto=Boolean(numberBefore&&product.betaNumberChoice?.number===numberBefore&&product.betaNumberChoice.verifiedOEM!==true&&product.betaAIApplied?.number===numberBefore);
+    if(numberBefore&&!replaceAuto&&clear.some(item=>compact(item.number)===compact(numberBefore)))return {number:numberBefore,numbers:[],partName:product.betaNumberChoice?.verifiedOEM&&product.betaNumberChoice.number===numberBefore?product.betaNumberChoice.partName:null,warning:data.warnings.join(" ")};
+    if((!numberBefore||replaceAuto)&&data.numbers.length){
+      const candidates=window.LabelOCR.selectionCandidates(data),selectionKey='oem-v2:'+JSON.stringify(candidates);
       let selected=product.betaNumberChoice?.selectionKey===selectionKey?product.betaNumberChoice:null;
-      if(selected&&!candidates.some(candidate=>candidate.number===selected.number))selected=null;
+      if(selected&&(!selected.verifiedOEM||selected.method!=='ai-oem-v2'||!candidates.some(candidate=>candidate.number===selected.number&&candidate.legibility==='clear')))selected=null;
       if(candidates.length&&!selected){
-        product.betaAIDetail='OCR zakonczony. Automatyczny wybor glownego numeru z etykiety...';
+        product.betaAIDetail='OCR zakonczony. Sprawdzam, ktory numer jest referencja OE/OEM producenta auta...';
         if(visible())status(product.betaAIDetail);
         try{
-          selected=candidates.length===1?{index:0,number:candidates[0].number,method:'single',reason:'Jedyny odczytany numer na etykiecie.',needsReview:candidates[0].kind!=='oem'||candidates[0].legibility!=='clear'}:await ai('select-number',JSON.stringify({candidates}),'application/json',AbortSignal.any([signal,AbortSignal.timeout(10000)]));
-          if(!Number.isInteger(selected.index)||candidates[selected.index]?.number!==selected.number)throw Error('Nieprawidlowy wybor numeru.');
+          selected=await ai('select-number',JSON.stringify({candidates}),'application/json',AbortSignal.any([signal,AbortSignal.timeout(25000)]));
+          if(selected.number!==null&&(!Number.isInteger(selected.index)||candidates[selected.index]?.number!==selected.number||candidates[selected.index]?.legibility!=='clear'||selected.verifiedOEM!==true||selected.needsReview||selected.method!=='ai-oem-v2'||!selected.sourceUrl))throw Error('Niepotwierdzony wybor OEM.');
         }catch(error){
           if(error.name==='AbortError'||signal.aborted)throw error;
-          selected=window.LabelOCR.chooseFallback(candidates);
+          selected=null;
         }
         if(!unchanged())throw Error('Dane lub zdjecia zmienily sie podczas wyboru numeru. Pola pozostaly bez zmian.');
-        if(selected){product.betaNumberChoice={...selected,selectionKey,selectedAt:new Date().toISOString()};schedule();}
+        if(selected?.verifiedOEM){product.betaNumberChoice={...selected,selectionKey,selectedAt:new Date().toISOString()};schedule();}
       }
-      if(selected)return {number:selected.number,numbers:clear.map(item=>({number:item.number,kind:item.kind})),warning:[...data.warnings,`Wybor numeru (${selected.method}): ${selected.reason}${selected.needsReview?' Sprawdz wybrany numer przed wystawieniem.':''}`].join(' '),review};
+      if(selected?.verifiedOEM&&selected.number){product.betaNumberNeedsOEMReview=false;return {number:selected.number,replaceAuto,partName:selected.partName,numbers:[{number:selected.number,kind:'oem'}],warning:[...data.warnings,`OEM: ${selected.reason} Zrodlo: ${selected.sourceUrl}`].join(' '),review};}
+      product.betaNumberNeedsOEMReview=true;schedule();
+      return {number:'',numbers:[],warning:[...data.warnings,'Nie potwierdzono numeru OE/OEM producenta auta. Nie wpisano numeru zlacza, typu modulu ani numeru seryjnego zamiast OEM.',...(replaceAuto?['Poprzedni automatyczny numer wymaga sprawdzenia; nie skasowano go ani nie uzyto jako potwierdzonego OEM.']:[])].join(' '),review};
     }
     if(!data.numbers.length)return {number:numberBefore,numbers:[],warning:`Sprawdzono ${available.length} zdjec; nie odczytano numeru. AI korzystalo z komentarza i wpisanych danych. `+data.warnings.join(" ")};
     if(!numberBefore&&clear.length===data.numbers.length)return {number:"",numbers:clear.map(item=>({number:item.number,kind:item.kind})),warning:data.warnings.join(" "),review};
@@ -439,6 +437,7 @@
     });
   }
   async function analyzeJob(product, payload) {
+    try {
     const inputKey=JSON.stringify(payload);
     let job=product.betaAIJob?.inputKey===inputKey&&product.betaAIJob.expires>Date.now()?product.betaAIJob.job:undefined;
     if(!job)await reserveAIStart();
@@ -454,6 +453,11 @@
     }
     delete product.betaAIJob;
     return data;
+    } catch(error) {
+      // Terminal results cannot improve by polling the same completed response.
+      if(['invalid_ai_result','invalid_job'].includes(error.code)){delete product.betaAIJob;schedule();}
+      throw error;
+    }
   }
   async function process(transcribe, batchToken, skipLabel = false) {
     if(backgroundPumping)return false;
@@ -577,14 +581,27 @@
     if(activeProductId===job.id)status(product.betaAIDetail);
     // The selected photo number is independent of the later enrichment request.
     // Update its baseline too, so our own fill is not mistaken for a manual edit.
-    if(job.fill&&label.number&&!job.baseline.enteredPartNumber){
+    if(job.fill&&label.number&&(!job.baseline.enteredPartNumber||label.replaceAuto)){
       if(activeProductId===job.id)saveActiveProductDraft();
-      const unchanged=!product.enteredPartNumber&&(product.betaComment||"")===(job.baseline.betaComment||"")&&JSON.stringify(product.photoNames||[])===JSON.stringify(job.baseline.photoNames||[])&&job.photos.every(photo=>state.localPhotosByName.get(photo.name)?.file===photo.file);
+      const unchanged=(product.enteredPartNumber||'')===(job.baseline.enteredPartNumber||'')&&(product.betaComment||"")===(job.baseline.betaComment||"")&&JSON.stringify(product.photoNames||[])===JSON.stringify(job.baseline.photoNames||[])&&job.photos.every(photo=>state.localPhotosByName.get(photo.name)?.file===photo.file);
       if(unchanged&&!product.allegroOfferId&&!product.ovokoResult?.done&&!product.ovokoNativeStarted&&!(activeProductId===job.id&&document.activeElement===partNumber)){
         product.enteredPartNumber=label.number;product.betaAIApplied={...product.betaAIApplied,number:label.number};
         job.baseline.enteredPartNumber=label.number;job.ocrNumber=label.number;
         if(activeProductId===job.id)partNumber.value=label.number;
         renderProducts();schedule();await save();
+      }
+    }
+    if(job.fill&&label.number&&label.partName&&product.enteredPartNumber===label.number&&label.partName.length+label.number.length<75){
+      if(activeProductId===job.id)saveActiveProductDraft();
+      const unchanged=(product.betaComment||'')===(job.baseline.betaComment||'')&&JSON.stringify(product.photoNames||[])===JSON.stringify(job.baseline.photoNames||[])&&job.photos.every(photo=>state.localPhotosByName.get(photo.name)?.file===photo.file);
+      if(unchanged&&!(activeProductId===job.id&&document.activeElement===titleInput)){
+        const title=[label.partName,label.number].join(' '),value=job.uppercase?title.toUpperCase():title;
+        const result=window.BackgroundAI.safeApply(product,job.baseline,{title:value});
+        if(result.appliedKeys.includes('title')){
+          job.baseline.title=product.title;payload.context.current.title=product.title;job.ocrTitle=product.title;
+          if(activeProductId===job.id)titleInput.value=product.title;
+          renderProducts();schedule();await save();
+        }
       }
     }
     payload.context.current.partNumber=label.number;
@@ -651,6 +668,7 @@
     product.betaAIResult=applied.length?"AI: uzupelniono pola - sprawdz wynik.":"AI: propozycje gotowe w Opcjach AI.";
     product.betaAIDetail="Gotowe. Sprawdz numer, stan i propozycje w Opcjach AI. Niczego nie wystawiono."+(ovokoCategoryWarning?' '+ovokoCategoryWarning:'');
     if(ovokoCategoryWarning)product.betaAIResult=applied.length?'AI: uzupelniono pola; sprawdz kategorie Ovoko.':'AI: nie uzupelniono pol; sprawdz wynik w Opcjach AI.';
+    if(product.betaNumberNeedsOEMReview){product.betaAIResult='AI: brak potwierdzonego OEM - sprawdz odczyt.';product.betaAIDetail+=' Numer OEM nie zostal potwierdzony. Nie zastepowano go innym oznaczeniem.';}
     if(activeProductId===job.id){
       if(applied.length&&!currentFormUpdated&&!document.activeElement?.matches('input,textarea,select,[contenteditable=true]')){originalEdit(job.id);sync();}
       proposal={id:job.id,values:data.proposal};showProposal();status("AI: gotowe. Sprawdz wynik.");
@@ -669,7 +687,7 @@
             recordAIError(product,error);
             product.betaAIResult=error.name==='AbortError'?'AI: przerwano oczekiwanie.':'AI: blad - otworz Szczegoly AI.';
             if(error.name!=='AbortError'&&backgroundJob.ocrNumber&&product.enteredPartNumber===backgroundJob.ocrNumber){
-              product.betaAIResult='AI: numer zapisany; blad tytulu/opisu.';
+              product.betaAIResult=backgroundJob.ocrTitle?'AI: OEM i tytul zapisane; blad dalszej analizy.':'AI: OEM zapisany; blad dalszej analizy.';
               product.betaAIDetail+=` Numer z etykiety ${backgroundJob.ocrNumber} zostal zapisany i nie zostal cofniety. Blad dotyczy dalszej analizy aukcji.`;
             }
           }
@@ -735,7 +753,8 @@
       let done=0,skipped=0,added=0;
       for(const product of selected){
         if(product.allegroOfferId||product.ovokoResult?.done||product.ovokoNativeStarted||publishingProducts.has(product.id)||queuedAI(product.id)){skipped++;continue;}
-        if(product.betaAIProposal&&product.betaAIProposalComment===product.betaComment&&!product.betaAIJob&&/gotowe|uzupelniono/.test(product.betaAIResult||"")&&!/^Czesc \d+/i.test(product.title||"")){done++;continue;}
+        const unverifiedAuto=product.betaNumberChoice&&product.betaNumberChoice.verifiedOEM!==true&&product.betaAIApplied?.number===product.enteredPartNumber;
+        if(!product.betaNumberNeedsOEMReview&&!unverifiedAuto&&product.betaAIProposal&&product.betaAIProposalComment===product.betaComment&&!product.betaAIJob&&/gotowe|uzupelniono/.test(product.betaAIResult||"")&&!/^Czesc \d+/i.test(product.title||"")){done++;continue;}
         if(!product.betaComment?.trim()&&!product.enteredPartNumber&&!product.photoNames?.some(name=>state.localPhotosByName.get(name)?.file)){skipped++;continue;}
         const before=backgroundQueue.length;enqueueBackgroundAI(product,{defer:true,imagesAllowed});if(backgroundQueue.length>before)added++;else skipped++;
       }

@@ -104,7 +104,10 @@ export async function handleBetaApi(request: Request, env: BetaEnv) {
     if(error instanceof Error&&error.message==="image")return reply({message:"Nieprawidlowe zdjecie. Uzyj jednej fotografii JPEG, PNG lub WebP do 3 MB."},400);
     if(error instanceof Error&&error.message==="input")return reply({message:"Nieprawidlowy komentarz lub kontekst. Komentarz: 1-6000 znakow; maksymalnie 100 aut."},400);
     if(error instanceof Error&&error.message==="job")return reply({message:"Zadanie AI wygaslo albo dane zmienily sie od rozpoczecia analizy. Nie uruchomiono nowego platnego zadania.",errorCode:"invalid_job"},409);
-    if(error instanceof Error&&["schema","vehicle","category","incomplete","refusal","response"].includes(error.message))return reply({message:"AI nie zwrocilo potwierdzonych, kompletnych danych. Pola pozostaly bez zmian.",errorCode:"invalid_ai_result"},502);
+    if(error instanceof Error&&["schema","vehicle","category","incomplete","refusal","response"].includes(error.message)){
+      const reasons:Record<string,string>={schema:"Odpowiedz AI nie zawiera poprawnej struktury danych.",incomplete:"AI zakonczylo zadanie bez kompletnej odpowiedzi.",refusal:"AI odmowilo przygotowania odpowiedzi.",response:"Nie odczytano kompletnej odpowiedzi API.",vehicle:"AI zwrocilo auto spoza listy.",category:"AI zwrocilo kategorie spoza listy."};
+      return reply({message:`${reasons[error.message]} [${error.message}] Zachowano dotychczasowe pola i odczyt zdjec. Mozesz ponowic analize bez ponownego odczytu zdjec.`,errorCode:"invalid_ai_result",validationStage:error.message},502);
+    }
     if (error instanceof Error && ["AbortError", "TimeoutError"].includes(error.name)) return reply({ message: "Przekroczono czas oczekiwania na AI. Komentarz, nagranie i pola zostaly bez zmian. Sprobuj pozniej.", errorCode: "provider_timeout" }, 504);
     if (error instanceof Error && "status" in error && error.status === 401) return reply({ message: "Zaloguj sie ponownie." }, 401);
     if (error instanceof Error && error.message === "size") return reply({ message: "Przekroczono limit rozmiaru komentarza lub nagrania." }, 413);
