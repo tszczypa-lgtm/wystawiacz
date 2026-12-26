@@ -392,8 +392,10 @@
     };
     const replaceAuto=Boolean(numberBefore&&product.betaNumberChoice?.number===numberBefore&&product.betaNumberChoice.verifiedOEM!==true&&product.betaAIApplied?.number===numberBefore);
     if(numberBefore&&!replaceAuto&&clear.some(item=>compact(item.number)===compact(numberBefore)))return {number:numberBefore,numbers:[],partName:product.betaNumberChoice?.verifiedOEM&&product.betaNumberChoice.number===numberBefore?product.betaNumberChoice.partName:null,warning:data.warnings.join(" ")};
-    if((!numberBefore||replaceAuto)&&data.numbers.length){
-      const candidates=window.LabelOCR.selectionCandidates(data),selectionKey='oem-v2:'+JSON.stringify(candidates);
+    const selectionRows=window.LabelOCR.selectionCandidates(data);
+    if((!numberBefore||replaceAuto)&&selectionRows.length){
+      const candidates=selectionRows;
+      const selectionKey='oem-v2:'+JSON.stringify(candidates);
       let selected=product.betaNumberChoice?.selectionKey===selectionKey?product.betaNumberChoice:null;
       if(selected&&(!selected.verifiedOEM||selected.method!=='ai-oem-v2'||!candidates.some(candidate=>candidate.number===selected.number&&candidate.legibility==='clear')))selected=null;
       if(candidates.length&&!selected){

@@ -74,8 +74,18 @@
     return ranked[0]?.item||null;
   }
   function selectionCandidates(data){
-    return (data.numbers||[]).filter(item=>!/^[A-HJ-NPR-Z0-9]{17}$/i.test(compact(item.number))&&!item.evidence?.every(value=>value.kind==='serial'))
+    const candidates=(data.numbers||[]).filter(item=>!/^[A-HJ-NPR-Z0-9]{17}$/i.test(compact(item.number))&&!item.evidence?.every(value=>value.kind==='serial'))
       .slice(0,64).map(item=>({number:item.number,kind:['oem','supplier'].includes(item.kind)?item.kind:'unknown',legibility:item.legibility==='clear'?'clear':'uncertain',lines:[...new Set((item.evidence||[]).map(value=>value.line).filter(Boolean))].slice(0,4)}));
+    // Recover an omitted whole numeric line only when separate photos agree.
+    // It still needs the same independent OEM/source check, not a pattern autofill.
+    const known=new Set((data.numbers||[]).map(item=>compact(item.number))),lines=new Map();
+    for(const photo of data.photos||[])for(const line of photo.lines||[]){
+      const number=String(line).trim();if(!/^\d{8,12}$/.test(number)||known.has(number))continue;
+      if(!lines.has(number))lines.set(number,new Set());
+      const source=photo.fingerprint||photo.photoName;if(source)lines.get(number).add(source);
+    }
+    for(const [number,sources] of lines)if(sources.size>=2&&candidates.length<64)candidates.push({number,kind:'unknown',legibility:'clear',lines:[number]});
+    return candidates;
   }
   function combine(reads) {
     const numbers=new Map(),warnings=[];

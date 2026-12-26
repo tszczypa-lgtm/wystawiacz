@@ -27,7 +27,7 @@ assert.deepEqual(grounded.numbers.map(item=>item.number),["0 261 201 110"],"Reje
 assert.deepEqual(parsedLabel({lines:[],numbers:[],warnings:[],codes:["qr","barcode","qr"]}).codes,["qr","barcode"],"Code detection is independent of legible part numbers");
 assert.throws(()=>parsedLabel({lines:[],numbers:[],warnings:[],codes:["guessed-number"]}),/schema/);
 const originalFetch = globalThis.fetch;
-let admin = true, suspended = false, entitled = false, user = 1, calls = [], invalid = false, providerError = null, queued = false, customProposal = null, responseStatus='completed';
+let admin = true, suspended = false, entitled = false, user = 1, calls = [], invalid = false, providerError = null, queued = false, customProposal = null, responseStatus='completed',incompleteReason='unknown';
 const proposal = () => ({partName:"Pompa ABS",partNumber:"1234567",side:null,conditionNotes:null,pricePLN:invalid?"-10":"200",location:"B3",description:null,vehicleId:null,categoryId:null,parameters:[],evidence:["partName","partNumber","pricePLN","location"].map(field=>({field,source:"comment",detail:"Komentarz sprzedawcy",url:null})),warnings:["Sprawdz numer czesci"],questions:[]});
 const owner = () => `00000000-0000-0000-0000-${String(user).padStart(12, "0")}`;
 const env = { SUPABASE_SERVICE_ROLE_KEY: "db-key", BETA_AI_ENABLED: "true", OPENAI_API_KEY: "fixture-secret" };
@@ -58,7 +58,7 @@ globalThis.fetch = async (input, options = {}) => {
       assert.equal(inputBody.tools, undefined, "OCR only reads the label, never web instructions");
       return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify({lines:["DV4T-15K866-BJ","A1669000518"],numbers:[{number:"DV4T-15K866-BJ",lineIndex:0,kind:"oem",legibility:"clear"},{number:"A1669000518",lineIndex:1,kind:"unknown",legibility:"uncertain"}],warnings:["Sprawdz koncowke."]})}]}]});
     }
-    assert.equal(inputBody.model,sentContext(inputBody).review?env.BETA_AI_REVIEW_MODEL||"gpt-6.2-astra":env.BETA_AI_MODEL||"gpt-6.2-sol");assert.equal(inputBody.reasoning.effort,"high");
+    assert.equal(inputBody.model,sentContext(inputBody).review?env.BETA_AI_REVIEW_MODEL||"gpt-6.2-astra":env.BETA_AI_MODEL||"gpt-6.2-sol");assert.equal(inputBody.reasoning.effort,sentContext(inputBody).review?'medium':'low');assert.equal(inputBody.max_output_tokens,16384);
     assert.equal(inputBody.background,true);assert.equal(inputBody.store,true);assert.equal(inputBody.text.format.strict,true);
     assert.equal(inputBody.input[0].role,"developer","Stable instructions precede changing auction data");
     assert.equal(inputBody.instructions,undefined);
@@ -66,7 +66,7 @@ globalThis.fetch = async (input, options = {}) => {
     assert.deepEqual(inputBody.tools,context.useWeb?[{type:"web_search",search_context_size:"medium"}]:undefined);
     if(queued)return Response.json({id:"resp_fixture",status:"in_progress"});
   }else{assert.equal(options.method,"GET");assert.equal(url.pathname,"/v1/responses/resp_fixture");assert.equal(options.body,undefined);}
-  return Response.json({status:responseStatus,output:[{type:"web_search_call",action:{sources:[{url:"https://example.com/part"}]}},{type:"message",content:[{type:"output_text",text:JSON.stringify(customProposal||proposal()),annotations:[]}]}]});
+  return Response.json({status:responseStatus,incomplete_details:{reason:incompleteReason},usage:{output_tokens:8192,output_tokens_details:{reasoning_tokens:8100}},output:[{type:"web_search_call",action:{sources:[{url:"https://example.com/part"}]}},{type:"message",content:[{type:"output_text",text:JSON.stringify(customProposal||proposal()),annotations:[]}]}]});
 };
 try {
   assert.equal((await handleBetaApi(new Request("https://beta.test/api/beta/status"), env)).status, 401);
@@ -114,6 +114,12 @@ try {
     assert.equal(invalidResult.status,502);const diagnostic=await invalidResult.json();assert.equal(diagnostic.errorCode,'invalid_ai_result');assert.equal(diagnostic.validationStage,stage);assert.match(diagnostic.message,new RegExp(stage));assert.equal(JSON.stringify(diagnostic).includes('fixture-secret'),false);
   }
   customProposal=null;responseStatus='completed';
+  for(const reason of ['max_output_tokens','content_filter','fixture-secret']){
+    user++;responseStatus='incomplete';incompleteReason=reason;
+    const response=await handleBetaApi(request('/suggest','POST',JSON.stringify({comment:'Pompa 1234567'})),env),data=await response.json();
+    assert.equal(response.status,502);assert.equal(data.errorCode,'invalid_ai_result');assert.equal(data.incompleteReason,reason==='fixture-secret'?'unknown':reason);assert.equal(data.outputTokens,8192);assert.equal(data.reasoningTokens,8100);assert.equal(data.proposal,undefined,'Never apply even parseable output from an incomplete response');assert.equal(JSON.stringify(data).includes('fixture-secret'),false);
+  }
+  responseStatus='completed';incompleteReason='unknown';
   user++; assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "" })), env)).status, 400);
   assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "x".repeat(20000) })), env)).status, 400);
   assert.equal((await handleBetaApi(request("/suggest", "POST", JSON.stringify({ comment: "x".repeat(270000) })), env)).status, 413);
