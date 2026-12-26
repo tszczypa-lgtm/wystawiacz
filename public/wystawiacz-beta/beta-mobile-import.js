@@ -4,7 +4,7 @@
  document.querySelector(".beta-mode-switch").after(panel);panel.hidden=window.BetaMode!=="phone";panel.open=window.BetaMode==="phone";
  const el=id=>document.getElementById(id),uuid=/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
  let busy=false,controller,localSession,pendingFolder,lastFolderImages=[],lastCaptureRevision="";
- el("betaMobileAccount").textContent=`Konto Wystawiacza: ${window.BetaOwner}. Telefon musi uzywac tego samego konta.`;
+ el("betaMobileAccount").textContent=`Konto Wystawiacza: ${window.BetaOwner}. Sesje z serwera wymagaja tego samego konta. Kopie JSON mozna importowac z innego konta.`;
  const status=(message,error=false)=>{el("betaMobileStatus").textContent=message;el("betaMobileStatus").setAttribute("role",error?"alert":"status");restoreControl();};
  function restoreControl(){const source=el("betaRestore"),button=el("betaMobileRestore");button.hidden=!source||source.hidden;button.disabled=busy;}
  function controls(){el("betaMobileNewWorkspace").disabled=el("betaMobileFolder").disabled=el("betaMobileFile").disabled=el("betaMobileList").disabled=el("betaMobileApply").disabled=el("betaMobileSession").disabled=busy;el("betaMobileCancel").disabled=!busy||!controller;restoreControl();}
@@ -28,13 +28,25 @@
   else status("Poprzedni zapis Bety zostal przywrocony. Teraz wybierz sesje telefonu i folder zdjec.");
  };
  el("betaMobileCancel").onclick=()=>controller?.abort();
- el("betaMobileList").onclick=()=>void run(async()=>{const selected=el("betaMobileSession").value||window.BetaPhoneWorkspace||"",data=await request("sessions");localSession=undefined;el("betaMobileSession").replaceChildren();for(const session of data.sessions||[]){if(!uuid.test(session.id))continue;const option=document.createElement("option");option.value=session.id;option.textContent=session.name;el("betaMobileSession").append(option);}if([...el("betaMobileSession").options].some(option=>option.value===selected))el("betaMobileSession").value=selected;else if(el("betaMobileSession").options.length>1){const empty=document.createElement("option");empty.value="";empty.textContent="Wybierz sesje z serwera";el("betaMobileSession").prepend(empty);el("betaMobileSession").value="";}if(uuid.test(el("betaMobileSession").value)&&lastFolderImages.length)pendingFolder=lastFolderImages;el("betaMobileAccount").textContent=`Konto Wystawiacza: ${data.accountLabel||data.owner} (ID: ${data.owner}).`;const count=[...el("betaMobileSession").options].filter(option=>uuid.test(option.value)).length;status(count?`Sesje na serwerze: ${count}.`:"Brak sesji na tym koncie. Na telefonie kliknij Zapisz sesje na komputer i poczekaj na Sesja na serwerze. Porownaj konto Wystawiacza na telefonie i tutaj; login Allegro nie jest kontem Wystawiacza.");});
+ el("betaMobileList").onclick=()=>void run(async()=>{const selected=el("betaMobileSession").value||window.BetaPhoneWorkspace||"",data=await request("sessions");el("betaMobileSession").replaceChildren();for(const session of data.sessions||[]){if(!uuid.test(session.id))continue;const option=document.createElement("option");option.value=session.id;option.textContent=session.name;el("betaMobileSession").append(option);}if(localSession){const option=document.createElement("option");option.value=localSession.id;option.textContent=localSession.name+" (z pliku)";for(const old of [...el("betaMobileSession").options])if(old.value===localSession.id)old.remove();el("betaMobileSession").append(option);}if([...el("betaMobileSession").options].some(option=>option.value===selected))el("betaMobileSession").value=selected;else if(el("betaMobileSession").options.length>1){const empty=document.createElement("option");empty.value="";empty.textContent="Wybierz sesje z serwera";el("betaMobileSession").prepend(empty);el("betaMobileSession").value="";}if(uuid.test(el("betaMobileSession").value)&&lastFolderImages.length)pendingFolder=lastFolderImages;el("betaMobileAccount").textContent=`Konto Wystawiacza: ${data.accountLabel||data.owner} (ID: ${data.owner}).`;const count=(data.sessions||[]).length;status(localSession?`Plik ${localSession.name} zachowuje podzial na czesci. Sesje z serwera: ${count}. Dodaj zdjecia z folderu.`:count?`Sesje na serwerze: ${count}.`:"Brak sesji na tym koncie. Na telefonie kliknij Zapisz sesje na komputer i poczekaj na Sesja na serwerze. Porownaj konto Wystawiacza na telefonie i tutaj; login Allegro nie jest kontem Wystawiacza.");});
  panel.addEventListener("toggle",()=>{if(panel.open&&!busy&&!localSession)el("betaMobileList").click();});
- el("betaMobileSession").onchange=()=>{localSession=undefined;if(lastFolderImages.length)void importFolder(lastFolderImages);};
+ el("betaMobileSession").onchange=()=>{if(localSession?.id!==el("betaMobileSession").value){try{localSession=cachedManifest(el("betaMobileSession").value);}catch(error){status(error.message,true);return;}}if(lastFolderImages.length)void importFolder(lastFolderImages);};
  el("betaMobileFolder").onclick=()=>relinkFolderInput.click();
  el("betaMobileFile").onclick=()=>el("betaMobileFileInput").click();
  async function readManifest(file){if(file.size>1024*1024)throw Error("Plik sesji przekracza 1 MB.");const payload=JSON.parse(await file.text());if(payload?.format!=="wystawiacz-mobile-capture-v1"||!uuid.test(payload.id)||typeof payload.name!=="string"||payload.name.length>120||!Array.isArray(payload.parts)||payload.parts.length>200)throw Error("Wybierz sesja-telefon.json z rozpakowanego ZIP, nie plik sesji standardowego Wystawiacza.");return payload;}
- function selectManifest(payload){localSession=payload;const option=document.createElement("option");option.value=payload.id;option.textContent=payload.name+" (z pliku)";el("betaMobileSession").replaceChildren(option);window.BetaWorkflow.showPhone();panel.open=true;}
+ function selectManifest(payload){
+  // Keep the explicitly imported source across the workspace reload, scoped to
+  // the signed-in owner. Never try to fetch that source from another account.
+  window.BetaStorage.setItem(`phone-file-session:${payload.id}`,JSON.stringify(payload));
+  localSession=payload;const option=document.createElement("option");option.value=payload.id;option.textContent=payload.name+" (z pliku)";el("betaMobileSession").replaceChildren(option);window.BetaWorkflow.showPhone();panel.open=true;
+ }
+ function cachedManifest(id){
+  if(!uuid.test(id||""))return;
+  const cached=window.BetaStorage.getItem(`phone-file-session:${id}`);if(!cached)return;
+  const payload=JSON.parse(cached);
+  if(payload?.format!=="wystawiacz-mobile-capture-v1"||payload.id!==id||typeof payload.name!=="string"||payload.name.length>120||!Array.isArray(payload.parts)||payload.parts.length>200)throw Error("Nieprawidlowa lokalna kopia podzialu. Wybierz ponownie oryginalny JSON.");
+  return payload;
+ }
  el("betaMobileFileInput").onchange=event=>{const file=event.target.files?.[0];event.target.value="";if(!file)return;void run(async()=>{selectManifest(await readManifest(file));status("Odczytano sesje z pliku. Wskaz folder zdjec - podzial i komentarze zostana wczytane automatycznie. Mozesz tez kliknac Importuj / uzupelnij zdjecia.");});};
  const hash=async blob=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer()))].map(value=>value.toString(16).padStart(2,"0")).join("");
  async function importSession(options={}){
@@ -43,7 +55,7 @@
   if(window.BetaPhoneImportIsolated&&window.BetaPhoneWorkspace!==id)throw Error("Najpierw kliknij Otworz te sesje. Nie dolaczono danych telefonu do biezacej listy.");
   const row=localSession?.id===id?null:await request(`session?id=${id}`);
   const session=localSession?.id===id?localSession:row.payload;
-  const revisionKey=row?`${id}:${row.revision}`:"";
+  const revisionKey=row?`${id}:${row.revision}`:`file:${id}:${JSON.stringify(session)}`;
   if(options.background&&!options.force&&revisionKey&&revisionKey===lastCaptureRevision)return;
   const products=state.products,targetId=activeProductId,checkedFiles=new Map();let byHash;
   async function findPhoto(photo,partId){const named=state.localPhotosByName.get(photo.name);if(named?.file){if(await hash(named.file)!==photo.sha256)throw Error(`Zdjecie ${photo.name} ma inna zawartosc. Przerwano bez dopisania aukcji.`);return named;}
@@ -84,12 +96,20 @@
  document.addEventListener("wystawiacz-phone-open",()=>{if(busy)return;if(lastFolderImages.length&&(localSession||uuid.test(el("betaMobileSession").value)))void importFolder(lastFolderImages);else if(!localSession)el("betaMobileList").click();});
  async function refreshActive(force=false){
   const id=window.BetaActiveSession?.captureId||window.BetaPhoneWorkspace;
+  if(localSession&&localSession.id!==id)return;
   if(!window.BetaRelease||!uuid.test(id)||busy||!window.BetaWorkflow?.cloudReady()||document.hidden||!force&&document.activeElement?.matches("input,textarea,select,[contenteditable=true]"))return;
   if(![...el("betaMobileSession").options].some(option=>option.value===id)){const option=document.createElement("option");option.value=id;option.textContent=window.BetaActiveSession?.name||"Sesja";el("betaMobileSession").append(option);}
   el("betaMobileSession").value=id;
   await run(()=>importSession({background:true,force}),true);
  }
- window.BetaMobile={refreshActive};
+ window.BetaMobile={refreshActive,isFileSession:(id=el("betaMobileSession").value)=>localSession?.id===id};
+ const activeFileId=window.BetaActiveSession?.captureId||window.BetaPhoneWorkspace;
+ if(uuid.test(activeFileId||"")){
+  try{
+   const payload=cachedManifest(activeFileId);
+   if(payload){selectManifest(payload);status("Przywrocono podzial z pliku. Dodaj zdjecia z folderu; nie szukamy oryginalu na koncie serwera.");}
+  }catch{status("Nie odczytano lokalnej kopii podzialu. Wybierz ponownie oryginalny JSON w Awaryjnie z pliku. Nie usuwaj sesji telefonu.",true);}
+ }
  document.addEventListener("wystawiacz-session-ready",()=>void refreshActive(true));
  window.addEventListener("focus",()=>void refreshActive());
  window.addEventListener("online",()=>void refreshActive(true));

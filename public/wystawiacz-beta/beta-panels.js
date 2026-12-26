@@ -126,6 +126,7 @@
 
   function phoneSteps() {
     const active = Boolean(window.BetaPhoneWorkspace && el("betaMobileSession").value === window.BetaPhoneWorkspace);
+    el("betaPhonePhotos").querySelector("p").textContent=window.BetaMobile?.isFileSession()?"Podzial na aukcje i komentarze wczytamy z Twojego pliku JSON, nie z serwera.":"Podzial na aukcje i komentarze wczytamy automatycznie z serwera.";
     el("betaPhonePhotos").hidden = !active;
     el("betaMobileNewWorkspace").hidden = active;
     opened.hidden = !active;
@@ -142,7 +143,7 @@
       phone.hidden = false;
       const wasOpen = phone.open;
       phone.open = true;
-      if (wasOpen) el("betaMobileList").click();
+      if (wasOpen && !window.BetaMobile?.isFileSession()) el("betaMobileList").click();
       phoneSteps();
     }
   }
