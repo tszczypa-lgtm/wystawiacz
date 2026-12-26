@@ -4,6 +4,11 @@ import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const LOCAL = 'http://127.0.0.1:1234';
+export function localEndpoint(value) {
+  const url = new URL(value);
+  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || Number(url.port)<1024 || url.username || url.password || url.search || url.hash || url.pathname !== '/') throw Error('Serwer modelu musi byc lokalny: http://127.0.0.1:PORT.');
+  return url.origin;
+}
 const failure = (code, status) => Object.assign(Error(`LM Studio: ${code}${status ? ` (HTTP ${status})` : ''}`), { failureCode: code });
 export function classifyLMFailure(status, detail = '') {
   if ([401,403].includes(status)) return 'lm_auth';
@@ -23,6 +28,17 @@ export function validateConfig(raw) {
   const url = new URL(raw.server);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/' || url.port) throw Error('Adres serwera musi byc originem HTTPS, bez sciezki i hasla.');
   if (!/^lpa_[0-9a-f-]{36}\.[0-9a-f]{64}$/.test(raw.token)) throw Error('Nieprawidlowy klucz komputera AI.');
+  if (raw.workers !== undefined) {
+    if (!Array.isArray(raw.workers) || raw.workers.length !== 2) throw Error('Tryb rownolegly wymaga dwoch wykonawcow.');
+    const workers=raw.workers.map((worker,index)=>{
+      if (!worker || typeof worker !== 'object') throw Error('Nieprawidlowy wykonawca.');
+      const endpoint=localEndpoint(worker.endpoint);
+      if (worker.model !== undefined && (typeof worker.model !== 'string' || !worker.model || worker.model.length>160 || /coder|embedding/i.test(worker.model))) throw Error('Wymagany model wizyjny, nie Coder.');
+      return {endpoint,slot:`gpu-${index+1}`,...(worker.model?{model:worker.model}:{})};
+    });
+    if (workers[0].endpoint===workers[1].endpoint) throw Error('Dwie karty wymagaja dwoch osobnych lokalnych serwerow.');
+    return { server: url.origin, token: raw.token, workers };
+  }
   return { server: url.origin, token: raw.token };
 }
 export async function boundedJSON(response, max = 32768) {
@@ -39,10 +55,11 @@ export async function remote(config, path, body, signal, fetcher = fetch) {
   if (!response.ok) { await response.body?.cancel(); throw Object.assign(Error(`Serwer Wystawiacza: HTTP ${response.status}`), { status: response.status }); }
   return boundedJSON(response, path === 'claim' ? 5 * 1024 * 1024 : 32768);
 }
-export async function analyze(job, model, signal, fetcher = fetch, localToken = '') {
+export async function analyze(job, model, signal, fetcher = fetch, localToken = '', endpoint = LOCAL) {
+  endpoint=localEndpoint(endpoint);
   if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(job.image) || job.image.length > 4194304 || typeof job.instructions !== 'string' || job.instructions.length > 8000 || !job.schema) throw Error('Nieprawidlowe zadanie.');
   let response;
-  try { response = await fetcher(`${LOCAL}/v1/chat/completions`, { method: 'POST', redirect: 'error', signal,
+  try { response = await fetcher(`${endpoint}/v1/chat/completions`, { method: 'POST', redirect: 'error', signal,
     headers: { 'Content-Type': 'application/json', ...(localToken ? { Authorization: `Bearer ${localToken}` } : {}) },
     body: JSON.stringify({ model, temperature: 0, stream: false, max_tokens: 1800,
       messages: [{ role: 'system', content: job.instructions }, { role: 'user', content: [
@@ -61,56 +78,63 @@ export async function analyze(job, model, signal, fetcher = fetch, localToken = 
   if (data.choices?.[0]?.finish_reason !== 'stop' || typeof data.choices?.[0]?.message?.content !== 'string') throw failure('lm_incomplete');
   try { return JSON.parse(data.choices[0].message.content); } catch { throw failure('lm_json'); }
 }
-async function main() {
-  const file = process.argv[2];
-  if (!file) throw Error('Uruchom: node local-photo-worker.mjs komputer-ai.json');
-  const config = validateConfig(JSON.parse(await readFile(file, 'utf8')));
-  const localToken = process.env.LM_STUDIO_API_TOKEN || '';
-  const stop = new AbortController(); process.once('SIGINT', () => stop.abort()); process.once('SIGTERM', () => stop.abort());
-  const response = await fetch(`${LOCAL}/v1/models`, { redirect: 'error', signal: AbortSignal.timeout(10000), headers: localToken ? { Authorization: `Bearer ${localToken}` } : {} });
-  if (!response.ok) throw Error(`LM Studio: HTTP ${response.status}. Sprawdz serwer i ewentualny LM_STUDIO_API_TOKEN.`);
-  const models = (await boundedJSON(response)).data?.filter(item => typeof item.id === 'string').map(item => item.id) || [];
-  if (!models.length) throw Error('Brak modelu. Zaladuj pobrany model VL w LM Studio.');
-  models.forEach((name, i) => console.log(`${i + 1}. ${name}`));
-  const terminal = createInterface({ input: process.stdin, output: process.stdout });
-  let model;
-  try { const index = Number(await terminal.question('Numer modelu WIZYJNEGO (nie Coder): ')) - 1; model = models[index]; }
-  finally { terminal.close(); }
-  if (!model || /coder|embedding/i.test(model)) throw Error('Wybierz model wizyjny, np. Qwen2.5-VL-3B. Nie zmieniono obecnego modelu.');
-  console.log(`Komputer AI v2: ${model}. Polaczenie wychodzace HTTPS; brak otwartych portow. Ctrl+C zatrzymuje program.`);
-  while (!stop.signal.aborted) {
+export async function runLane(config, worker, signal, fetcher = fetch, sleeper = sleep) {
+  const {model,endpoint,slot,localToken=''}=worker;
+  while (!signal.aborted) {
     try {
-      const { job } = await remote(config, 'claim', { model }, AbortSignal.any([stop.signal, AbortSignal.timeout(20000)]));
+      const { job,parallelism } = await remote(config, 'claim', { model, ...(slot?{slot}:{}) }, AbortSignal.any([signal, AbortSignal.timeout(20000)]),fetcher);
+      if (slot==='gpu-2' && parallelism!==2) { console.error('gpu-2: wlacz 2 wykonawcow w panelu Komputer AI.'); return; }
       if (job) {
-        console.log('Odczytuje jedno zdjecie...');
+        console.log(`${slot||'gpu-1'}: odczytuje jedno zdjecie...`);
         let payload;
-        try { payload = { id: job.id, lease: job.lease, failed: false, result: await analyze(job, model, AbortSignal.any([stop.signal, AbortSignal.timeout(240000)]), fetch, localToken) }; }
+        try { payload = { id: job.id, lease: job.lease, failed: false, result: await analyze(job, model, AbortSignal.any([signal, AbortSignal.timeout(240000)]), fetcher, localToken,endpoint) }; }
         catch (error) {
-          if (stop.signal.aborted) break;
+          if (signal.aborted) break;
           const failureCode = safeFailureCode(error);
           console.error(`Odczyt nieudany: ${failureCode}. Szczegoly i wskazowka beda widoczne w Wystawiaczu.`);
           payload = { id: job.id, lease: job.lease, failed: true, failureCode };
         }
         // A lost acknowledgement only retries the result; it never repeats inference.
         for (let attempt = 0; attempt < 3; attempt++) {
-          try { await remote(config, 'finish', payload, AbortSignal.any([stop.signal, AbortSignal.timeout(15000)])); console.log(payload.failed ? 'Odczyt nieudany. Sprawdz model VL w LM Studio.' : 'Wynik odeslany.'); break; }
+          try { await remote(config, 'finish', payload, AbortSignal.any([signal, AbortSignal.timeout(15000)]),fetcher); console.log(`${slot||'gpu-1'}: ${payload.failed ? 'Odczyt nieudany. Sprawdz model VL.' : 'Wynik odeslany.'}`); break; }
           catch (error) {
             if (error.status === 400 && !payload.failed) {
-              await remote(config, 'finish', { id: job.id, lease: job.lease, failed: true, failureCode: 'lm_schema' }, AbortSignal.any([stop.signal, AbortSignal.timeout(15000)]));
+              await remote(config, 'finish', { id: job.id, lease: job.lease, failed: true, failureCode: 'lm_schema' }, AbortSignal.any([signal, AbortSignal.timeout(15000)]),fetcher);
               console.log('Wynik modelu nie przeszedl walidacji. Pola pozostaly bez zmian.'); break;
             }
             if ([400,401,403,409].includes(error.status) || attempt === 2) throw error;
-            await sleep(2000, null, { signal: stop.signal });
+            await sleeper(2000, null, { signal });
           }
         }
-      }
-      await sleep(5000, null, { signal: stop.signal });
+      } else await sleeper(5000, null, { signal });
     } catch (error) {
-      if (stop.signal.aborted) break;
+      if (signal.aborted) break;
       console.error(error.status ? `Blad polaczenia: HTTP ${error.status}.` : 'Brak polaczenia lub nieprawidlowy wynik. Ponowie za 15 s.');
       if ([401,403].includes(error.status)) break;
-      await sleep(15000, null, { signal: stop.signal }).catch(() => {});
+      await sleeper(15000, null, { signal }).catch(() => {});
     }
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(() => { console.error('Nie uruchomiono komputera AI. Sprawdz plik konfiguracji, model VL i serwer LM Studio 127.0.0.1:1234.'); process.exitCode = 1; });
+async function main() {
+  const file = process.argv[2];
+  if (!file) throw Error('Uruchom: node local-photo-worker.mjs komputer-ai.json');
+  const config = validateConfig(JSON.parse(await readFile(file, 'utf8')));
+  const stop = new AbortController(); process.once('SIGINT', () => stop.abort()); process.once('SIGTERM', () => stop.abort());
+  const workers=config.workers||[{endpoint:LOCAL}];
+  const terminal=createInterface({input:process.stdin,output:process.stdout});
+  try {
+    for (const worker of workers) {
+      worker.localToken=process.env[worker.slot==='gpu-2'?'LM_STUDIO_API_TOKEN_2':'LM_STUDIO_API_TOKEN']||'';
+      const response=await fetch(`${worker.endpoint}/v1/models`,{redirect:'error',signal:AbortSignal.timeout(10000),headers:worker.localToken?{Authorization:`Bearer ${worker.localToken}`}:{}});
+      if(!response.ok)throw Error('Nie odczytano modeli lokalnego serwera.');
+      const models=(await boundedJSON(response)).data?.filter(item=>typeof item.id==='string').map(item=>item.id)||[];
+      if(!models.length)throw Error('Zaladuj model VL na kazdym lokalnym serwerze.');
+      console.log(`${worker.slot||'gpu-1'}: ${worker.endpoint}`);
+      if(!worker.model){models.forEach((name,i)=>console.log(`${i+1}. ${name}`));worker.model=models[Number(await terminal.question('Numer modelu WIZYJNEGO (nie Coder): '))-1];}
+      if(!models.includes(worker.model)||/coder|embedding/i.test(worker.model))throw Error('Nieprawidlowy model wizyjny.');
+    }
+  } finally {terminal.close();}
+  console.log(`Komputer AI v3: ${workers.length} wykonawca/y. Tylko lokalne serwery; polaczenie wychodzace HTTPS. Ctrl+C zatrzymuje obydwu.`);
+  await Promise.all(workers.map(worker=>runLane(config,worker,stop.signal)));
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(() => { console.error('Nie uruchomiono komputera AI. Sprawdz konfiguracje i lokalne serwery modeli. Dwie karty wymagaja dwoch roznych adresow 127.0.0.1:PORT i migracji 035.'); process.exitCode = 1; });

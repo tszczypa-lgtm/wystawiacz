@@ -37,7 +37,7 @@ Nie przekazujemy kluczy Supabase/OpenAI/Allegro, komentarzy, sesji ani innych ko
 Plik konfiguracji jest sekretem: nie commituj go i nie wysylaj na czat.
 Brak CORS na endpointach workera; nie przyjmuja zadania z przegladarki.
 
-Maks. 5 aktywnych zdjec na konto, do 30 nowych zadan na minute, jedno przetwarzane naraz, obraz do 4 MiB
+Maks. 5 aktywnych zdjec na konto, do 30 nowych zadan na minute, domyslnie jedno przetwarzane naraz, obraz do 4 MiB
 w base64. Leasing trwa 5 minut; spozniony lub obcy wynik jest odrzucany.
 Kopia do lokalnego modelu jest zmniejszana do maks. 1280 px dluzszego boku
 dla ograniczenia pamieci GPU; oryginal i rozdzielczosc OCR OpenAI bez zmian.
@@ -86,13 +86,42 @@ z ostrzezeniem; nie uzupelniamy ich ani nie poprawiamy znakow. Dowod w wierszu
 etykiety, odrzucanie VIN i zakaz automatycznego wpisywania niepewnych numerow
 pozostaja obowiazkowe. Walidator OpenAI nie zostal zmieniony.
 
-Przetwarzane sa wszystkie przypisane zdjecia czesci, kolejno. Blad formatu
+Przetwarzane sa wszystkie przypisane zdjecia czesci. Blad formatu
 jednego odczytu nie pomija kolejnych zdjec. Niekompletna seria ma jawne
 liczniki sukcesow/bledow i nie uruchamia automatycznego wypelniania pol.
 Ponowienie korzysta z zapisanych poprawnych odczytow tych samych plikow,
 ale ponawia zdjecia z bledem. Brak przypisanego pliku blokuje udawanie
 kompletnego odczytu. Awaria calego komputera (offline, autoryzacja, pamiec)
 zatrzymuje serie z komunikatem; nigdy nie przelacza zdjec do chmury.
+
+## Opcjonalnie dwie karty
+
+Po migracji `supabase/035_local_photo_parallel.sql` panel Komputer AI pozwala
+wybrac 1 lub 2 wykonawcow. Migracja domyslnie pozostawia 1. Bez niej stary
+worker i stara konfiguracja dzialaja dalej; proba jawnego wlaczenia dwoch
+zwraca blad z nazwa migracji. Zmiana trybu wymaga pustej aktywnej kolejki.
+Nie trzeba obracac klucza ani modyfikowac sesji. Nowe kolumny dotycza tylko
+tabel lokalnego OCR; stare RPC i ich protokol pozostaja zgodne.
+
+Instrukcja dla komputera z kartami: `public/KOMPUTER-AI-DWIE-KARTY.md`.
+Program v3 z opcjonalnym polem `workers` uruchamia dwie petle, kazda z
+osobnym serwerem HTTP na 127.0.0.1. Serwery, modele i fizyczne przypisanie
+GPU trzeba skonfigurowac na tym komputerze. Nie deklarujemy automatycznej
+obslugi drugiej karty przez samo wskazanie portu.
+
+Przegladarka pobiera szerokosc kolejki ze statusu wlasnego konta i uruchamia
+maks. dwa odczyty. Numery, cache i rezultaty pozostaja przypisane do plikow,
+a agregacja zachowuje ich kolejnosc. Blad globalny przerywa pozostale zadania
+i czeka na usuniecie ich tymczasowych obrazow. Blad formatu pojedynczego
+odczytu zachowuje dotychczasowe zasady niekompletnej serii. Jedna aukcja bez
+kompletnego OCR nie otrzymuje automatycznych uzupelnien.
+
+Nowa funkcja `local_photo_lanes` serializuje przydzial blokada wiersza
+urzadzenia, ogranicza globalna liczbe aktywnych dzierzaw do 1/2 i jedna
+dzierzawe na slot. Ten sam id/lease chroni odbior wyniku w oryginalnym RPC.
+Stary worker tez zajmuje miejsce w limicie; nie uruchamiaj go razem z nowym.
+Nie ma gwarancji dokladnie jednego obliczenia po awarii: po wygasnieciu
+dzierzawy zdjecie moze byc odczytane ponownie, ale stary wynik jest odrzucany.
 
 ## Dokumentacja dostawcy
 
@@ -105,6 +134,10 @@ Testy `test-local-photo-ai.mjs`, `test-local-photo-ai-browser.mjs` oraz
 `test-local-photo-ai-db.mjs` obejmuja walidacje, konta, tokeny, leasing,
 odlaczenie, TTL, kolejke, brak fallbacku i oddzielenie cache providerow.
 Baza testowa jest osobnym tymczasowym PostgreSQL, bez danych produkcyjnych.
+Tryb dwoch wykonawcow obejmuja dodatkowo `test-local-photo-parallel.mjs`,
+`test-local-photo-parallel-sql.sql` i przypadki dwoch jednoczesnych odczytow
+oraz anulowania obu obrazow w tescie przegladarkowym. Testy nie potwierdzaja
+wydajnosci GTX 1070 / RX 580 ani konfiguracji runtime'u drugiego komputera.
 Regresje: `test-beta-api.mjs`, `test-background-ai-browser.mjs` oraz
 `test-inventory-batch.mjs`; TypeScript, ESLint i build.
 

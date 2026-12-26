@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 const root = new URL('../public/', import.meta.url), calls=[], errors=[];
-let offline=true,failFirst=true,orientationMode=false,orientationAttempt=0,readability='uncertain';
+let offline=true,failFirst=true,orientationMode=false,orientationAttempt=0,readability='uncertain',parallelism=1,activeReads=0,peakReads=0;
 const localJobs=new Map();
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://fixture'), path=url.pathname;
@@ -11,12 +11,14 @@ const server=createServer(async(req,res)=>{
     let raw='';for await(const chunk of req)raw+=chunk;
     const body=raw?JSON.parse(raw):null;calls.push({path,body,method:req.method});
     res.setHeader('Content-Type','application/json');
+    if(path==='/api/local-photo-ai/status')return res.end(JSON.stringify({parallel:{ready:true,parallelism}}));
     if(path==='/api/local-photo-ai/job') {
       if(req.method==='DELETE')return res.end(JSON.stringify({cancelled:true}));
       if(offline){res.statusCode=503;return res.end(JSON.stringify({message:'Komputer offline. Bez OpenAI.'}));}
       if(req.method==='POST'){localJobs.set(url.searchParams.get('id'),{fail:failFirst&&localJobs.size===0,empty:orientationMode&&++orientationAttempt===1});return res.end(JSON.stringify({state:'queued'}));}
       if(localJobs.get(url.searchParams.get('id'))?.empty)return res.end(JSON.stringify({state:'done',result:{provider:'local:fixture',numbers:[],lines:[],codes:[],warnings:[]}}));
       if(localJobs.get(url.searchParams.get('id'))?.fail)return res.end(JSON.stringify({state:'failed',result:{failureCode:'lm_label_structure',message:'Nieprawidlowa struktura zdjecia nr 1.'}}));
+      if(parallelism===2){activeReads++;peakReads=Math.max(peakReads,activeReads);await new Promise(resolve=>setTimeout(resolve,150));activeReads--;}
       return res.end(JSON.stringify({state:'done',result:{provider:'local:fixture',tier:'review',model:'wlasny-komputer',numbers:[{number:'1234567',lineIndex:0,kind:'oem',legibility:readability}],lines:['OEM 1234567'],codes:[],warnings:[]}}));
     }
     if(path.endsWith('/status'))return res.end(JSON.stringify({aiEnabled:true,publishing:true}));
@@ -130,6 +132,29 @@ try {
   await page.waitForFunction(()=>state.products[0].enteredPartNumber==='1234567');
   await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
   assert.equal(await page.evaluate(()=>state.products[0].betaLabelOCR.numbers[0].legibility),'clear','Validated readable local OEM follows existing automatic fill rules');
+  parallelism=2;
+  await page.evaluate(()=>{
+    for(let i=0;i<3;i++){const name=`parallel-${i}.jpg`,file=new File([name],name,{type:'image/jpeg'});state.localPhotosByName.set(name,{name,file,url:URL.createObjectURL(file)});}
+    state.products[0].photoNames=['parallel-0.jpg','parallel-1.jpg','parallel-2.jpg'];
+    delete state.products[0].betaLabelOCR;editProduct('one');
+  });
+  await page.locator('#betaSuggest').click();
+  await page.waitForFunction(()=>state.products[0].betaLabelOCR?.photos?.[2]?.photoName==='parallel-2.jpg');
+  await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
+  assert.equal(peakReads,2,'Opt-in two-worker mode submits two photo reads concurrently');
+  assert.deepEqual(await page.evaluate(()=>state.products[0].betaLabelOCR.photos.map(photo=>photo.photoName)),['parallel-0.jpg','parallel-1.jpg','parallel-2.jpg'],'Receipts preserve photo order');
+  await page.evaluate(()=>{
+    for(let i=0;i<3;i++){const name=`cancel-${i}.jpg`,file=new File([name],name,{type:'image/jpeg'});state.localPhotosByName.set(name,{name,file,url:URL.createObjectURL(file)});}
+    state.products[0].photoNames=['cancel-0.jpg','cancel-1.jpg','cancel-2.jpg'];delete state.products[0].betaLabelOCR;editProduct('one');
+  });
+  const beforeCancel=localJobs.size,deletesBefore=calls.filter(call=>call.method==='DELETE').length;
+  const enqueued=page.waitForResponse(response=>response.url().includes('/api/local-photo-ai/job')&&response.request().method()==='POST'&&localJobs.size>=beforeCancel+2);
+  await page.locator('#betaSuggest').click();
+  await enqueued;
+  await page.locator('#betaCancelAI').click();
+  await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
+  assert.equal(localJobs.size,beforeCancel+2,'Cancellation stops both active photos without starting the third');
+  assert.equal(calls.filter(call=>call.method==='DELETE').length,deletesBefore+2,'Both cancelled temporary images are deleted');
   assert.deepEqual(errors,[]);
   console.log('Local photo AI browser: all photos, rotated copies, cache upgrade, OCR diagnostics, readable OEM fill, uncertain review, no cloud fallback, cleanup and provider-specific cache passed. APIs mocked.');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

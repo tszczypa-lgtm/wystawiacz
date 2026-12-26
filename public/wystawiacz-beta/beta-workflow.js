@@ -260,8 +260,8 @@
     const localImageErrors=new Set(['lm_label_structure','lm_label_lines','lm_label_warnings','lm_label_codes','lm_schema','lm_json','lm_incomplete','lm_output_limit','lm_image_format']);
     const unchanged=(allowApplied=false)=> (job ? state.products.includes(product) && !product.allegroOfferId && !product.ovokoResult?.done && (product.enteredPartNumber||"")===numberBefore && JSON.stringify(product.photoNames||[])===JSON.stringify(names) : visible()&&(partNumber.value===numberBefore||allowApplied&&product.betaAIApplied?.number===partNumber.value)&&JSON.stringify(state.selectedPhotoNames)===JSON.stringify(names))&&available.every(item=>state.localPhotosByName.get(item.name)?.file===item.photo.file);
     if(visible())ocrResult.hidden=true;
-    for(const [index,{name,photo}] of available.entries()){
-      if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
+    async function readPhoto({name,photo},index,photoSignal){
+      if(photoSignal.aborted)throw new DOMException("Anulowano","AbortError");
       status(`Sprawdzam zdjecie ${index+1}/${available.length} tej aukcji. Szukam oznaczen...`);
       const fingerprint=await window.LabelOCR.fingerprint(photo.file);
       let data=labelCache.get(photo.file);
@@ -278,12 +278,12 @@
       if(!data){
         try{
           for(const rotation of local?[0,180,90,270]:[0]){
-            if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
+            if(photoSignal.aborted)throw new DOMException("Anulowano","AbortError");
             if(!unchanged())throw Error('Zmieniono aukcje lub zdjecia podczas odczytu. Pola pozostaly bez zmian.');
             if(rotation)status(`Sprawdzam zdjecie ${index+1}/${available.length}: automatyczny obrot kopii OCR ${rotation} stopni...`);
             const image=await window.LabelOCR.imageData(photo.file,local ? 1280 : 2400,rotation);
             if(!local)await reserveAIStart(true);
-            const next=local ? await window.LocalPhotoAI.read(image,controller.signal) : await ai("ocr",JSON.stringify({image}),"application/json");
+            const next=local ? await window.LocalPhotoAI.read(image,photoSignal) : await ai("ocr",JSON.stringify({image}),"application/json");
             data={...next,codes:[...new Set([...(data?.codes||[]),...(next.codes||[])])]};
             if(!local||data.numbers.length)break;
           }
@@ -292,7 +292,7 @@
         catch(error){
           if(!local||!error.photoFailure||!localImageErrors.has(error.code))throw error;
           if(!unchanged())throw Error('Zmieniono aukcje lub zdjecia podczas odczytu. Pola pozostaly bez zmian.');
-          failedPhotos.push({photoName:name,code:error.code});continue;
+          failedPhotos.push({photoName:name,code:error.code});return null;
         }
         labelCache.set(photo.file,data);
       }
@@ -302,7 +302,14 @@
       if(data.codes?.length)product.betaPhotoCodes[name]={types:data.codes,size:photo.file.size,lastModified:photo.file.lastModified,excluded:previous?previous.excluded:job ? job.skipCodes : el("betaSkipCodePhotos").checked};
       else delete product.betaPhotoCodes[name];
       schedule();if(visible())renderPhotos();
-      reads.push({name,data,fingerprint});
+      return {name,data,fingerprint};
+    }
+    if(local){
+      const width=await window.LocalPhotoAI.concurrency(controller.signal);
+      const results=await window.LocalPhotoAI.mapPhotos(available,width,readPhoto,controller.signal);
+      reads.push(...results.filter(Boolean));
+    }else{
+      for(const [index,item] of available.entries())reads.push(await readPhoto(item,index,controller.signal));
     }
     const persistReads=()=>{
       const combined=window.LabelOCR.combine(reads);

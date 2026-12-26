@@ -19,4 +19,7 @@ try {
   run('psql',[...args,'-f',path.join(root,'supabase/034_local_photo_ai.sql')]);
   run('psql',[...args,'-f',path.join(root,'supabase/034_local_photo_ai.sql')]);
   console.log(run('psql',[...args,'-f',path.join(root,'scripts/test-local-photo-ai-sql.sql')]));
+  run('psql',[...args,'-f',path.join(root,'supabase/035_local_photo_parallel.sql')]);
+  run('psql',[...args,'-f',path.join(root,'supabase/035_local_photo_parallel.sql')]);
+  console.log(run('psql',[...args,'-f',path.join(root,'scripts/test-local-photo-parallel-sql.sql')]));
 } finally { if(started)run('pg_ctl',['-D',dir,'-m','immediate','-w','stop']); }

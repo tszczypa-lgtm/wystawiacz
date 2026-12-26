@@ -32,6 +32,25 @@
       }
     } finally { await request(`job?id=${id}`, 'DELETE', null, AbortSignal.timeout(10000)).catch(() => {}); }
   }
+  async function concurrency(signal) {
+    const data=await request('status','GET',null,signal);
+    return data.parallel?.ready && data.parallel.parallelism===2 ? 2 : 1;
+  }
+  async function mapPhotos(items, limit, callback, signal) {
+    const stop=new AbortController(),combined=AbortSignal.any([signal,stop.signal]),results=new Array(items.length);
+    let cursor=0,firstError;
+    async function consume(){
+      while(!combined.aborted){
+        const index=cursor++;if(index>=items.length)return;
+        try{results[index]=await callback(items[index],index,combined);}
+        catch(error){if(!firstError)firstError=error;stop.abort(error);return;}
+      }
+    }
+    await Promise.all(Array.from({length:Math.min(items.length,limit===2?2:1)},consume));
+    if(firstError)throw firstError;
+    if(signal.aborted)throw signal.reason;
+    return results;
+  }
   function mount(container) {
     const label = document.createElement('label'), select = document.createElement('select'), link = document.createElement('a');
     select.id = 'localPhotoProvider'; select.setAttribute('aria-label', 'Odczyt zdjec');
@@ -41,5 +60,5 @@
     link.title = 'Dotyczy tylko odczytu zdjec. Opisy i wyszukiwanie nadal korzystaja z dotychczasowego AI.';
     container.append(label, link);
   }
-  window.LocalPhotoAI = { selected, consentKey, consentMessage, read, mount };
+  window.LocalPhotoAI = { selected, consentKey, consentMessage, read, mount, concurrency, mapPhotos };
 })();

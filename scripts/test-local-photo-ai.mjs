@@ -23,16 +23,17 @@ const env = { LOCAL_PHOTO_AI_ENABLED:'true', SUPABASE_SERVICE_ROLE_KEY:'server-s
 const image = 'data:image/jpeg;base64,' + Buffer.from([255,216,255,1,2,3,4,5,6,7,8,9]).toString('base64');
 const result = { lines:['OEM 1234567'],numbers:[{number:'1234567',lineIndex:0,kind:'oem',legibility:'clear'}],codes:[],warnings:[] };
 const req = (route, method='GET', body, authorization='Bearer user', origin='https://app.test') => new Request(`https://app.test/api/local-photo-ai/${route}`, { method, headers:{Authorization:authorization,...(origin?{Origin:origin}:{}),'Content-Type':'application/json'}, ...(body?{body:JSON.stringify(body)}:{}) });
-const original = fetch; let rpcArgs=[], dbResponse={}, suspended=false, entitled=true, authValid=true;
+const original = fetch; let rpcArgs=[], dbResponse={}, suspended=false, entitled=true, authValid=true,parallelAvailable=false;
 globalThis.fetch = async (input, options={}) => {
   const url = new URL(input);
   assert.equal(url.origin,'https://wgshalvkjfefavnbccil.supabase.co','No OpenAI/Allegro/Ovoko calls');
   if(url.pathname==='/auth/v1/user') return authValid ? Response.json({id:owner,email_confirmed_at:'today'}) : new Response('',{status:401});
   if(url.pathname.includes('customer_accounts')) return Response.json([{owner_id:owner,suspended,company:{},access_mode:entitled?'free':'standard'}]);
   if(url.pathname.includes('account_admins')) return Response.json([]);
-  assert.equal(url.pathname,'/rest/v1/rpc/local_photo_queue');
+  assert.ok(['/rest/v1/rpc/local_photo_queue','/rest/v1/rpc/local_photo_lanes'].includes(url.pathname));
   assert.equal(new Headers(options.headers).get('Authorization'),'Bearer server-secret');
   const args=JSON.parse(options.body); rpcArgs.push(args);
+  if(url.pathname.endsWith('local_photo_lanes')&&!parallelAvailable)return Response.json({message:'missing optional function'},{status:404});
   return Response.json(typeof dbResponse==='function'?dbResponse(args):dbResponse);
 };
 try {
@@ -45,9 +46,21 @@ try {
   assert.match(registered.token,/^lpa_[0-9a-f-]{36}\.[0-9a-f]{64}$/); assert.equal(rpcArgs.at(-1).p_owner,owner);
   assert.equal(JSON.stringify(rpcArgs.at(-1)).includes(registered.token),false,'Only token digest stored');
   const auth=`Bearer ${registered.token}`;
+  dbResponse={};
+  assert.equal((await(await handleLocalPhotoAI(req('status'),env)).json()).parallel.ready,false,'Missing optional migration keeps legacy status working');
+  assert.equal((await handleLocalPhotoAI(req('parallelism','POST',{parallelism:2}),env)).status,503,'Explicit parallel mode requires its migration');
+  parallelAvailable=true;dbResponse={parallelism:2};
+  assert.equal((await(await handleLocalPhotoAI(req('status'),env)).json()).parallel.parallelism,2);
+  assert.equal((await handleLocalPhotoAI(req('parallelism','POST',{parallelism:2,p_owner:'victim'}),env)).status,200);
+  assert.equal(rpcArgs.at(-1).p_owner,owner);assert.deepEqual(rpcArgs.at(-1).p_payload,{parallelism:2});
+  assert.equal((await handleLocalPhotoAI(req('parallelism','POST',{parallelism:3}),env)).status,400);
+  assert.equal((await handleLocalPhotoAI(req('parallelism','POST',{parallelism:2},'Bearer user','https://evil.test'),env)).status,403);
+  assert.equal((await handleLocalPhotoAI(req('claim','POST',{model:'vision',slot:'gpu-3'},auth,null),env)).status,400);
   assert.equal((await handleLocalPhotoAI(req('claim','POST',{model:'vision'},auth),env)).status,403,'Browser cannot use worker token');
   assert.equal((await handleLocalPhotoAI(req('claim','POST',{model:'vision'},'Bearer user',null),env)).status,401);
   dbResponse={job:{id:job,lease,image}};
+  await handleLocalPhotoAI(req('claim','POST',{model:'vision',slot:'gpu-2',p_owner:'victim'},auth,null),env);
+  assert.equal(rpcArgs.at(-1).p_owner,undefined);assert.deepEqual(rpcArgs.at(-1).p_payload,{model:'vision',slot:'gpu-2'});
   const claimed=await(await handleLocalPhotoAI(req('claim','POST',{model:'vision',p_owner:'victim',url:'https://evil.test'},auth,null),env)).json();
   assert.equal(rpcArgs.at(-1).p_owner,undefined); assert.deepEqual(rpcArgs.at(-1).p_payload,{model:'vision'});
   assert.equal(claimed.job.image,image); assert.ok(claimed.job.instructions); assert.ok(claimed.job.schema);
