@@ -2,7 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {createSupabaseBrowserClient} from '@/lib/supabase';
 
-type Status={device?:{online:boolean;model:string|null}|null;enabled?:boolean;online?:boolean;model?:string;token?:string;message?:string};
+type Status={device?:{online:boolean;model:string|null}|null;enabled?:boolean;online?:boolean;model?:string;token?:string;message?:string;webConfigured?:boolean};
 async function api(path:string,method='GET',body?:unknown):Promise<Status>{
  const client=createSupabaseBrowserClient(),{data}=await client.auth.getSession();
  if(!data.session)throw Error('Zaloguj sie ponownie.');
@@ -43,7 +43,7 @@ export function LocalAIPanel(){
   <div className="space-y-2 rounded-xl border border-white/15 p-4" role="status">
    <p>Zdjecia: <strong>{photo.device?.online?'Polaczone':'Niepolaczone'}</strong>{photo.device?.model?' - '+photo.device.model:''}</p>
    <p>Opisy: <strong>{text.enabled&&text.online?'Polaczone':text.enabled?'Program opisow niepolaczony':'Aktywacja przy pierwszym wyborze Moj komputer'}</strong>{text.model?' - '+text.model:''}</p>
-   <p>Internet: dane katalogu Allegro po numerze czesci. Pelna wyszukiwarka WWW nie jest podlaczona.</p>
+   <p>Internet: katalog Allegro po numerze czesci. {text.webConfigured?'Wyszukiwanie WWW jest skonfigurowane; wynik i dostepnosc widac w raporcie aukcji.':'Wyszukiwanie WWW wymaga klucza Brave Search po stronie serwera; obecnie nie jest podlaczone.'} Do wyszukiwarki trafia tylko numer czesci, bez zdjec i komentarzy.</p>
   </div>
   <div className="flex flex-wrap gap-3"><a className={button} href="/komputer-ai.zip?v=one-start-1" download>Pobierz komputer AI</a><button className={button} onClick={()=>void refresh()}>Odswiez status</button></div>
   <ol className="list-inside list-decimal space-y-2"><li>Na komputerze z kartami rozpakuj pakiet do folderu z obecnym komputer-ai.json. Zachowaj ten plik; nie tworz nowego klucza przy aktualizacji.</li><li>Po zakonczeniu starych zadan zamknij stare programy AI i uruchom tylko START-KOMPUTER-AI.cmd. Jedno okno obsluguje zdjecia i opisy.</li><li>W Opcjach AI wybierz Moj komputer. Ustawienie zostaje zapamietane. Publikacja i rezerwacje pozostaja bez zmian.</li></ol>

@@ -591,7 +591,7 @@
       await checkLabel(product,job);
       controller.signal.throwIfAborted();
       const labels=window.LabelOCR.selectionCandidates(product.betaLabelOCR||{});
-      job.payload.useWeb=false;job.payload.context.labelNumbers=labels.map(({number,kind})=>({number,kind}));
+      job.payload.useWeb=true;job.payload.context.labelNumbers=labels.map(({number,kind})=>({number,kind}));
       status('Proba lokalna: model tekstowy przygotowuje pelny szkic...');
       const result=await window.LocalDraftAI.run({payload:job.payload,labels},controller.signal);
       product.betaLocalTrial=result;schedule();await save();

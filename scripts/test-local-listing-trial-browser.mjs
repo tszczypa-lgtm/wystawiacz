@@ -35,6 +35,7 @@ try{
  assert.match(await page.locator('#localDraftTrialResult').textContent(),/0261 S16 707/);
  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'','Preview never silently fills OEM');
  const posted=calls.find(call=>call.path.endsWith('/draft/job')&&call.method==='POST');assert.equal(posted.body.labels.length,2);assert.equal(JSON.stringify(posted.body).includes('data:image/'),false);
+ assert.equal(posted.body.payload.useWeb,true,'Preview also receives internet evidence, not an intentionally blind model');
  assert.equal(calls.some(call=>/\/(suggest|ocr|select-number)$/.test(call.path)),false,'No OpenAI routes even when AI is disabled');
  await page.getByRole('button',{name:'Zastosuj po sprawdzeniu',exact:true}).click();
  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'169102698R');assert.equal(await page.evaluate(()=>state.products[0].price),'900','Manual price protected');

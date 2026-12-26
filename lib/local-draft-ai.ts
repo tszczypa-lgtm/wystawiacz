@@ -1,7 +1,8 @@
 import { accountContext,accountAccess,type AccountEnv } from './account-api';
 import { localListingInput,localListingResult,localListingSpec } from './local-listing';
-import {researchLocalCatalog} from './local-catalog';
-type Env=AccountEnv&{LOCAL_PHOTO_AI_ENABLED?:string};
+import {researchLocalCatalog,localResearchNumbers} from './local-catalog';
+import {researchLocalWeb} from './local-web';
+type Env=AccountEnv&{LOCAL_PHOTO_AI_ENABLED?:string;BRAVE_SEARCH_API_KEY?:string};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail=(status:number,message:string):never=>{throw Object.assign(Error(message),{status});};
 async function json(response:Request|Response,max=65536){
@@ -48,7 +49,7 @@ export async function handleLocalDraftAI(request:Request,env:Env){
   const context=await accountContext(request,env),access=accountAccess(context.account,env.BILLING_ENFORCED==='true',context.isAdmin);if(!access.allowed)fail(403,access.reason);
   if(request.method!=='GET'&&request.headers.get('Origin')!==url.origin||env.APP_ORIGIN&&env.APP_ORIGIN!==url.origin)fail(403,'Nieprawidlowe zrodlo.');
   const base={p_owner:context.user.id};
-  if(path==='status'&&request.method==='GET')return reply(await rpc(env,{...base,p_action:'status'}));
+  if(path==='status'&&request.method==='GET')return reply({...await rpc(env,{...base,p_action:'status'}),webConfigured:!!env.BRAVE_SEARCH_API_KEY});
   if(path==='configure'&&request.method==='POST'){
    const input=await json(request);if(typeof input.enabled!=='boolean')fail(400,'Nieprawidlowe ustawienie.');
    return reply(await rpc(env,{...base,p_action:'configure',p_payload:{enabled:input.enabled}}));
@@ -58,12 +59,14 @@ export async function handleLocalDraftAI(request:Request,env:Env){
    const input=localListingInput(await json(request));
    if(input.catalogRequested){
     const status=await rpc(env,{...base,p_action:'status'});if(!status.enabled)fail(403,'Najpierw wybierz Moj komputer w Opcjach AI.');if(!status.online)fail(503,'Model opisow jest niepolaczony.');
-    const candidates=[input.input.context.current.partNumber,...input.labels.filter(item=>item.legibility==='clear'&&item.kind!=='supplier').map(item=>item.number)].filter(Boolean);
-    input.catalog=await researchLocalCatalog(context.user.id,candidates,async path=>{
+    const candidates=localResearchNumbers(input.input.context.current.partNumber,input.labels);
+    const catalog=researchLocalCatalog(context.user.id,candidates,async path=>{
      const {handleAllegroApi}=await import('./allegro-api');
      const response=await handleAllegroApi(new Request(new URL(path,url.origin),{headers:{Authorization:request.headers.get('Authorization')||''}}),env);
      if(!response.ok){await response.body?.cancel();throw Error('catalog');}return json(response,512000);
     });
+    const [catalogResult,webResult]=await Promise.all([catalog,researchLocalWeb(context.user.id,candidates,env.BRAVE_SEARCH_API_KEY)]);
+    input.catalog=catalogResult;input.web=webResult;
    }
    return reply(await rpc(env,{...base,p_action:'enqueue',p_job:id,p_payload:{input,hash:await hash(JSON.stringify(input))}}));
   }

@@ -1,9 +1,17 @@
-export type CatalogSource={id:string;url:string;number:string;title:string};
+export type CatalogSource={id:string;url:string;number:string;title:string;provider?:'allegro'|'web';excerpt?:string};
 export type CatalogResearch={status:'not_requested'|'ready'|'empty'|'unavailable';sources:CatalogSource[]};
 type Row=Record<string,unknown>;
 const row=(value:unknown):Row=>value&&typeof value==='object'&&!Array.isArray(value)?value as Row:{};
 const list=(value:unknown)=>Array.isArray(value)?value:[];
 const compact=(value:string)=>value.toUpperCase().replace(/[^A-Z0-9]/g,'');
+export function localResearchNumbers(entered:string,labels:{number:string;kind:string;legibility:string}[]){
+ const score=(item:typeof labels[number])=>{
+  const number=compact(item.number);
+  const manufacturer=/^(?:\d{9}R|A\d{10}|(?:96|98)\d{8}|[A-Z0-9]{4}\d{2}[A-Z]\d{3}[A-Z]{2})$/.test(number);
+  return (item.kind==='supplier'?-10:0)+(manufacturer?4:0)+(item.kind==='oem'?1:0);
+ };
+ return [...new Set([entered,...labels.filter(item=>item.legibility==='clear').sort((a,b)=>score(b)-score(a)).map(item=>item.number)].filter(Boolean))];
+}
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const cache=new Map<string,{until:number;result:CatalogResearch}>(),limits=new Map<string,number[]>();
 export async function researchLocalCatalog(owner:string,numbers:string[],read:(path:string)=>Promise<unknown>):Promise<CatalogResearch>{

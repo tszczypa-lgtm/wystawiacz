@@ -29,7 +29,7 @@
  function show(result,apply){
   const dialog=document.createElement('dialog');dialog.id='localDraftTrialResult';dialog.style.cssText='max-width:900px;width:90vw;max-height:85vh;overflow:auto;padding:24px;border:1px solid #888;border-radius:16px';
   const title=document.createElement('h2');title.textContent='Pelna propozycja lokalna - do sprawdzenia';dialog.append(title);
-  const note=document.createElement('p');note.textContent='Bez internetu/katalogu i bez OpenAI. Nie zmieniono aukcji. Puste pola oznaczaja brak danych, nie potwierdzenie ich wartosci.';dialog.append(note);
+  const note=document.createElement('p');note.textContent='Bez OpenAI. Nie zmieniono aukcji. '+(result.sources?.length?'Wykorzystano dolaczone zrodla internetowe.':'Brak dopasowanych zrodel internetowych.')+' Puste pola oznaczaja brak danych, nie potwierdzenie ich wartosci.';dialog.append(note);
   const names={title:'Tytul',partName:'Nazwa czesci',partNumber:'Proponowany OEM',additionalNumbers:'Dodatkowe oznaczenia / Bosch',side:'Strona',conditionNotes:'Stan',pricePLN:'Cena PLN',location:'Magazyn',vehicleId:'Auto z listy',categoryId:'Kategoria',description:'Opis',parameters:'Parametry',warnings:'Ostrzezenia',questions:'Pytania'};
   for(const [key,name] of Object.entries(names)){const heading=document.createElement('h3'),value=document.createElement('pre');heading.textContent=name;value.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';const item=result.proposal[key];value.textContent=item==null||item===''?'Brak propozycji':typeof item==='string'?item:JSON.stringify(item,null,2);dialog.append(heading,value);}
   const feedback=document.createElement('p');feedback.setAttribute('role','status');

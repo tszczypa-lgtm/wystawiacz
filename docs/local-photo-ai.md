@@ -25,6 +25,29 @@ przez przegladarke. Brak katalogu nie zatrzymuje analizy OCR, ale wynik
 zawiera ostrzezenie. Nie jest to pelna wyszukiwarka WWW ani potwierdzenie
 producenta. Klucze Allegro nigdy nie trafiaja do modelu.
 
+Wyszukiwanie WWW jest obslugiwane po stronie serwera przez Brave Search.
+Wymaga sekretu `BRAVE_SEARCH_API_KEY` na Workerze; brak sekretu jest jawnie
+pokazywany w panelu i raporcie. Nie ma nowego trybu ani fallbacku do OpenAI.
+Do wyszukiwarki trafia wylacznie dokladny numer z OCR/formularza, bez zdjec,
+komentarzy, cen i kluczy portali. Maksymalnie dwa zapytania i cztery zrodla,
+limit czasu/rozmiaru, cache i limit na konto. Przekierowania sa odrzucane.
+Serwer nie otwiera adresow zwroconych przez model; przekazuje mu tylko
+tytuly i krotkie fragmenty wynikow z dokladnym dopasowaniem numeru.
+Nie omijamy CAPTCHA i nie uznajemy blokady wyszukiwarki za pusty sukces.
+Konfiguracja sekretu nie wymaga zmiany programu na komputerze z kartami.
+
+Lokalny prompt nie przekazuje zastepczych tytulow typu `Czesc 66` jako
+poprawnej nazwy. Wymaga oddzielnej nazwy, tytulu i opisu, niezaleznie od
+brakujacej ceny/kategorii. Gdy model pominie opis, ale zwroci nazwe z
+zaakceptowanym pochodzeniem, serwer moze zbudowac prosty opis z tej nazwy,
+OEM i oznaczen dostawcy. Nie dopisuje stanu, zgodnosci ani ceny. Bez nazwy
+zwraca jawnie wynik czesciowy, nie fikcyjna kompletna aukcje. Znane formaty
+Bosch sa oddzielane od OEM auta, nawet jesli OCR blednie oznaczyl je `oem`.
+
+Testy regresji: `test-local-listing-trial.mjs`, `test-local-web.mjs`,
+`test-local-listing-trial-browser.mjs`, `test-background-ai-browser.mjs`.
+Testy WWW uzywaja atrap; nie potwierdzaja waznosci realnego klucza Brave.
+
 Ponizsze sekcje dokumentuja poprzednie etapy i pliki zachowane do wycofania;
 ich przyciski i dodatkowe wybory nie sa juz aktualna instrukcja obslugi.
 
