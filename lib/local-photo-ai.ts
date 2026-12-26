@@ -87,8 +87,7 @@ export async function handleLocalPhotoAI(request: Request, env: LocalPhotoEnv) {
       else {
         try {
           const result = localLabelResult(input.result);
-          // Local OCR always requires the seller to verify numbers; no automatic OEM fill.
-          result.numbers = result.numbers.map(item => ({ ...item, legibility: 'uncertain' }));
+          // Readability is not catalog verification; keep the validated model assessment.
           payload = { lease: input.lease, failed: false, result: { ...result, model: 'wlasny-komputer', provider: `local:${token[2]}`, tier: 'review' } };
         } catch (error) {
           if (!(error instanceof LocalLabelError)) throw error;

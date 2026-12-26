@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 const root = new URL('../public/', import.meta.url), calls=[], errors=[];
-let offline=true,failFirst=true;
+let offline=true,failFirst=true,orientationMode=false,orientationAttempt=0,readability='uncertain';
 const localJobs=new Map();
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://fixture'), path=url.pathname;
@@ -14,9 +14,10 @@ const server=createServer(async(req,res)=>{
     if(path==='/api/local-photo-ai/job') {
       if(req.method==='DELETE')return res.end(JSON.stringify({cancelled:true}));
       if(offline){res.statusCode=503;return res.end(JSON.stringify({message:'Komputer offline. Bez OpenAI.'}));}
-      if(req.method==='POST'){localJobs.set(url.searchParams.get('id'),{fail:failFirst&&localJobs.size===0});return res.end(JSON.stringify({state:'queued'}));}
+      if(req.method==='POST'){localJobs.set(url.searchParams.get('id'),{fail:failFirst&&localJobs.size===0,empty:orientationMode&&++orientationAttempt===1});return res.end(JSON.stringify({state:'queued'}));}
+      if(localJobs.get(url.searchParams.get('id'))?.empty)return res.end(JSON.stringify({state:'done',result:{provider:'local:fixture',numbers:[],lines:[],codes:[],warnings:[]}}));
       if(localJobs.get(url.searchParams.get('id'))?.fail)return res.end(JSON.stringify({state:'failed',result:{failureCode:'lm_label_structure',message:'Nieprawidlowa struktura zdjecia nr 1.'}}));
-      return res.end(JSON.stringify({state:'done',result:{provider:'local:fixture',tier:'review',model:'wlasny-komputer',numbers:[{number:'1234567',lineIndex:0,kind:'oem',legibility:'uncertain'}],lines:['OEM 1234567'],codes:[],warnings:[]}}));
+      return res.end(JSON.stringify({state:'done',result:{provider:'local:fixture',tier:'review',model:'wlasny-komputer',numbers:[{number:'1234567',lineIndex:0,kind:'oem',legibility:readability}],lines:['OEM 1234567'],codes:[],warnings:[]}}));
     }
     if(path.endsWith('/status'))return res.end(JSON.stringify({aiEnabled:true,publishing:true}));
     if(path.endsWith('/suggest'))return res.end(JSON.stringify({model:'fixture',proposal:{title:'POMPA TEST',partNumber:null,description:null,pricePLN:null,parameters:[],evidence:[],warnings:[],questions:[]}}));
@@ -36,6 +37,21 @@ try {
   const page=await browser.newPage();page.on('pageerror',error=>errors.push(error.message));page.on('dialog',dialog=>dialog.accept());
   await page.goto(`http://127.0.0.1:${server.address().port}/wystawiacz-beta/index.html#owner=00000000-0000-0000-0000-000000000001&release=1&mode=phone`);
   await page.waitForFunction(()=>window.BetaWorkflow?.canEdit());
+  const rotatedCopies=await page.evaluate(async()=>{
+    const canvas=document.createElement('canvas');canvas.width=80;canvas.height=40;
+    const ctx=canvas.getContext('2d');ctx.fillStyle='red';ctx.fillRect(0,0,40,40);ctx.fillStyle='blue';ctx.fillRect(40,0,40,40);
+    const file=new File([await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))],'orientation.png',{type:'image/png'});
+    const before=await LabelOCR.fingerprint(file),results=[];
+    for(const angle of [0,180,90,270]){
+      const image=new Image();image.src=await LabelOCR.imageData(file,1280,angle);await image.decode();
+      const output=document.createElement('canvas');output.width=image.width;output.height=image.height;
+      const context=output.getContext('2d');context.drawImage(image,0,0);
+      const pixel=context.getImageData(5,5,1,1).data;
+      results.push({width:image.width,height:image.height,red:pixel[0]>pixel[2]});
+    }
+    return {results,unchanged:before===await LabelOCR.fingerprint(file)};
+  });
+  assert.deepEqual(rotatedCopies,{results:[{width:80,height:40,red:true},{width:80,height:40,red:false},{width:40,height:80,red:true},{width:40,height:80,red:false}],unchanged:true},'All four OCR copies rotate pixels without mutating the source');
   assert.equal(await page.locator('#localPhotoProvider').inputValue(),'cloud','Existing provider remains default');
   await page.evaluate(()=>{
     for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
@@ -82,6 +98,38 @@ try {
   await page.locator('#betaSuggest').click();
   await page.waitForFunction(()=>state.products[0].betaAIError?.message.includes('Brakuje plikow'));
   assert.equal(localJobs.size,jobsBeforeMissing,'Missing assigned photos block pretending the batch is complete');
+  orientationMode=true;
+  await page.evaluate(()=>{
+    const file=new File(['fresh-orientation-fixture'],'label-0.jpg',{type:'image/jpeg'});
+    state.localPhotosByName.set(file.name,{name:file.name,file,url:URL.createObjectURL(file)});
+    state.products[0].mobileExpectedPhotos=[];
+    state.products[0].photoNames=['label-0.jpg'];
+    state.products[0].betaLabelOCR={version:2,photos:[{photoName:'label-0.jpg',fingerprint:'fixture-fingerprint',provider:'local:fixture',numbers:[],lines:[],codes:[],warnings:[]}]};
+    window.fixtureRotations=[];
+    LabelOCR.imageData=async(file,size,rotation)=>{window.fixtureRotations.push(rotation);return 'data:image/jpeg;base64,/9j/AAAA';};
+    editProduct('one');
+  });
+  await page.locator('#betaSuggest').click();
+  await page.waitForFunction(()=>state.products[0].betaLabelOCR?.photos?.[0]?.localOrientationVersion===1);
+  await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
+  assert.deepEqual(await page.evaluate(()=>window.fixtureRotations),[0,180],'Old empty cache is refreshed; upside-down copy is retried automatically');
+  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'','Orientation retry does not weaken number confirmation');
+  assert.equal(calls.filter(call=>call.path.endsWith('/ocr')).length,cloudBefore+1,'Rotation uses local AI only');
+  await page.locator('#betaOpenAIDiagnostics').click();
+  assert.match(await page.locator('#betaAIDiagnosticReport').inputValue(),/1234567.*niepewny odczyt modelu/,'Diagnostics expose the actual OCR candidate, not just an empty cloud input');
+  assert.match(await page.locator('#betaAIDiagnosticReport').inputValue(),/OEM 1234567/,'Diagnostics include original label lines');
+  await page.evaluate(()=>document.getElementById('betaAIDiagnosticsDialog').close());
+  orientationMode=false;readability='clear';
+  await page.evaluate(()=>{
+    const file=new File(['clear-fixture'],'label-0.jpg',{type:'image/jpeg'});
+    state.localPhotosByName.set(file.name,{name:file.name,file,url:URL.createObjectURL(file)});
+    delete state.products[0].betaLabelOCR;
+    editProduct('one');
+  });
+  await page.locator('#betaSuggest').click();
+  await page.waitForFunction(()=>state.products[0].enteredPartNumber==='1234567');
+  await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
+  assert.equal(await page.evaluate(()=>state.products[0].betaLabelOCR.numbers[0].legibility),'clear','Validated readable local OEM follows existing automatic fill rules');
   assert.deepEqual(errors,[]);
-  console.log('Local photo AI browser: optional default, offline no fallback, frozen queued provider, no automatic OEM, no cloud re-review, cleanup and provider-specific cache passed. APIs mocked.');
+  console.log('Local photo AI browser: all photos, rotated copies, cache upgrade, OCR diagnostics, readable OEM fill, uncertain review, no cloud fallback, cleanup and provider-specific cache passed. APIs mocked.');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

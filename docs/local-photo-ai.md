@@ -49,10 +49,17 @@ Po wylaczeniu flagi pozostaw `LOCAL_PHOTO_AI_ENABLED=false`, nie usuwaj jej,
 aby sprzatanie kolejki nadal dzialalo. Usuwanie danych z kopii zapasowych
 podlega zasadom Supabase. Nie deklarujemy przetwarzania calkowicie offline.
 
-Wyniki sa ograniczone walidatorem istniejacego OCR. Wszystkie lokalne numery
-maja `legibility=uncertain`: sprzedawca musi je sprawdzic. Nie mozna zagwarantowac
+Wyniki sa ograniczone walidatorem istniejacego OCR. Zachowujemy czytelnosc
+zwracana przez model (`clear` lub `uncertain`), tak jak w chmurowym OCR.
+`clear` oznacza czytelny odczyt, nie potwierdzenie katalogowe. Nie mozna zagwarantowac
 poprawnego odczytu OEM ani zgodnosci z autem. Lokalny model nie ma narzedzi
 wyszukiwania, dostepu do plikow ani uprawnien publikacji.
+
+Lokalny OCR bez numeru probuje kopii w orientacjach 0, 180, 90 i 270 stopni.
+Pierwszy odczyt z numerem zatrzymuje ponawianie. Kopie sa przygotowywane w
+przegladarce; oryginaly i kolejnosc zdjec oferty nie sa zmieniane. Wyniki
+sprzed tej strategii sa odczytywane ponownie. Nie jest to korekcja perspektywy
+ani gwarancja skutecznosci OCR. Szczegoly AI pokazuja numery i wiersze etykiet.
 
 ## Wycofanie
 

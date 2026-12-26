@@ -4,16 +4,20 @@
     if(!fingerprints.has(file))fingerprints.set(file,file.arrayBuffer().then(buffer=>crypto.subtle.digest("SHA-256",buffer)).then(buffer=>Array.from(new Uint8Array(buffer),byte=>byte.toString(16).padStart(2,"0")).join("")));
     return fingerprints.get(file);
   }
-  async function imageData(file, maxDimension = 2400) {
+  async function imageData(file, maxDimension = 2400, rotation = 0) {
+    if (![0,90,180,270].includes(rotation)) throw Error("Nieprawidlowy obrot kopii OCR.");
     const prepared = window.PhotoUpload ? await window.PhotoUpload.prepare(file) : file;
     const url = URL.createObjectURL(prepared), image = new Image();
     try {
       await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = () => reject(Error("Nie odczytano fotografii. Wybierz JPEG, PNG lub WebP.")); image.src = url; });
       if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth * image.naturalHeight > 80000000) throw Error("Nieprawidlowy lub zbyt duzy obraz.");
       const scale = Math.min(1, Math.min(2400, Math.max(256, maxDimension)) / Math.max(image.naturalWidth, image.naturalHeight));
-      const canvas = document.createElement("canvas"); canvas.width = Math.round(image.naturalWidth * scale); canvas.height = Math.round(image.naturalHeight * scale);
+      const width = Math.round(image.naturalWidth * scale), height = Math.round(image.naturalHeight * scale);
+      const canvas = document.createElement("canvas"); canvas.width = rotation % 180 ? height : width; canvas.height = rotation % 180 ? width : height;
       const ctx = canvas.getContext("2d"); if (!ctx) throw Error("Przegladarka nie przygotowala zdjecia.");
-      ctx.fillStyle = "white"; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "white"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.translate(canvas.width / 2, canvas.height / 2); ctx.rotate(rotation * Math.PI / 180);
+      ctx.drawImage(image, -width / 2, -height / 2, width, height);
       const data = canvas.toDataURL("image/jpeg", 0.94);
       if (!data.startsWith("data:image/jpeg;base64,") || data.length > 4 * 1024 * 1024) throw Error("Zdjecie etykiety jest zbyt duze. Wybierz blizsze ujecie samej etykiety.");
       return data;
@@ -82,7 +86,7 @@
     }
     const priority=item=>item.legibility!=="clear"?3:item.kind==="oem"?0:item.kind==="supplier"?1:2;
     const ordered=[...numbers.values()].map(summarize).sort((a,b)=>priority(a)-priority(b)||compare(compact(a.number),compact(b.number)));
-    return {numbers:ordered,warnings:[...new Set(warnings)],photos:reads.map(read=>({photoName:read.name,fingerprint:read.fingerprint,lines:read.data.lines||[],numbers:read.data.numbers,codes:read.data.codes||[],warnings:read.data.warnings||[],model:read.data.model,tier:read.data.tier,...(read.data.provider?{provider:read.data.provider}:{})}))};
+    return {numbers:ordered,warnings:[...new Set(warnings)],photos:reads.map(read=>({photoName:read.name,fingerprint:read.fingerprint,lines:read.data.lines||[],numbers:read.data.numbers,codes:read.data.codes||[],warnings:read.data.warnings||[],model:read.data.model,tier:read.data.tier,...(read.data.provider?{provider:read.data.provider}:{}),...(read.data.localOrientationVersion?{localOrientationVersion:read.data.localOrientationVersion}:{})}))};
   }
   function show(container, data, context) {
     container.replaceChildren(); container.hidden = false;

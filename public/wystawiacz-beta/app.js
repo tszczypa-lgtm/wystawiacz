@@ -692,6 +692,18 @@ function bindPhotoCodeBadges(container) {
 }
 
 const photoTileCache=new Map();
+function photoBrowserPhotos() {
+  const photos=[...state.localPhotosByName.values()];
+  if(!state.products.some(product=>product.mobileCaptureSessionId))return photos;
+  const ordered=new Map();
+  for(const product of state.products){
+    const assigned=new Set(product.photoNames||[]);
+    const names=product.mobileCaptureSessionId?[...(product.mobileExpectedPhotos||[]).filter(name=>assigned.has(name)),...(product.photoNames||[])]:product.photoNames||[];
+    for(const name of names){const photo=state.localPhotosByName.get(name);if(photo&&!ordered.has(name))ordered.set(name,photo);}
+  }
+  for(const photo of photos)if(!ordered.has(photo.name))ordered.set(photo.name,photo);
+  return [...ordered.values()];
+}
 function renderPhotos() {
   for (const name of state.selectedPhotoNames) {
     const photo = state.localPhotosByName.get(name);
@@ -703,7 +715,7 @@ function renderPhotos() {
   titleSuggestions.refresh();
   const selectedCount = state.selectedPhotoNames.length;
   photoCounter.textContent = `${selectedCount} ${selectedCount === 1 ? "zdjęcie" : "zdjęć"}`;
-  const folderPhotos = [...state.localPhotosByName.values()];
+  const folderPhotos = photoBrowserPhotos();
   photoBrowser.classList.toggle("hidden", folderPhotos.length === 0);
   photoBrowserEmpty.classList.toggle("hidden", folderPhotos.length > 0);
   folderSummary.classList.toggle("hidden", selectedCount === 0);
@@ -1889,7 +1901,7 @@ function togglePhoto(name) {
 }
 
 function navigatePhoto(direction) {
-  const names = [...state.localPhotosByName.keys()];
+  const names = photoBrowserPhotos().map(photo=>photo.name);
   if (!names.length) return;
   const currentIndex = Math.max(names.indexOf(previewPhotoName), 0);
   previewPhotoName = names[(currentIndex + direction + names.length) % names.length];

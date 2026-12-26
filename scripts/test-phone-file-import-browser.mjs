@@ -65,6 +65,20 @@ try{
   assert.equal(await page.evaluate(id=>BetaMobile.isFileSession(id),payload.id),true,'Refreshing remote list preserves imported source');
   const before=calls.length;await page.evaluate(()=>BetaMobile.refreshActive());
   assert.equal(calls.slice(before).some(call=>call.path==='/api/capture/session'),false);
+  const photoOrderChecks=await page.evaluate(()=>{
+    const base=structuredClone(state.products[0]),names=['b2.jpg','a2.jpg','extra.jpg','a1.jpg','b1.jpg'];
+    state.localPhotosByName=new Map(names.map(name=>{const file=new File(['fixture'],name,{type:'image/jpeg'});return [name,{name,file,url:URL.createObjectURL(file)}];}));
+    state.products=[{...base,id:'a',photoNames:['a2.jpg','a1.jpg'],mobileExpectedPhotos:['a1.jpg','a2.jpg']},{...base,id:'b',photoNames:['b1.jpg','b2.jpg'],mobileExpectedPhotos:['b1.jpg','b2.jpg']}];
+    state.selectedPhotoNames=['a2.jpg','a1.jpg'];previewPhotoName='a1.jpg';renderPhotos();
+    const grid=()=>[...document.querySelectorAll('.photo-choice')].map(node=>node.dataset.photoName);
+    const phone=grid();navigatePhoto(1);const next=previewPhotoName;
+    renderPhotos();const rerender=grid(),publication=state.products.map(product=>publicationPhotoNames(product));
+    state.products.forEach(product=>{delete product.mobileCaptureSessionId;delete product.mobileExpectedPhotos;});
+    state.photoOrder=names;
+    renderPhotos();const manual=grid();previewPhotoName='b2.jpg';navigatePhoto(1);
+    return {phone,next,rerender,publication,manual,manualNext:previewPhotoName,mapOrder:[...state.localPhotosByName.keys()]};
+  });
+  assert.deepEqual(photoOrderChecks,{phone:['a1.jpg','a2.jpg','b1.jpg','b2.jpg','extra.jpg'],next:'a2.jpg',rerender:['a1.jpg','a2.jpg','b1.jpg','b2.jpg','extra.jpg'],publication:[['a2.jpg','a1.jpg'],['b1.jpg','b2.jpg']],manual:['b2.jpg','a2.jpg','extra.jpg','a1.jpg','b1.jpg'],manualNext:'a2.jpg',mapOrder:['b2.jpg','a2.jpg','extra.jpg','a1.jpg','b1.jpg']},'Phone thumbnails and navigation follow parts, preserving main photo, publication order and manual folder sorting');
   const other=await context.newPage();await other.goto(`${base}#owner=00000000-0000-4000-8000-000000000099&release=1&mode=phone`);
   await other.waitForFunction(()=>window.BetaWorkflow?.canEdit());
   assert.equal(await other.evaluate(id=>BetaStorage.getItem(`phone-file-session:${id}`),payload.id),null,'Cached file is account-scoped');

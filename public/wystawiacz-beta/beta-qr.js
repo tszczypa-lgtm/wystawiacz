@@ -86,7 +86,7 @@
     }
     const render = renderPhotos;
     renderPhotos = function () {
-      options.state.localPhotosByName = new Map(ordered().map(photo => [photo.name, photo]));
+      if(!options.state.products.some(product=>product.mobileCaptureSessionId))options.state.localPhotosByName = new Map(ordered().map(photo => [photo.name, photo]));
       render(); refresh();
     };
     const toggle = togglePhoto;

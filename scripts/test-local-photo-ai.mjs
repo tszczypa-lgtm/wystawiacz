@@ -53,7 +53,9 @@ try {
   assert.equal(claimed.job.image,image); assert.ok(claimed.job.instructions); assert.ok(claimed.job.schema);
   dbResponse={saved:true};
   assert.equal((await handleLocalPhotoAI(req('finish','POST',{id:job,lease,failed:false,result},auth,null),env)).status,200);
-  assert.equal(rpcArgs.at(-1).p_payload.result.numbers[0].legibility,'uncertain','No local OEM auto-fill');
+  assert.equal(rpcArgs.at(-1).p_payload.result.numbers[0].legibility,'clear','Preserve model readability instead of forcing uncertainty');
+  await handleLocalPhotoAI(req('finish','POST',{id:job,lease,failed:false,result:{...result,numbers:result.numbers.map(item=>({...item,legibility:'uncertain'}))}},auth,null),env);
+  assert.equal(rpcArgs.at(-1).p_payload.result.numbers[0].legibility,'uncertain','Ambiguous model output stays uncertain');
   assert.equal(rpcArgs.at(-1).p_payload.result.provider.startsWith('local:'),true);
   assert.equal((await handleLocalPhotoAI(req('finish','POST',{id:job,lease,failed:false,result:{numbers:'wrong'}},auth,null),env)).status,200);
   assert.equal(rpcArgs.at(-1).p_payload.failed,true);
