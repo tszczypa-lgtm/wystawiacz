@@ -23,6 +23,8 @@ const found=await researchLocalWeb('found',['9823457080'],'server-only',fetcher)
 assert.equal(found.status,'ready');assert.equal(found.sources.length,1);assert.equal(found.sources[0].provider,'web');assert.match(found.sources[0].excerpt,/Peugeot/);
 assert.equal((await researchLocalWeb('found',['9823457080'],'server-only',()=>{throw Error('cache miss');})).status,'ready');
 assert.equal((await researchLocalWeb('failed',['9823457080'],'server-only',async()=>new Response('quota',{status:429}))).status,'unavailable');
+assert.equal((await researchLocalWeb('failed',['9823457080'],'server-only',fetcher)).reason,'quota');
+assert.equal((await researchLocalWeb('auth',['9823457080'],'server-only',async()=>new Response('secret must not be forwarded',{status:401}))).reason,'authentication');
 assert.equal((await researchLocalWeb('redirect',['9823457080'],'server-only',async()=>new Response(null,{status:302,headers:{Location:'http://localhost'}}))).status,'unavailable');
 assert.equal((await researchLocalWeb('huge',['9823457080'],'server-only',async()=>new Response('x'.repeat(256001)))).status,'unavailable');
 assert.equal((await researchLocalWeb('empty',['9823457080'],'server-only',async()=>Response.json({web:{results:[]}}))).status,'empty');

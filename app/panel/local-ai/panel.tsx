@@ -2,7 +2,8 @@
 import {useEffect,useRef,useState} from 'react';
 import {createSupabaseBrowserClient} from '@/lib/supabase';
 
-type Status={device?:{online:boolean;model:string|null}|null;enabled?:boolean;online?:boolean;model?:string;token?:string;message?:string;webConfigured?:boolean};
+type WebCheck={status:string;reason?:string;sources:{id:string;title:string;url:string}[]};
+type Status={device?:{online:boolean;model:string|null}|null;enabled?:boolean;online?:boolean;model?:string;token?:string;message?:string;webConfigured?:boolean;webCheck?:WebCheck};
 async function api(path:string,method='GET',body?:unknown):Promise<Status>{
  const client=createSupabaseBrowserClient(),{data}=await client.auth.getSession();
  if(!data.session)throw Error('Zaloguj sie ponownie.');
@@ -14,6 +15,7 @@ async function api(path:string,method='GET',body?:unknown):Promise<Status>{
 }
 export function LocalAIPanel(){
  const [photo,setPhoto]=useState<Status>({}),[text,setText]=useState<Status>({}),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[token,setToken]=useState('');
+ const [webCheck,setWebCheck]=useState<WebCheck|null>(null),[checkingWeb,setCheckingWeb]=useState(false);
  const active=useRef(false),changing=useRef(false);
  const [loaded,setLoaded]=useState(false);
  const button='rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-bold hover:bg-white/10 disabled:opacity-40';
@@ -23,7 +25,7 @@ export function LocalAIPanel(){
  }
  useEffect(()=>{
   active.current=true;const initial=setTimeout(()=>void refresh(),0),timer=setInterval(()=>void refresh(),15000);
-  const {data}=createSupabaseBrowserClient().auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){setToken('');setPhoto({});setText({});setLoaded(false);}});
+  const {data}=createSupabaseBrowserClient().auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){setToken('');setPhoto({});setText({});setWebCheck(null);setLoaded(false);}});
   return()=>{active.current=false;clearTimeout(initial);clearInterval(timer);data.subscription.unsubscribe();};
  },[]);
  async function connect(){
@@ -38,12 +40,18 @@ export function LocalAIPanel(){
  async function copyGuide(){
   try{const r=await fetch('/KOMPUTER-AI-START.md',{credentials:'omit',cache:'no-store'});if(!r.ok)throw Error();const value=await r.text();if(!value.startsWith('# Komputer AI - jeden start')||value.length>10000)throw Error();await navigator.clipboard.writeText(value);setMessage('Skopiowano konfiguracje dla GPT na drugim komputerze.');}catch{setMessage('Nie skopiowano instrukcji. Otworz ja z pobranego pakietu.');}
  }
+ async function checkWeb(){
+  if(checkingWeb)return;setCheckingWeb(true);setWebCheck(null);
+  try{const result=await api('draft/check-web','POST',{});setWebCheck(result.webCheck||null);}catch(error){setMessage((error as Error).message);}finally{setCheckingWeb(false);}
+ }
  return <section className="max-w-3xl space-y-5"><h1 className="text-2xl font-bold">Moj komputer AI</h1>
   <p>W Wystawiaczu wybierz tylko <strong>OpenAI</strong> albo <strong>Moj komputer</strong>. Dalej korzystasz ze zwyklego Wypelnij AI, takze dla zaznaczonych aukcji.</p>
   <div className="space-y-2 rounded-xl border border-white/15 p-4" role="status">
    <p>Zdjecia: <strong>{photo.device?.online?'Polaczone':'Niepolaczone'}</strong>{photo.device?.model?' - '+photo.device.model:''}</p>
    <p>Opisy: <strong>{text.enabled&&text.online?'Polaczone':text.enabled?'Program opisow niepolaczony':'Aktywacja przy pierwszym wyborze Moj komputer'}</strong>{text.model?' - '+text.model:''}</p>
    <p>Internet: katalog Allegro po numerze czesci. {text.webConfigured?'Wyszukiwanie WWW jest skonfigurowane; wynik i dostepnosc widac w raporcie aukcji.':'Wyszukiwanie WWW wymaga klucza Brave Search po stronie serwera; obecnie nie jest podlaczone.'} Do wyszukiwarki trafia tylko numer czesci, bez zdjec i komentarzy.</p>
+   <button className={button} disabled={checkingWeb||!text.webConfigured} onClick={()=>void checkWeb()}>{checkingWeb?'Sprawdzam WWW...':'Sprawdz WWW'}</button>
+   {webCheck&&<div className="space-y-2 text-sm"><p>{webCheck.status==='ready'?'WWW odpowiada. Znaleziono zrodla dla numeru 98221SG230.':webCheck.status==='empty'?'WWW odpowiedzialo, ale nie znaleziono dokladnego numeru.':webCheck.status==='not_configured'?'Brak klucza wyszukiwarki na serwerze.':webCheck.reason==='authentication'?'Wyszukiwarka odrzucila klucz lub jego uprawnienia.':webCheck.reason==='quota'?'Wyszukiwarka zwrocila limit zapytan.':'Wyszukiwarka jest chwilowo niedostepna.'} Ten test nie uruchamia AI, nie zmienia aukcji i nie publikuje.</p>{webCheck.sources.map(source=><p key={source.id}><a className="text-orange-400 underline" href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a></p>)}</div>}
   </div>
   <div className="flex flex-wrap gap-3"><a className={button} href="/komputer-ai.zip?v=one-start-1" download>Pobierz komputer AI</a><button className={button} onClick={()=>void refresh()}>Odswiez status</button></div>
   <ol className="list-inside list-decimal space-y-2"><li>Na komputerze z kartami rozpakuj pakiet do folderu z obecnym komputer-ai.json. Zachowaj ten plik; nie tworz nowego klucza przy aktualizacji.</li><li>Po zakonczeniu starych zadan zamknij stare programy AI i uruchom tylko START-KOMPUTER-AI.cmd. Jedno okno obsluguje zdjecia i opisy.</li><li>W Opcjach AI wybierz Moj komputer. Ustawienie zostaje zapamietane. Publikacja i rezerwacje pozostaja bez zmian.</li></ol>

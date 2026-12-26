@@ -1,6 +1,6 @@
 import type {CatalogSource} from './local-catalog';
 
-export type WebResearch={status:'not_requested'|'not_configured'|'ready'|'empty'|'unavailable';sources:CatalogSource[]};
+export type WebResearch={status:'not_requested'|'not_configured'|'ready'|'empty'|'unavailable';sources:CatalogSource[];reason?:'authentication'|'quota'|'provider'};
 type Row=Record<string,unknown>;
 const row=(value:unknown):Row=>value&&typeof value==='object'&&!Array.isArray(value)?value as Row:{};
 const compact=(value:string)=>value.toUpperCase().replace(/[^A-Z0-9]/g,'');
@@ -23,12 +23,12 @@ export async function researchLocalWeb(owner:string,numbers:string[],key:string|
  const now=Date.now(),cacheKey=owner+':'+queries.join(','),cached=cache.get(cacheKey);if(cached&&cached.until>now)return cached.result;
  const recent=(limits.get(owner)||[]).filter(time=>now-time<60000);if(recent.length>=6)return {status:'unavailable',sources:[]};
  if(limits.size>=200)limits.delete(limits.keys().next().value!);limits.set(owner,[...recent,now]);
- const sources:CatalogSource[]=[];let failed=false;
+ const sources:CatalogSource[]=[];let failed=false,reason:WebResearch['reason'];
  for(const number of queries){
   try{
    const url=new URL('https://api.search.brave.com/res/v1/web/search');url.search=new URLSearchParams({q:'"'+number+'"',count:'5',result_filter:'web',text_decorations:'false',spellcheck:'false'}).toString();
    const response=await fetcher(url,{redirect:'manual',signal:AbortSignal.timeout(7000),headers:{Accept:'application/json','X-Subscription-Token':key}});
-   if(!response.ok){await response.body?.cancel();throw Error('search');}
+   if(!response.ok){await response.body?.cancel();reason=response.status===401||response.status===403?'authentication':response.status===429?'quota':'provider';throw Error('search');}
    const data=row(await boundedJSON(response)),results=row(data.web).results;
    for(const value of Array.isArray(results)?results.slice(0,5):[]){
     const item=row(value),link=publicSource(item.url),title=typeof item.title==='string'?item.title.replace(/<[^>]*>/g,'').slice(0,250):'',excerpt=typeof item.description==='string'?item.description.replace(/<[^>]*>/g,'').slice(0,700):'';
@@ -38,6 +38,6 @@ export async function researchLocalWeb(owner:string,numbers:string[],key:string|
   }catch{failed=true;}
   if(sources.length>=4)break;
  }
- const result:WebResearch={status:sources.length?'ready':failed?'unavailable':'empty',sources};
+ const result:WebResearch={status:sources.length?'ready':failed?'unavailable':'empty',sources,...(!sources.length&&failed?{reason:reason||'provider'}:{})};
  if(cache.size>=200)cache.delete(cache.keys().next().value!);cache.set(cacheKey,{until:now+(failed?15000:300000),result});return result;
 }

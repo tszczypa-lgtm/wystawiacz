@@ -50,6 +50,10 @@ export async function handleLocalDraftAI(request:Request,env:Env){
   if(request.method!=='GET'&&request.headers.get('Origin')!==url.origin||env.APP_ORIGIN&&env.APP_ORIGIN!==url.origin)fail(403,'Nieprawidlowe zrodlo.');
   const base={p_owner:context.user.id};
   if(path==='status'&&request.method==='GET')return reply({...await rpc(env,{...base,p_action:'status'}),webConfigured:!!env.BRAVE_SEARCH_API_KEY});
+  if(path==='check-web'&&request.method==='POST'){
+   const webCheck=await researchLocalWeb(context.user.id,['98221SG230'],env.BRAVE_SEARCH_API_KEY);
+   return reply({webCheck});
+  }
   if(path==='configure'&&request.method==='POST'){
    const input=await json(request);if(typeof input.enabled!=='boolean')fail(400,'Nieprawidlowe ustawienie.');
    return reply(await rpc(env,{...base,p_action:'configure',p_payload:{enabled:input.enabled}}));

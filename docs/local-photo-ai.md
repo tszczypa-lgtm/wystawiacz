@@ -36,6 +36,13 @@ tytuly i krotkie fragmenty wynikow z dokladnym dopasowaniem numeru.
 Nie omijamy CAPTCHA i nie uznajemy blokady wyszukiwarki za pusty sukces.
 Konfiguracja sekretu nie wymaga zmiany programu na komputerze z kartami.
 
+Przycisk `Sprawdz WWW` wykonuje po stronie serwera test po publicznym
+numerze `98221SG230` i pokazuje dokladne zrodla. Rozroznia brak klucza,
+odrzucenie uprawnien, limit i brak dopasowania od gotowych wynikow.
+Nie uruchamia modeli i nie tworzy ani nie zapisuje zadania aukcji.
+Test jest uwierzytelniony, chroniony kontrola origin i tym samym limitem
+oraz cache co normalne wyszukiwanie. Nie zwraca wartosci klucza.
+
 Lokalny prompt nie przekazuje zastepczych tytulow typu `Czesc 66` jako
 poprawnej nazwy. Wymaga oddzielnej nazwy, tytulu i opisu, niezaleznie od
 brakujacej ceny/kategorii. Gdy model pominie opis, ale zwroci nazwe z
