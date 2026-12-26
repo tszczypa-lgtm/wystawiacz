@@ -67,6 +67,18 @@ z jednoznacznej frazy w tytule fizycznej czesci z dokladnie tym samym
 odczytanym numerem. Konflikt typow lub zrodla wylacznie plikowe nie
 upowazniaja do takiego odzyskania. Nie dopisuje to zgodnosci, stanu ani ceny.
 
+Lokalny szkic zawiera tez `application` (marka i model, nie ID dawcy).
+Model ma przygotowac tytul: nazwa czesci + potwierdzona marka/model + OEM.
+Serwer sprawdza model auta w wybranym przez sprzedawce dawcy, komentarzu
+lub tytule fizycznej czesci po dokladnym odczytanym numerze. Nie korzysta
+do tego z ofert plikow. Nie ustawia przy okazji przypadkowego vehicleId.
+Proste modele literowo-numeryczne z nazwa marki, np. Fiat 500L, mozna
+odzyskac z jednoznacznego tytulu zrodla nawet przy pominietym polu modelu.
+Opis rozroznia `Auto dawca` i `Zastosowanie wg zrodla`. Reczne dane nadal
+chroni formularz; silnikow i rocznikow nie dopisuje sie bez potwierdzenia.
+Przy limicie 75 znakow skraca sie nazwe czesci, nie model ani numer OEM.
+Zmiana nie wymaga aktualizacji programu na drugim komputerze ani migracji.
+
 Lokalna analiza odrzuca jako nazwe takze `Czesc uzywana` oraz tytuly
 zlozone tylko z numeru i takiego ogolnika. Fragmenty dluzszych oznaczen
 (np. `150800` przy odczytanym `150800-3650`) nie sa samodzielnymi
