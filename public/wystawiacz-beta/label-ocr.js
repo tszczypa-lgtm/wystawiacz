@@ -86,7 +86,7 @@
     }
     const priority=item=>item.legibility!=="clear"?3:item.kind==="oem"?0:item.kind==="supplier"?1:2;
     const ordered=[...numbers.values()].map(summarize).sort((a,b)=>priority(a)-priority(b)||compare(compact(a.number),compact(b.number)));
-    return {numbers:ordered,warnings:[...new Set(warnings)],photos:reads.map(read=>({photoName:read.name,fingerprint:read.fingerprint,lines:read.data.lines||[],numbers:read.data.numbers,codes:read.data.codes||[],warnings:read.data.warnings||[],model:read.data.model,tier:read.data.tier,...(read.data.provider?{provider:read.data.provider}:{}),...(read.data.localOrientationVersion?{localOrientationVersion:read.data.localOrientationVersion}:{})}))};
+    return {numbers:ordered,warnings:[...new Set(warnings)],photos:reads.map(read=>({photoName:read.name,fingerprint:read.fingerprint,lines:read.data.lines||[],numbers:read.data.numbers,codes:read.data.codes||[],warnings:read.data.warnings||[],model:read.data.model,tier:read.data.tier,...(read.data.provider?{provider:read.data.provider}:{}),...(read.data.localOrientationVersion?{localOrientationVersion:read.data.localOrientationVersion}:{}),...(read.data.localRotationChecked?{localRotationChecked:true}:{})}))};
   }
   function show(container, data, context) {
     container.replaceChildren(); container.hidden = false;

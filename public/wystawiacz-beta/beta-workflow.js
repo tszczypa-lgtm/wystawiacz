@@ -58,7 +58,7 @@
   let rollPhase = '';
   const rolloverSaveToken = Symbol('rollover-save');
   const backgroundQueue = [];
-  let backgroundJob = null, backgroundPumping = false;
+  let backgroundJob = null, backgroundPumping = false, photoAhead = null;
   const queuedAI = id => backgroundJob?.id === id || backgroundQueue.some(job => job.id === id);
   const statusDetails = document.createElement("p"); statusDetails.id = "betaStatusDetails"; statusDetails.setAttribute("role", "status"); intelligence.after(statusDetails);
   const categoryLoads = new Set();
@@ -238,10 +238,16 @@
   async function reserveAIStart(image = false) {
     const starts=image?imageStarts:analysisStarts,limit=image?60:6;
     while(starts.length&&starts[0]<=Date.now()-61000)starts.shift();
-    if((batch||backgroundJob||image)&&starts.length>=limit){status("Czekam na limit AI. Kolejka wznowi sie automatycznie; mozesz kliknac Przerwij.");await waitAI(Math.max(1,starts[starts.length-limit]+61000-Date.now()));}
+    if((batch||backgroundJob||image)&&starts.length>=limit){
+      const delay=Math.max(1,starts[starts.length-limit]+61000-Date.now());
+      const product=state.products.find(item=>item.id===backgroundJob?.id);
+      if(product){product.betaAIResult='AI: czeka na limit analiz...';product.betaAIDetail=`Przerwa limitu AI: okolo ${Math.ceil(delay/1000)} s. Zdjecia nie sa ponownie odczytywane.`;renderProducts();}
+      status("Czekam na limit AI. Kolejka wznowi sie automatycznie; mozesz kliknac Przerwij.");await waitAI(delay);
+    }
     starts.push(Date.now());
   }
   async function checkLabel(product, job) {
+    const signal=job?.ocrSignal || controller.signal;
     const provider = job?.photoProvider || photoProvider();
     const local = provider === 'local';
     if(local && !window.LocalPhotoAI)throw Error('Nie zaladowano modulu komputera AI. Odswiez strone. Nie wyslano zdjec do chmury.');
@@ -262,32 +268,29 @@
     if(visible())ocrResult.hidden=true;
     async function readPhoto({name,photo},index,photoSignal){
       if(photoSignal.aborted)throw new DOMException("Anulowano","AbortError");
-      status(`Sprawdzam zdjecie ${index+1}/${available.length} tej aukcji. Szukam oznaczen...`);
+      const progress=`OCR: zdjecie ${index+1}/${available.length} tej aukcji.`;
+      product.betaAIDetail=progress;
+      if(visible())status(progress);
       const fingerprint=await window.LabelOCR.fingerprint(photo.file);
       let data=labelCache.get(photo.file);
       if(data && Boolean(data.provider?.startsWith('local:')) !== local)data=null;
-      if(local && data?.localOrientationVersion!==1)data=null;
+      if(local && ![1,2].includes(data?.localOrientationVersion))data=null;
       if(!data&&product.betaLabelOCR?.version===2&&Array.isArray(product.betaLabelOCR.photos)){
         const saved=product.betaLabelOCR.photos.find(read=>read?.photoName===name&&read.fingerprint===fingerprint);
         const validNumbers=Array.isArray(saved?.numbers)&&saved.numbers.length<=12&&saved.numbers.every(item=>item&&typeof item.number==="string"&&/^[A-Za-z0-9][A-Za-z0-9 ./_-]{2,79}$/.test(item.number)&&["oem","supplier","unknown"].includes(item.kind)&&["clear","uncertain"].includes(item.legibility));
         const validLines=Array.isArray(saved?.lines)&&saved.lines.length<=12&&saved.lines.every(line=>typeof line==="string"&&line.length<=160);
         const validCodes=Array.isArray(saved?.codes)&&saved.codes.length<=3&&saved.codes.every(code=>["barcode","qr","data_matrix"].includes(code));
         const validWarnings=Array.isArray(saved?.warnings)&&saved.warnings.length<=8&&saved.warnings.every(warning=>typeof warning==="string"&&warning.length<=500);
-        if(validNumbers&&validLines&&validCodes&&validWarnings&&Boolean(saved.provider?.startsWith('local:'))===local&&(!local||saved.localOrientationVersion===1)){data=saved;labelCache.set(photo.file,data);}
+        if(validNumbers&&validLines&&validCodes&&validWarnings&&Boolean(saved.provider?.startsWith('local:'))===local&&(!local||[1,2].includes(saved.localOrientationVersion))){data=saved;labelCache.set(photo.file,data);}
       }
       if(!data){
         try{
-          for(const rotation of local?[0,180,90,270]:[0]){
-            if(photoSignal.aborted)throw new DOMException("Anulowano","AbortError");
-            if(!unchanged())throw Error('Zmieniono aukcje lub zdjecia podczas odczytu. Pola pozostaly bez zmian.');
-            if(rotation)status(`Sprawdzam zdjecie ${index+1}/${available.length}: automatyczny obrot kopii OCR ${rotation} stopni...`);
-            const image=await window.LabelOCR.imageData(photo.file,local ? 1280 : 2400,rotation);
-            if(!local)await reserveAIStart(true);
-            const next=local ? await window.LocalPhotoAI.read(image,photoSignal) : await ai("ocr",JSON.stringify({image}),"application/json");
-            data={...next,codes:[...new Set([...(data?.codes||[]),...(next.codes||[])])]};
-            if(!local||data.numbers.length)break;
-          }
-          if(local)data.localOrientationVersion=1;
+          if(photoSignal.aborted)throw new DOMException("Anulowano","AbortError");
+          if(!unchanged())throw Error('Zmieniono aukcje lub zdjecia podczas odczytu. Pola pozostaly bez zmian.');
+          const image=await window.LabelOCR.imageData(photo.file,local ? 1280 : 2400,0);
+          if(!local)await reserveAIStart(true);
+          data=local ? await window.LocalPhotoAI.read(image,photoSignal) : await ai("ocr",JSON.stringify({image}),"application/json");
+          if(local)data.localOrientationVersion=2;
         }
         catch(error){
           if(!local||!error.photoFailure||!localImageErrors.has(error.code))throw error;
@@ -305,11 +308,11 @@
       return {name,data,fingerprint};
     }
     if(local){
-      const width=await window.LocalPhotoAI.concurrency(controller.signal);
-      const results=await window.LocalPhotoAI.mapPhotos(available,width,readPhoto,controller.signal);
+      const width=await window.LocalPhotoAI.concurrency(signal);
+      const results=await window.LocalPhotoAI.mapPhotos(available,width,readPhoto,signal);
       reads.push(...results.filter(Boolean));
     }else{
-      for(const [index,item] of available.entries())reads.push(await readPhoto(item,index,controller.signal));
+      for(const [index,item] of available.entries())reads.push(await readPhoto(item,index,signal));
     }
     const persistReads=()=>{
       const combined=window.LabelOCR.combine(reads);
@@ -318,6 +321,29 @@
     };
     persistReads();
     if(local&&failedPhotos.length)throw Error(`Sprawdzono wszystkie ${available.length} zdjec tej czesci; odczyt udany: ${reads.length}/${available.length}. Nie uzupelniono pol z niekompletnej analizy. Nieudane odczyty: ${[...new Set(failedPhotos.map(photo=>photo.code))].join(', ')}. Ponow analize tej czesci; poprawne odczyty pozostaja zapisane.`);
+    // Retry only one label-like image, and only if the entire first pass found no number.
+    if(local&&!reads.some(read=>read.data.numbers.length)){
+      const candidate=reads.find(read=>read.data.localOrientationVersion===2&&!read.data.localRotationChecked&&((read.data.lines||[]).some(line=>/\d/.test(line))||read.data.codes?.length));
+      if(candidate){
+        const photo=state.localPhotosByName.get(candidate.name);
+        for(const rotation of [180,90,270]){
+          signal.throwIfAborted();
+          if(!unchanged())throw Error('Zmieniono aukcje lub zdjecia podczas odczytu. Pola pozostaly bez zmian.');
+          product.betaAIDetail=`OCR: dodatkowy odczyt jednej etykiety, obrot ${rotation} stopni (limit 3 prob na aukcje).`;
+          if(visible())status(product.betaAIDetail);
+          try{
+            const image=await window.LabelOCR.imageData(photo.file,1280,rotation);
+            const next=await window.LocalPhotoAI.read(image,signal);
+            if(!unchanged())throw Error('Zmieniono aukcje lub zdjecia podczas odczytu. Pola pozostaly bez zmian.');
+            if(next.numbers.length){candidate.data={...next,codes:[...new Set([...(candidate.data.codes||[]),...(next.codes||[])])],localOrientationVersion:2};break;}
+          }catch(error){
+            if(!error.photoFailure||!localImageErrors.has(error.code))throw error;
+            candidate.data.warnings=[...(candidate.data.warnings||[]),'Dodatkowy odczyt etykiety nieudal sie; zachowano pierwszy wynik.'].slice(0,8);break;
+          }
+        }
+        candidate.data.localRotationChecked=true;labelCache.set(photo.file,candidate.data);persistReads();
+      }
+    }
     if(!Number.isInteger(product.betaOCRReviewCount)||product.betaOCRReviewCount<0)product.betaOCRReviewCount=0;
     const hasClearNumber=reads.some(read=>read.data.numbers.some(item=>item.legibility==="clear"));
     const candidates=reads.map(read=>({...read,priority:window.LabelOCR.reviewPriority(read.data)}))
@@ -328,7 +354,7 @@
       if(candidate.priority===0&&reads.some(read=>read.data.numbers.some(item=>item.legibility==="clear")))break;
       const photo=state.localPhotosByName.get(candidate.name);
       const image=await window.LabelOCR.imageData(photo.file);
-      if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
+      if(signal.aborted)throw new DOMException("Anulowano","AbortError");
       await reserveAIStart(true);if(!unchanged())throw Error("Zmieniono dane podczas odczytu.");
       product.betaOCRReviewCount=(product.betaOCRReviewCount||0)+1;schedule();
       status(`Weryfikuje trudne zdjecie ${product.betaOCRReviewCount}/2 mocniejszym OCR...`);
@@ -516,7 +542,19 @@
       payload.context.parameters=job.parameters.slice(0,80).map(p=>({id:p.id,name:p.name,type:p.type,multiple:p.restrictions?.multipleChoices===true,dictionary:p.dictionary?.slice(0,300)}));
       payload.context.fixedRules.lockedParameterIds=job.parameters.filter(p=>isCatalogNumberParameter(normalizeText(p.name))).map(p=>p.id);
     }
-    const label=await checkLabel(product,job);
+    const ahead=photoAhead?.job===job?photoAhead:null;
+    let label;
+    if(ahead){
+      const result=await ahead.promise;
+      if(photoAhead===ahead)photoAhead=null;
+      if(result.error)throw result.error;
+      label=result.label;
+    }else label=await checkLabel(product,job);
+    controller.signal.throwIfAborted();
+    startPhotoAhead();
+    product.betaAIResult='AI: tytul i opis...';
+    product.betaAIDetail='OCR zakonczony. Analiza numeru, tytulu i opisu...';
+    if(activeProductId===job.id)status(product.betaAIDetail);
     // A clear photo number is independent of the later enrichment request.
     // Update its baseline too, so our own fill is not mistaken for a manual edit.
     if(job.fill&&label.number&&!job.baseline.enteredPartNumber){
@@ -592,7 +630,7 @@
     }
     product.betaAIResult=applied.length?"AI: uzupelniono pola - sprawdz wynik.":"AI: propozycje gotowe w Opcjach AI.";
     product.betaAIDetail="Gotowe. Sprawdz numer, stan i propozycje w Opcjach AI. Niczego nie wystawiono."+(ovokoCategoryWarning?' '+ovokoCategoryWarning:'');
-    if(ovokoCategoryWarning)product.betaAIResult='AI: uzupelniono pola; sprawdz kategorie Ovoko.';
+    if(ovokoCategoryWarning)product.betaAIResult=applied.length?'AI: uzupelniono pola; sprawdz kategorie Ovoko.':'AI: nie uzupelniono pol; sprawdz wynik w Opcjach AI.';
     if(activeProductId===job.id){
       if(applied.length&&!currentFormUpdated&&!document.activeElement?.matches('input,textarea,select,[contenteditable=true]')){originalEdit(job.id);sync();}
       proposal={id:job.id,values:data.proposal};showProposal();status("AI: gotowe. Sprawdz wynik.");
@@ -606,15 +644,34 @@
         backgroundJob=backgroundQueue.shift();controller=new AbortController();sync();
         try{await runBackgroundAI(backgroundJob);}
         catch(error){const product=state.products.find(item=>item.id===backgroundJob.id);if(product){recordAIError(product,error);product.betaAIResult=error.name==="AbortError"?"AI: przerwano oczekiwanie.":"AI: blad - otworz Szczegoly AI.";} }
-        finally{backgroundJob=null;controller=null;renderProducts();schedule();await save();await window.BetaShared?.save();}
+        finally{
+          if(photoAhead?.job===backgroundJob){photoAhead.controller.abort();await photoAhead.promise;photoAhead=null;}
+          backgroundJob=null;controller=null;renderProducts();schedule();await save();await window.BetaShared?.save();
+        }
       }
-    }finally{backgroundPumping=false;renderProducts();status(current()?.betaAIResult||"");statusDetails.textContent=current()?.betaAIDetail||"";schedule();}
+    }finally{
+      if(photoAhead){photoAhead.controller.abort();await photoAhead.promise;photoAhead=null;}
+      backgroundPumping=false;renderProducts();status(current()?.betaAIResult||"");statusDetails.textContent=current()?.betaAIDetail||"";schedule();
+    }
+  }
+  function startPhotoAhead(){
+    if(photoAhead||controller?.signal.aborted)return;
+    const job=backgroundQueue[0];
+    if(!job||job.photoProvider!=='local'||!job.imagesAllowed||!job.photos.length)return;
+    const product=state.products.find(item=>item.id===job.id);
+    if(!product||product.allegroOfferId||product.ovokoNativeStarted||product.ovokoResult?.done||publishingProducts.has(job.id))return;
+    const task={job,controller:new AbortController(),promise:null};photoAhead=task;
+    product.betaAIResult='AI: odczyt zdjec w tle...';renderProducts();
+    task.promise=checkLabel(product,{...job,ocrSignal:task.controller.signal}).then(label=>{
+      if(!task.controller.signal.aborted){product.betaAIResult='AI: zdjecia gotowe - czeka na opis.';renderProducts();}
+      return {label};
+    }).catch(error=>({error}));
   }
   el("betaSuggest").onclick = () => window.BetaRelease ? enqueueBackgroundAI() : void process(false);
   function cancelAI() {
     if(batch)batch.stop=true;
     for(const job of backgroundQueue){const product=state.products.find(item=>item.id===job.id);if(product)product.betaAIResult="AI: anulowano kolejke.";}
-    backgroundQueue.length=0;controller?.abort();renderProducts();schedule();
+    backgroundQueue.length=0;photoAhead?.controller.abort();controller?.abort();renderProducts();schedule();
   }
   el("betaCancelAI").onclick = cancelAI;
   document.addEventListener("wystawiacz-ai-details-open",async()=>{
@@ -969,7 +1026,7 @@
   window.BetaWorkflow = { save, savePublication, openSession, continueSession,appendProducts,aiDiagnostics,canEdit: writable, editBlockReason, showPhone, startPhoneWorkspace:changeWorkspace, fillSelected, cancelAI, refresh:sync,
     readSyncBaseline(id){if(!db)return;return new Promise((resolve,reject)=>{const request=db.transaction("session").objectStore("session").get(`server-baseline:${id}`);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});},
     writeSyncBaseline(id,value){if(!db)return;return new Promise((resolve,reject)=>{const transaction=db.transaction("session","readwrite");transaction.objectStore("session").put(value,`server-baseline:${id}`);transaction.oncomplete=resolve;transaction.onabort=transaction.onerror=()=>reject(transaction.error||Error("Nie zapisano potwierdzenia synchronizacji."));});},
-    cloudReady: () => ready && (!rolling||rollPhase==='old'||rollPhase==='new') && !recording && !pending && !batch && !backgroundJob && !qrControl?.busy && !batchPublishing && !publishingProducts.size,
+    cloudReady: () => ready && (!rolling||rollPhase==='old'||rollPhase==='new') && !recording && !pending && !batch && !backgroundJob && !photoAhead && !qrControl?.busy && !batchPublishing && !publishingProducts.size,
     applyShared(payload, expected) {
       if (!window.BetaWorkflow.cloudReady()) throw Error("Trwa przetwarzanie. Odswiezenie sesji zostalo odlozone.");
       payload = window.SessionSafety.validate(payload);

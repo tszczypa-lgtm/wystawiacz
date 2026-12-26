@@ -55,7 +55,10 @@ zwracana przez model (`clear` lub `uncertain`), tak jak w chmurowym OCR.
 poprawnego odczytu OEM ani zgodnosci z autem. Lokalny model nie ma narzedzi
 wyszukiwania, dostepu do plikow ani uprawnien publikacji.
 
-Lokalny OCR bez numeru probuje kopii w orientacjach 0, 180, 90 i 270 stopni.
+Lokalny OCR najpierw sprawdza kazde zdjecie jeden raz. Gdy cala aukcja nie
+ma zadnego odczytanego numeru, wybiera najwyzej jedna fotografie z wierszami
+zawierajacymi cyfry lub wykrytym kodem i probuje obrotow 180, 90 i 270 stopni.
+Puste fotografie obudowy nie sa automatycznie odczytywane cztery razy.
 Pierwszy odczyt z numerem zatrzymuje ponawianie. Kopie sa przygotowywane w
 przegladarce; oryginaly i kolejnosc zdjec oferty nie sa zmieniane. Wyniki
 sprzed tej strategii sa odczytywane ponownie. Nie jest to korekcja perspektywy
@@ -122,6 +125,15 @@ dzierzawe na slot. Ten sam id/lease chroni odbior wyniku w oryginalnym RPC.
 Stary worker tez zajmuje miejsce w limicie; nie uruchamiaj go razem z nowym.
 Nie ma gwarancji dokladnie jednego obliczenia po awarii: po wygasnieciu
 dzierzawy zdjecie moze byc odczytane ponownie, ale stary wynik jest odrzucany.
+
+Kolejka aukcji ma jeden odczyt do przodu: gdy trwa analiza tekstowa aukcji A,
+komputer moze juz czytac zdjecia nastepnej lokalnej aukcji B. Tylko jedna
+aukcja jest przygotowywana do przodu, nadal maksymalnie dwa obrazy naraz.
+OCR B zapisuje jedynie odczyt, nie pola formularza. Zastosowanie odbywa sie
+dopiero w jej kolejce, po ponownej kontroli snapshotu. Przerwij AI anuluje
+takze odczyt do przodu i czeka na usuniecie jego tymczasowych obrazow.
+Analizy tekstowe pozostaja sekwencyjne; limity i koszt platnego API nie sa
+zwiekszane przez spekulacyjne zapytania. Status rozroznia OCR, tekst i limit.
 
 ## Dokumentacja dostawcy
 
