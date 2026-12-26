@@ -1,4 +1,20 @@
 export type CatalogSource={id:string;url:string;number:string;title:string;provider?:'allegro'|'web';excerpt?:string};
+export function sourceIsSoftware(title:string){
+ return /\b(?:tuning files?|files? tuning|calibration files?|firmware files?|ecu files?|file service|ori files?|original files?|download|dumps?)\b|\bplik(?:i|ow)? (?:kalibrac|tuning|oprogramowan)/i.test(title);
+}
+export function sourcePartName(source:CatalogSource){
+ if(sourceIsSoftware(source.title))return null;
+ const name=source.title.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ const types:[RegExp,string][]=[
+  [/sterownik (?:silnika|silnikowy)|komputer (?:silnika|silnikowy)|engine (?:control (?:unit|module)|computer)|motorsteuergerat|centralina (?:motore|iniezione)/,'Sterownik silnika'],
+  [/sterownik (?:poduszek|airbag)|airbag (?:control (?:unit|module)|ecu)|srs (?:control (?:unit|module)|ecu)/,'Sterownik poduszek'],
+  [/sterownik abs|abs control (?:unit|module)/,'Sterownik ABS'],
+  [/sterownik (?:skrzyni|automatycznej skrzyni)|transmission control (?:unit|module)/,'Sterownik skrzyni biegow'],
+  [/panel (?:klimatyzacji|nawiewu)|climate control panel|heater control panel/,'Panel klimatyzacji'],
+ ];
+ const matches=types.filter(([pattern])=>pattern.test(name));
+ return matches.length===1?matches[0][1]:null;
+}
 export type CatalogResearch={status:'not_requested'|'ready'|'empty'|'unavailable';sources:CatalogSource[]};
 type Row=Record<string,unknown>;
 const row=(value:unknown):Row=>value&&typeof value==='object'&&!Array.isArray(value)?value as Row:{};
@@ -11,7 +27,7 @@ export function numberFragment(number:string,numbers:string[]){
 export function localResearchNumbers(entered:string,labels:{number:string;kind:string;legibility:string}[]){
  const score=(item:typeof labels[number])=>{
   const number=compact(item.number);
-  const manufacturer=/^(?:\d{9}R|A\d{10}|(?:96|98)\d{8}|\d{5}[A-Z]{2}\d{3}|[A-Z0-9]{4}\d{2}[A-Z]\d{3}[A-Z]{2})$/.test(number);
+  const manufacturer=/^(?:\d{9}R|A\d{10}|(?:96|98)\d{8}|(?:46|51|52|55)\d{6}|\d{5}[A-Z]{2}\d{3}|[A-Z0-9]{4}\d{2}[A-Z]\d{3}[A-Z]{2})$/.test(number);
   return (item.kind==='supplier'?-10:0)+(manufacturer?4:0)+(item.kind==='oem'?1:0);
  };
  const numbers=labels.filter(item=>item.legibility==='clear').map(item=>item.number);

@@ -55,6 +55,18 @@ Testy regresji: `test-local-listing-trial.mjs`, `test-local-web.mjs`,
 `test-local-listing-trial-browser.mjs`, `test-background-ai-browser.mjs`.
 Testy WWW uzywaja atrap; nie potwierdzaja waznosci realnego klucza Brave.
 
+Wyniki o plikach kalibracji, firmware i dumpach sa umieszczane za
+wynikami o fizycznych czesciach. Wszystkie piec wynikow pierwszej
+odpowiedzi jest ocenianych przed wyborem czterech zrodel dla modelu;
+nie wymaga to dodatkowych zapytan API. Samo wystepowanie numeru w ofercie
+pliku nie oznacza, ze sfotografowany przedmiot jest plikiem.
+Walidator dopuszcza dokladny URL dostarczonego zrodla jako dowod,
+normalizujac go do wewnetrznego ID. Obce adresy sa nadal odrzucane.
+Przy pominietej nazwie moze odzyskac podstawowy typ sterownika/panelu
+z jednoznacznej frazy w tytule fizycznej czesci z dokladnie tym samym
+odczytanym numerem. Konflikt typow lub zrodla wylacznie plikowe nie
+upowazniaja do takiego odzyskania. Nie dopisuje to zgodnosci, stanu ani ceny.
+
 Lokalna analiza odrzuca jako nazwe takze `Czesc uzywana` oraz tytuly
 zlozone tylko z numeru i takiego ogolnika. Fragmenty dluzszych oznaczen
 (np. `150800` przy odczytanym `150800-3650`) nie sa samodzielnymi

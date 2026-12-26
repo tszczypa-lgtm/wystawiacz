@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 const module={exports:{}};
-new Function('module','exports',ts.transpileModule(readFileSync(new URL('../lib/local-web.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(module,module.exports);
+const catalogModule={exports:{}};
+new Function('module','exports',ts.transpileModule(readFileSync(new URL('../lib/local-catalog.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(catalogModule,catalogModule.exports);
+new Function('require','module','exports',ts.transpileModule(readFileSync(new URL('../lib/local-web.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(name=>{assert.equal(name,'./local-catalog');return catalogModule.exports;},module,module.exports);
 const {researchLocalWeb,exactNumber}=module.exports;
 assert.equal(exactNumber('OEM: 98 234 570 80','9823457080'),true);
 assert.equal(exactNumber('98234570801','9823457080'),false);
@@ -30,4 +32,9 @@ assert.equal((await researchLocalWeb('huge',['9823457080'],'server-only',async()
 assert.equal((await researchLocalWeb('empty',['9823457080'],'server-only',async()=>Response.json({web:{results:[]}}))).status,'empty');
 assert.equal((await researchLocalWeb('found',['9823457080'],undefined,fetcher)).status,'not_configured','Removing configuration must not serve old search data as active access');
 assert.equal(JSON.stringify(found).includes('server-only'),false);
+const ranked=await researchLocalWeb('physical',['52143167'],'server-only',async()=>Response.json({web:{results:[
+ ...[1,2,3,4].map(n=>({title:'Tuning file 52143167 '+n,url:'https://files.example/'+n})),
+ {title:'Sterownik silnika 52143167 MJD 9DF.X3',url:'https://parts.example/physical'},
+]}}));
+assert.equal(ranked.sources.length,4);assert.equal(ranked.sources[0].url,'https://parts.example/physical','Do not discard fifth physical result behind four file downloads');
 console.log('Local web: exact-number matching, server-only key, bounded results, no arbitrary fetch/redirect/private URL, cache and provider failures passed.');
