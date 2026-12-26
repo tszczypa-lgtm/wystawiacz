@@ -34,6 +34,12 @@ const noName=localListingResult({...proposal,title:'Czesc 66',partName:null,desc
 assert.equal(noName.proposal.title,null);assert.equal(noName.proposal.description,null);assert.equal(noName.incomplete,true);
 const classified=localListingInput({payload:{comment:'Sprawdz etykiete.',context:{}},labels:[{number:'0261 S16 707',kind:'oem',legibility:'clear'}]});
 assert.equal(classified.labels[0].kind,'supplier','Known Bosch supplier format must not masquerade as vehicle OEM');
+const subaru=localListingInput({payload:{comment:'Sprawdz etykiete.',context:{current:{title:'150800 - Czesc uzywana'}}},labels:[{number:'150800',kind:'oem',legibility:'clear'},{number:'150800-3650',kind:'supplier',legibility:'clear'},{number:'3650',kind:'unknown',legibility:'clear'},{number:'98221SG230',kind:'unknown',legibility:'clear'}]});
+assert.equal(subaru.input.context.current.title,'','Condition plus number is not a part name');
+const genericResult=localListingResult({...proposal,title:'150800 - Czesc uzywana',partName:'Czesc uzywana',partNumber:'150800',description:'Czesc uzywana. Stan do sprawdzenia.',additionalNumbers:['150800-3650','3650'],evidence:['title','partName','partNumber','description'].map(field=>({field,source:'label',detail:'150800'}))},subaru);
+assert.equal(genericResult.proposal.title,null);assert.equal(genericResult.proposal.partName,null);assert.equal(genericResult.proposal.description,null);assert.equal(genericResult.proposal.partNumber,null);assert.equal(genericResult.incomplete,true);assert.deepEqual(genericResult.proposal.additionalNumbers,['150800-3650']);
+assert.deepEqual(localResearchNumbers('150800',subaru.labels).slice(0,2),['98221SG230','150800-3650'],'Search full manufacturer reference, never its partial prefix');
+assert.equal(JSON.parse(localListingSpec(subaru).input).labels.find(item=>item.number==='150800').fragment,true);
 const sourced={...input,catalog};const catalogProposal={...proposal,evidence:proposal.evidence.map(e=>e.field==='title'?{...e,source:'catalog',detail:catalogId}:e)};
 assert.equal(localListingResult(catalogProposal,sourced).proposal.title,proposal.title);
 assert.equal(localListingResult({...catalogProposal,partName:null,evidence:catalogProposal.evidence.map(e=>e.field==='title'?{...e,detail:'invented-source'}:e)},sourced).proposal.title,null);

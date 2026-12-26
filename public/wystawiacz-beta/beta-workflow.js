@@ -386,7 +386,7 @@
     if(job?.localTrial)return {number:numberBefore,numbers:window.LabelOCR.selectionCandidates(data),warning:'Odczyt lokalny bez potwierdzenia katalogowego.'};
     for(const read of reads){const photo=state.localPhotosByName.get(read.name),old=getPhotoCodeInfo(read.name,product);if(read.data.codes?.length)product.betaPhotoCodes[read.name]={types:read.data.codes,size:photo.file.size,lastModified:photo.file.lastModified,excluded:old?old.excluded:job ? job.skipCodes : el("betaSkipCodePhotos").checked};else delete product.betaPhotoCodes[read.name];}
     if(visible())renderPhotos();
-    if(job?.localFull)return {number:numberBefore,numbers:window.LabelOCR.selectionCandidates(data),warning:'Odczyt lokalny bez potwierdzenia katalogowego.'};
+    if(job?.localFull)return {number:job.replaceAutomaticNumber?'':numberBefore,numbers:window.LabelOCR.selectionCandidates(data),warning:'Odczyt lokalny bez potwierdzenia katalogowego.'};
     if(available.length!==names.length)data.warnings.push("Nie wszystkie przypisane zdjecia sa dostepne lokalnie. Dodaj brakujace pliki.");
     const compact=value=>String(value||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
     const clear=data.numbers.filter(item=>item.legibility==="clear");
@@ -572,7 +572,14 @@
     const categories=activeProductId===product.id?[...categoryInput.options].filter(option=>/^\d+$/.test(option.value)).slice(0,100).map(option=>({id:option.value,name:option.textContent})):baseline.categoryId?[{id:baseline.categoryId,name:baseline.category||"Kategoria"}]:[];
     const payload={comment:product.betaComment?.trim()||"Sprawdz dane czesci po zatwierdzonym numerze z pola formularza. Brak komentarza o stanie i cenie.",useWeb:el("betaUseWeb").checked,context:{memory:memoryContext,fixedRules:{catalogMode:el("catalogNumberFullTitle").checked?"title":el("catalogNumberWithSuffix").checked?"number":"off",catalogSuffix:el("catalogNumberSuffix").value,lockedParameterIds:parameters.filter(p=>isCatalogNumberParameter(normalizeText(p.name))).map(p=>p.id)},selectedVehicleId:selected?.id||"",vehicles:[...(selected?[copy(selected)]:[]),...vehicles.filter(vehicle=>vehicle.id!==selected?.id)].slice(0,100).map(vehicle=>({id:vehicle.id,manufacturer:vehicle.manufacturer,short:vehicle.short,full:vehicle.full})),categoryId:baseline.categoryId,categories,parameters:parameters.slice(0,80).map(p=>({id:p.id,name:p.name,type:p.type,multiple:p.restrictions?.multipleChoices===true,dictionary:p.dictionary?.slice(0,300)})),current:{title:baseline.title,partNumber:baseline.enteredPartNumber,pricePLN:baseline.price,description:baseline.descriptionText}}};
     const job={id:product.id,baseline,payload,vehicles,parameters,categories,imagesAllowed,photoProvider:selectedPhotoProvider,uppercase:el("titleUppercase")?.checked===true,photos:(baseline.photoNames||[]).map(name=>({name,file:state.localPhotosByName.get(name)?.file})),skipCodes:el("betaSkipCodePhotos").checked,fill:el("betaFillEmpty").checked,connected:state.allegroConnected};
-    job.localFull=localFull&&!options.trial;if(job.localFull)payload.useWeb=true;
+    job.localFull=localFull&&!options.trial;
+    if(job.localFull){
+      payload.useWeb=true;
+      job.replaceAutomaticNumber=Boolean(baseline.enteredPartNumber&&baseline.betaAIApplied?.number===baseline.enteredPartNumber);
+      if(job.replaceAutomaticNumber)payload.context.current.partNumber='';
+      if(baseline.betaAIApplied?.title===baseline.title)payload.context.current.title='';
+      if(baseline.betaAIApplied?.description===baseline.descriptionText)payload.context.current.description='';
+    }
     if(options.trial)return job;
     backgroundQueue.push(job);
     product.betaAIResult="AI: w kolejce.";
@@ -747,7 +754,7 @@
     let applied=[],currentFormUpdated=false,ovokoCategoryWarning='';
     if(job.fill && !editingHere){
       const categories=job.categories.map(category=>({...category,parameters:category.id===payload.context.categoryId?job.parameters:[]}));
-      const result=window.BackgroundAI.safeApply(product,job.baseline,data.proposal,{categories,vehicles:job.vehicles,parameterCategoryId:payload.context.categoryId,parameters:job.parameters,isCatalogNumberParameter,buildDescription:window.BetaMemory.descriptionLayout});
+      const result=window.BackgroundAI.safeApply(product,job.baseline,data.proposal,{categories,vehicles:job.vehicles,parameterCategoryId:payload.context.categoryId,parameters:job.parameters,isCatalogNumberParameter,buildDescription:window.BetaMemory.descriptionLayout,replaceAutomaticNumber:job.localFull&&job.replaceAutomaticNumber});
       applied=result.appliedKeys;
       if(applied.includes("categoryId"))product.categorySelection={mode:"auto",query:phrase};
       if(applied.includes("title") && !data.proposal.title){const vehicle=job.vehicles.find(item=>item.id===product.selectedVehicleId);if(vehicle?.short)product.title=[product.title,vehicle.short].join(" ");}
@@ -767,11 +774,14 @@
     product.betaAIResult=applied.length?"AI: uzupelniono pola - sprawdz wynik.":"AI: propozycje gotowe w Opcjach AI.";
     product.betaAIDetail="Gotowe. Sprawdz numer, stan i propozycje w Opcjach AI. Niczego nie wystawiono."+(ovokoCategoryWarning?' '+ovokoCategoryWarning:'');
     if(ovokoCategoryWarning)product.betaAIResult=applied.length?'AI: uzupelniono pola; sprawdz kategorie Ovoko.':'AI: nie uzupelniono pol; sprawdz wynik w Opcjach AI.';
-    if(job.localFull){product.betaAIDetail+=' Lokalny model: sprawdz OEM i zastosowanie; bez potwierdzenia katalogowego i bez OpenAI.';}
+    if(job.localFull){
+      product.betaAIDetail+=' Lokalny model: sprawdz OEM i zastosowanie; bez potwierdzenia katalogowego i bez OpenAI.';
+      if(data.incomplete){product.betaAIResult='AI: wynik czesciowy - nie rozpoznano nazwy lub opisu.';product.betaAIDetail+=' Nie uznano ogolnego stanu czesci za jej nazwe. Sprawdz dostepnosc zrodel internetowych w ostrzezeniach.';}
+    }
     else if(product.betaNumberNeedsOEMReview){product.betaAIResult='AI: brak potwierdzonego OEM - sprawdz odczyt.';product.betaAIDetail+=' Numer OEM nie zostal potwierdzony. Nie zastepowano go innym oznaczeniem.';}
     if(activeProductId===job.id){
       if(applied.length&&!currentFormUpdated&&!document.activeElement?.matches('input,textarea,select,[contenteditable=true]')){originalEdit(job.id);sync();}
-      proposal={id:job.id,values:data.proposal};showProposal();status("AI: gotowe. Sprawdz wynik.");
+      proposal={id:job.id,values:data.proposal};showProposal();status(job.localFull&&data.incomplete?'AI: wynik czesciowy. Sprawdz Szczegoly AI.':"AI: gotowe. Sprawdz wynik.");
     }
   }
   async function pumpBackgroundAI() {

@@ -48,6 +48,16 @@ Testy regresji: `test-local-listing-trial.mjs`, `test-local-web.mjs`,
 `test-local-listing-trial-browser.mjs`, `test-background-ai-browser.mjs`.
 Testy WWW uzywaja atrap; nie potwierdzaja waznosci realnego klucza Brave.
 
+Lokalna analiza odrzuca jako nazwe takze `Czesc uzywana` oraz tytuly
+zlozone tylko z numeru i takiego ogolnika. Fragmenty dluzszych oznaczen
+(np. `150800` przy odczytanym `150800-3650`) nie sa samodzielnymi
+kandydatami na OEM ani zapytaniami wyszukiwarki. Pelen odczyt pozostaje.
+Przy ponowieniu lokalnym poprzedni automatyczny numer/tytul/opis nie sa
+przekazywane jako recznie potwierdzone fakty. Numer moze zostac zastapiony
+tylko jesli nadal jest identyczny z poprzednim automatycznym wpisem i
+nie zmienil sie podczas zadania. Reczne numery i tryb OpenAI bez zmian.
+Wynik bez nazwy/opisu ma status czesciowy, nie komunikat pelnego sukcesu.
+
 Ponizsze sekcje dokumentuja poprzednie etapy i pliki zachowane do wycofania;
 ich przyciski i dodatkowe wybory nie sa juz aktualna instrukcja obslugi.
 

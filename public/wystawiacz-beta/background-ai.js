@@ -43,7 +43,8 @@
     const previous = product.betaAIApplied || {};
     const title = text(values.title) || [text(values.partName), text(values.side)].filter(Boolean).join(" ");
     if (apply("title", title, generatedTitle(product))) product.betaAIApplied = {...product.betaAIApplied, title};
-    if (apply("enteredPartNumber", text(values.partNumber))) product.betaAIApplied = {...product.betaAIApplied, number:product.enteredPartNumber};
+    const replaceNumber = options.replaceAutomaticNumber === true && !empty(previous.number) && previous.number === product.enteredPartNumber;
+    if (apply("enteredPartNumber", text(values.partNumber), replaceNumber)) product.betaAIApplied = {...product.betaAIApplied, number:product.enteredPartNumber};
     const price = String(values.pricePLN ?? "").trim().replace(",", ".");
     apply("price", price, false, /^\d+(?:\.\d{1,2})?$/.test(price) && Number(price) > 0);
     apply("betaLocation", text(values.location));

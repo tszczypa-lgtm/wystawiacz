@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {pathToFileURL} from 'node:url';
 const root=new URL('../public/',import.meta.url),calls=[],errors=[];
 let textOnline=true,textEnabled=true,parallelism=1,parallelBusy=false;
-const result={catalogVerified:false,provider:'local-trial',proposal:{title:'Sterownik silnika 169102698R',partName:'Sterownik silnika',partNumber:'169102698R',description:'Dodatkowe oznaczenie Bosch: 0261 S16 707',additionalNumbers:['0261 S16 707'],pricePLN:null,conditionNotes:null,side:null,location:null,vehicleId:null,categoryId:null,parameters:[],evidence:[],warnings:['PROBA bez katalogu'],questions:[]}};
+let result={catalogVerified:false,provider:'local-trial',proposal:{title:'Sterownik silnika 169102698R',partName:'Sterownik silnika',partNumber:'169102698R',description:'Dodatkowe oznaczenie Bosch: 0261 S16 707',additionalNumbers:['0261 S16 707'],pricePLN:null,conditionNotes:null,side:null,location:null,vehicleId:null,categoryId:null,parameters:[],evidence:[],warnings:['PROBA bez katalogu'],questions:[]}};
 const server=createServer(async(req,res)=>{
  const path=new URL(req.url,'http://fixture').pathname;let body='';for await(const chunk of req)body+=chunk;
  if(path.startsWith('/api/')){
@@ -70,6 +70,23 @@ try{
  await page.waitForFunction(()=>state.products[1].enteredPartNumber==='169102698R'&&/uzupelniono/.test(state.products[1].betaAIResult));
  await page.waitForFunction(()=>document.getElementById('betaCancelAI').disabled);
  assert.equal(calls.some(call=>/\/(suggest|ocr|select-number|transcribe)$/.test(call.path)),false,'Normal and batch local routes never call OpenAI');
+ result={...result,proposal:{...result.proposal,title:'Sterownik poduszek 98221SG230',partName:'Sterownik poduszek',partNumber:'98221SG230',description:'Sterownik poduszek. Oznaczenie 150800-3650.'}};
+ await page.evaluate(()=>{
+  const p=state.products[0];p.enteredPartNumber='150800';p.title='150800 - Czesc uzywana';p.descriptionText='Czesc uzywana. Stan do sprawdzenia.';p.betaAIApplied={number:p.enteredPartNumber,title:p.title,description:p.descriptionText};
+  const photo=p.betaLabelOCR.photos[0];photo.numbers=[{number:'150800',kind:'oem',legibility:'clear',lineIndex:0},{number:'150800-3650',kind:'supplier',legibility:'clear',lineIndex:0},{number:'98221SG230',kind:'unknown',legibility:'clear',lineIndex:1}];photo.lines=['150800-3650','98221SG230'];p.betaLabelOCR.numbers=[];editProduct(p.id);
+ });
+ await page.locator('#betaSuggest').click();
+ await page.waitForFunction(()=>state.products[0].enteredPartNumber==='98221SG230'&&document.getElementById('betaCancelAI').disabled);
+ const repairedPost=calls.filter(call=>call.path.endsWith('/draft/job')&&call.method==='POST').at(-1);
+ assert.equal(repairedPost.body.payload.context.current.partNumber,'','Previously generated OEM must not be sent as manual truth');
+ assert.equal(repairedPost.body.payload.context.current.title,'');assert.equal(repairedPost.body.payload.context.current.description,'');
+ assert.equal(await page.evaluate(()=>state.products[0].title.includes('150800')),false,'Do not append previous wrong automatic number');
+ await page.evaluate(()=>{state.products[0].enteredPartNumber='MANUAL-76';editProduct('normal-1');});
+ await page.locator('#betaSuggest').click();await page.waitForFunction(()=>document.getElementById('betaCancelAI').disabled&&/uzupelniono|propozycje/.test(state.products[0].betaAIResult));
+ assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'MANUAL-76','Manual number remains protected in local mode');
+ result={...result,incomplete:true,proposal:{...result.proposal,title:null,partName:null,description:null,partNumber:null}};
+ await page.evaluate(()=>{state.products[0].enteredPartNumber='';state.products[0].title='Czesc 1';editProduct('normal-1');});
+ await page.locator('#betaSuggest').click();await page.waitForFunction(()=>/wynik czesciowy/.test(state.products[0].betaAIResult)&&document.getElementById('betaCancelAI').disabled);
  textOnline=false;
  await page.evaluate(()=>{state.products[0].enteredPartNumber='';state.products[0].title='Czesc 1';editProduct('normal-1');});
  const beforeOffline=calls.filter(call=>call.path.endsWith('/draft/job')&&call.method==='POST').length;
