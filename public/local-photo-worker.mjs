@@ -4,6 +4,21 @@ import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const LOCAL = 'http://127.0.0.1:1234';
+const failure = (code, status) => Object.assign(Error(`LM Studio: ${code}${status ? ` (HTTP ${status})` : ''}`), { failureCode: code });
+export function classifyLMFailure(status, detail = '') {
+  if ([401,403].includes(status)) return 'lm_auth';
+  if (/out of memory|insufficient.{0,30}memory|not enough.{0,30}memory|failed.{0,30}alloc|cuda.{0,30}alloc|vk_error_out_of_device_memory/i.test(detail)) return 'lm_memory';
+  if (/mmproj|projector|vision encoder|image encoder/i.test(detail)) return 'lm_projector';
+  if (/does not support.{0,20}(image|vision)|not.{0,15}(vision|multimodal)|image.{0,15}not supported|text.only/i.test(detail)) return 'lm_no_vision';
+  if (/context.{0,20}(length|window)|exceed.{0,30}context|too many tokens|n_ctx/i.test(detail)) return 'lm_context';
+  if (/base64|data.?uri|image_url|decode.{0,20}image/i.test(detail)) return 'lm_image_format';
+  if (status === 404 || /model.{0,20}not (found|loaded)/i.test(detail)) return 'lm_model';
+  return [400,422].includes(status) ? 'lm_request' : 'lm_server';
+}
+export function safeFailureCode(error) {
+  if (error?.name === 'TimeoutError') return 'lm_timeout';
+  return new Set(['lm_auth','lm_memory','lm_projector','lm_no_vision','lm_context','lm_image_format','lm_model','lm_request','lm_server','lm_connection','lm_timeout','lm_output_limit','lm_incomplete','lm_json','lm_schema']).has(error?.failureCode) ? error.failureCode : 'lm_unknown';
+}
 export function validateConfig(raw) {
   const url = new URL(raw.server);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/' || url.port) throw Error('Adres serwera musi byc originem HTTPS, bez sciezki i hasla.');
@@ -26,18 +41,25 @@ export async function remote(config, path, body, signal, fetcher = fetch) {
 }
 export async function analyze(job, model, signal, fetcher = fetch, localToken = '') {
   if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(job.image) || job.image.length > 4194304 || typeof job.instructions !== 'string' || job.instructions.length > 8000 || !job.schema) throw Error('Nieprawidlowe zadanie.');
-  const response = await fetcher(`${LOCAL}/v1/chat/completions`, { method: 'POST', redirect: 'error', signal,
+  let response;
+  try { response = await fetcher(`${LOCAL}/v1/chat/completions`, { method: 'POST', redirect: 'error', signal,
     headers: { 'Content-Type': 'application/json', ...(localToken ? { Authorization: `Bearer ${localToken}` } : {}) },
     body: JSON.stringify({ model, temperature: 0, stream: false, max_tokens: 1800,
       messages: [{ role: 'system', content: job.instructions }, { role: 'user', content: [
         { type: 'text', text: 'Odczytaj widoczne oznaczenia z jednej fotografii. Nie zgaduj. Zwroc tylko JSON.' },
         { type: 'image_url', image_url: { url: job.image } },
       ] }], response_format: { type: 'json_schema', json_schema: { name: 'part_label', strict: true, schema: job.schema } } }),
-  });
-  if (!response.ok) { await response.body?.cancel(); throw Error(`LM Studio: HTTP ${response.status}. Sprawdz model wizyjny i serwer lokalny.`); }
-  const data = await boundedJSON(response);
-  if (data.choices?.[0]?.finish_reason !== 'stop' || typeof data.choices?.[0]?.message?.content !== 'string') throw Error('LM Studio zwrocilo niepelny wynik.');
-  return JSON.parse(data.choices[0].message.content);
+  }); } catch (error) { if (signal?.aborted) throw error; throw failure('lm_connection'); }
+  if (!response.ok) {
+    let detail = '';
+    try { detail = JSON.stringify(await boundedJSON(response,16384)); } catch { /* Never return raw LM errors, paths, prompts or image data. */ }
+    throw failure(classifyLMFailure(response.status,detail),response.status);
+  }
+  let data;
+  try { data = await boundedJSON(response); } catch { if (signal?.aborted) throw signal.reason; throw failure('lm_json'); }
+  if (data.choices?.[0]?.finish_reason === 'length') throw failure('lm_output_limit');
+  if (data.choices?.[0]?.finish_reason !== 'stop' || typeof data.choices?.[0]?.message?.content !== 'string') throw failure('lm_incomplete');
+  try { return JSON.parse(data.choices[0].message.content); } catch { throw failure('lm_json'); }
 }
 async function main() {
   const file = process.argv[2];
@@ -55,7 +77,7 @@ async function main() {
   try { const index = Number(await terminal.question('Numer modelu WIZYJNEGO (nie Coder): ')) - 1; model = models[index]; }
   finally { terminal.close(); }
   if (!model || /coder|embedding/i.test(model)) throw Error('Wybierz model wizyjny, np. Qwen2.5-VL-3B. Nie zmieniono obecnego modelu.');
-  console.log(`Komputer AI: ${model}. Polaczenie wychodzace HTTPS; brak otwartych portow. Ctrl+C zatrzymuje program.`);
+  console.log(`Komputer AI v2: ${model}. Polaczenie wychodzace HTTPS; brak otwartych portow. Ctrl+C zatrzymuje program.`);
   while (!stop.signal.aborted) {
     try {
       const { job } = await remote(config, 'claim', { model }, AbortSignal.any([stop.signal, AbortSignal.timeout(20000)]));
@@ -63,13 +85,18 @@ async function main() {
         console.log('Odczytuje jedno zdjecie...');
         let payload;
         try { payload = { id: job.id, lease: job.lease, failed: false, result: await analyze(job, model, AbortSignal.any([stop.signal, AbortSignal.timeout(240000)]), fetch, localToken) }; }
-        catch { if (stop.signal.aborted) break; payload = { id: job.id, lease: job.lease, failed: true }; }
+        catch (error) {
+          if (stop.signal.aborted) break;
+          const failureCode = safeFailureCode(error);
+          console.error(`Odczyt nieudany: ${failureCode}. Szczegoly i wskazowka beda widoczne w Wystawiaczu.`);
+          payload = { id: job.id, lease: job.lease, failed: true, failureCode };
+        }
         // A lost acknowledgement only retries the result; it never repeats inference.
         for (let attempt = 0; attempt < 3; attempt++) {
           try { await remote(config, 'finish', payload, AbortSignal.any([stop.signal, AbortSignal.timeout(15000)])); console.log(payload.failed ? 'Odczyt nieudany. Sprawdz model VL w LM Studio.' : 'Wynik odeslany.'); break; }
           catch (error) {
             if (error.status === 400 && !payload.failed) {
-              await remote(config, 'finish', { id: job.id, lease: job.lease, failed: true }, AbortSignal.any([stop.signal, AbortSignal.timeout(15000)]));
+              await remote(config, 'finish', { id: job.id, lease: job.lease, failed: true, failureCode: 'lm_schema' }, AbortSignal.any([stop.signal, AbortSignal.timeout(15000)]));
               console.log('Wynik modelu nie przeszedl walidacji. Pola pozostaly bez zmian.'); break;
             }
             if ([400,401,403,409].includes(error.status) || attempt === 2) throw error;

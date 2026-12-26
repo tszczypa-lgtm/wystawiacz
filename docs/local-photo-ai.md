@@ -61,6 +61,18 @@ Zatrzymaj CMD przez Ctrl+C. Zadna migracja wsteczna ani zmiana sesji nie jest
 potrzebna. Do potwierdzenia na sprzecie pozostaje jakosc i czas odczytu GTX 1070;
 testy z mockami nie zastapia tego kroku.
 
+## Diagnostyka LM Studio
+
+Aktualny program pokazuje staly kod bledu, np. `lm_projector`, `lm_no_vision`,
+`lm_memory`, `lm_context`, `lm_timeout`, `lm_json`, `lm_output_limit`,
+`lm_schema`. Ten sam kod i wskazowka trafiaja do Szczegolow AI danej aukcji.
+Nie przesylamy surowych logow LM Studio, sciezek, tokenow ani tresci bledow
+dostawcy. Stara kopia programu nie raportuje etapu: pobierz ponownie tylko
+`local-photo-worker.mjs`, bez generowania nowego klucza, i uruchom ja z ta sama
+konfiguracja. Brak czerwonego logu LM Studio nie potwierdza poprawnosci JSON
+ani zgodnosci wyniku z walidatorem Wystawiacza. Nie ponawiaj calej listy,
+dopoki proba jednej aukcji nie przejdzie.
+
 ## Dokumentacja dostawcy
 
 - https://lmstudio.ai/docs/developer/openai-compat/structured-output

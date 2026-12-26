@@ -5,6 +5,23 @@ export type LocalPhotoEnv = AccountEnv & { LOCAL_PHOTO_AI_ENABLED?: string };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const reply = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 const fail = (status: number, message: string): never => { throw Object.assign(Error(message), { status }); };
+const failures: Record<string, string> = {
+  lm_auth: 'LM Studio wymaga autoryzacji lub odrzucilo token. Ustaw lokalny LM_STUDIO_API_TOKEN dla programu komputera AI; nie wysylaj go na czat.',
+  lm_memory: 'LM Studio zabraklo RAM lub pamieci GPU. Nie zmieniaj dzialajacego Codera; sprawdz pamiec i ustawienia modelu VL na komputerze AI.',
+  lm_projector: 'LM Studio zglosilo blad modulu wizyjnego (mmproj / encoder). Sprawdz, czy pobrano i zaladowano komplet modelu VL z modulem do zdjec.',
+  lm_no_vision: 'Wybrany model lub jego zaladowana konfiguracja nie obsluguje zdjec. Wybierz model VL, nie Codera, i sprawdz modul wizyjny.',
+  lm_context: 'Zdjecie i instrukcja przekroczyly kontekst modelu w LM Studio. Sprawdz limit kontekstu dla zaladowanego modelu VL.',
+  lm_image_format: 'LM Studio odrzucilo format obrazu w API. Potrzebny jest blad z logow LM Studio; nie jest to blad podzialu sesji.',
+  lm_model: 'LM Studio nie znalazlo wybranego modelu. Zaladuj pobrany model VL i wybierz go ponownie przy uruchomieniu programu komputera AI.',
+  lm_request: 'LM Studio odrzucilo zapytanie (HTTP 400/422). Sprawdz log tej proby w LM Studio; mozliwa niezgodnosc API lub formatu JSON.',
+  lm_server: 'Lokalny serwer LM Studio zglosil blad. Sprawdz czerwony wpis w logach LM Studio na komputerze AI.',
+  lm_connection: 'Program komputera AI nie moze polaczyc sie z LM Studio pod 127.0.0.1:1234. Wlacz lokalny serwer na komputerze z GPU.',
+  lm_timeout: 'LM Studio nie zakonczylo odczytu w 4 minuty. Sprawdz szybkosc modelu VL i obciazenie komputera; nie uruchamiaj calej listy.',
+  lm_output_limit: 'Model wykorzystal limit odpowiedzi przed zakonczeniem JSON. Nie zastosowano urwanego wyniku.',
+  lm_incomplete: 'LM Studio zwrocilo niekompletna odpowiedz zamiast zakonczonego odczytu. Sprawdz log tej proby.',
+  lm_json: 'Model nie zwrocil poprawnego JSON w wymaganym formacie. Sprawdz obsluge structured output w LM Studio dla tego modelu.',
+  lm_schema: 'Wynik modelu nie przeszedl walidacji oznaczen ze zdjecia. Pola pozostaly bez zmian.',
+};
 async function bounded(request: Request | Response, limit: number) {
   if (Number(request.headers.get('Content-Length')) > limit) fail(413, 'Za duzo danych.');
   const reader = request.body?.getReader(); if (!reader) fail(400, 'Brak JSON.');
@@ -58,7 +75,10 @@ export async function handleLocalPhotoAI(request: Request, env: LocalPhotoEnv) {
         return reply(data);
       }
       if (!uuid.test(input.id) || !uuid.test(input.lease) || typeof input.failed !== 'boolean') fail(400, 'Nieprawidlowe zadanie.');
-      if (input.failed) payload = { lease: input.lease, failed: true, result: { message: 'LM Studio nie odczytalo zdjecia. Sprawdz model wizyjny i jego lokalny serwer.' } };
+      if (input.failed) {
+        const code = typeof input.failureCode === 'string' && Object.hasOwn(failures,input.failureCode) ? input.failureCode : 'lm_unknown';
+        payload = { lease: input.lease, failed: true, result: { failureCode: code, message: code === 'lm_unknown' ? 'LM Studio nie odczytalo zdjecia. Pobierz aktualny program komputera AI, aby zobaczyc konkretny kod bledu, i sprawdz log LM Studio.' : `${failures[code]} [${code}]` } };
+      }
       else {
         const result = labelResult({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(input.result) }] }] });
         // Local OCR always requires the seller to verify numbers; no automatic OEM fill.

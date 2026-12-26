@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { validateConfig, analyze, remote } from '../public/local-photo-worker.mjs';
+import { validateConfig, analyze, remote, classifyLMFailure, safeFailureCode } from '../public/local-photo-worker.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url)), native = createRequire(import.meta.url), modules = new Map();
 function load(file) {
@@ -56,6 +56,12 @@ try {
   assert.equal((await handleLocalPhotoAI(req('finish','POST',{id:job,lease,failed:false,result:{numbers:'wrong'}},auth,null),env)).status,400);
   assert.equal((await handleLocalPhotoAI(req('finish','POST',{id:job,lease,failed:true,result:'server-secret'},auth,null),env)).status,200);
   assert.equal(JSON.stringify(rpcArgs.at(-1)).includes('server-secret'),false,'Never store echoed worker errors');
+  assert.equal((await handleLocalPhotoAI(req('finish','POST',{id:job,lease,failed:true,failureCode:'lm_projector',message:'server-secret'},auth,null),env)).status,200);
+  assert.equal(rpcArgs.at(-1).p_payload.result.failureCode,'lm_projector');
+  assert.match(rpcArgs.at(-1).p_payload.result.message,/mmproj/);
+  assert.equal(JSON.stringify(rpcArgs.at(-1)).includes('server-secret'),false);
+  await handleLocalPhotoAI(req('finish','POST',{id:job,lease,failed:true,failureCode:'toString'},auth,null),env);
+  assert.equal(rpcArgs.at(-1).p_payload.result.failureCode,'lm_unknown','Only explicit safe diagnostic codes accepted');
   dbResponse={id:job,state:'queued'};
   assert.equal((await handleLocalPhotoAI(req(`job?id=${job}`,'POST',{image}),env)).status,200);
   assert.equal(rpcArgs.at(-1).p_owner,owner); assert.match(rpcArgs.at(-1).p_payload.imageHash,/^[a-f0-9]{64}$/);
@@ -75,6 +81,20 @@ try {
   const body=JSON.parse(call.options.body); assert.equal(body.tools,undefined); assert.equal(body.messages[1].content[1].image_url.url,image);
   await assert.rejects(()=>analyze({...claimed.job,image:'https://evil.test'},'vision',null,fetcher));
   await assert.rejects(()=>analyze(claimed.job,'vision',null,async()=>Response.json({choices:[{finish_reason:'length',message:{content:'{}'}}]})));
+  const cases=[
+    [401,'private local key','lm_auth'],[500,'CUDA out of memory private path','lm_memory'],
+    [400,'missing mmproj file private path','lm_projector'],[400,'model does not support image inputs','lm_no_vision'],
+    [400,'exceeds context length','lm_context'],[400,'image_url must be base64','lm_image_format'],[404,'private model','lm_model'],
+    [400,'unknown private detail','lm_request'],[500,'unknown private detail','lm_server'],
+  ];
+  for(const [status,detail,code] of cases){
+    assert.equal(classifyLMFailure(status,detail),code);
+    await assert.rejects(()=>analyze(claimed.job,'vision',null,async()=>Response.json({error:{message:detail+' server-secret'}},{status})),error=>error.failureCode===code&&!error.message.includes('server-secret'));
+  }
+  assert.equal(safeFailureCode(new DOMException('secret','TimeoutError')),'lm_timeout');
+  assert.equal(safeFailureCode(Error('server-secret')),'lm_unknown');
+  await assert.rejects(()=>analyze(claimed.job,'vision',null,async()=>{throw Error('server-secret');}),error=>error.failureCode==='lm_connection'&&!error.message.includes('server-secret'));
+  await assert.rejects(()=>analyze(claimed.job,'vision',null,async()=>Response.json({choices:[{finish_reason:'stop',message:{content:'not JSON server-secret'}}]})),error=>error.failureCode==='lm_json'&&!error.message.includes('server-secret'));
   await assert.rejects(()=>remote(config,'allegro',{},null,fetcher));
   await remote(config,'finish',{id:job},null,async(url,options)=>{assert.equal(url,'https://app.test/api/local-photo-ai/finish');assert.equal(JSON.stringify(options).includes('local-secret'),false);return Response.json({saved:true});});
 
