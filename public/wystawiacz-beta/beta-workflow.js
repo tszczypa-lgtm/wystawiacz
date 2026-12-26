@@ -107,7 +107,7 @@
   el("betaModeApp").onclick=()=>{showPhone();const importer=el("betaMobileImport");if(importer){importer.open=true;importer.scrollIntoView({behavior:"smooth",block:"start"});document.dispatchEvent(new Event("wystawiacz-phone-open"));}else alert("Panel sesji telefonu nie zostal zaladowany. Odswiez strone bez czyszczenia danych przegladarki.");};
   function sync() {
     const localFull=localFullSelected();aiAvailable=localFull||cloudAIAvailable;
-    aiStatus.textContent=localFull?'AI: moj komputer. Wszystkie zdjecia i opisy lokalnie, bez OpenAI. Brak wyszukiwania internetowego i transkrypcji nagran.':cloudAIStatus;
+    aiStatus.textContent=localFull?'AI: moj komputer. Zdjecia i opisy lokalnie; dane po numerze z katalogu Allegro. Pelna wyszukiwarka WWW niepodlaczona. Bez OpenAI.':cloudAIStatus;
     el('betaConsent').closest('label').hidden=localFull;
     el('betaUseWeb').closest('label').hidden=localFull;
     el('betaTranscribe').hidden=localFull;
@@ -572,7 +572,7 @@
     const categories=activeProductId===product.id?[...categoryInput.options].filter(option=>/^\d+$/.test(option.value)).slice(0,100).map(option=>({id:option.value,name:option.textContent})):baseline.categoryId?[{id:baseline.categoryId,name:baseline.category||"Kategoria"}]:[];
     const payload={comment:product.betaComment?.trim()||"Sprawdz dane czesci po zatwierdzonym numerze z pola formularza. Brak komentarza o stanie i cenie.",useWeb:el("betaUseWeb").checked,context:{memory:memoryContext,fixedRules:{catalogMode:el("catalogNumberFullTitle").checked?"title":el("catalogNumberWithSuffix").checked?"number":"off",catalogSuffix:el("catalogNumberSuffix").value,lockedParameterIds:parameters.filter(p=>isCatalogNumberParameter(normalizeText(p.name))).map(p=>p.id)},selectedVehicleId:selected?.id||"",vehicles:[...(selected?[copy(selected)]:[]),...vehicles.filter(vehicle=>vehicle.id!==selected?.id)].slice(0,100).map(vehicle=>({id:vehicle.id,manufacturer:vehicle.manufacturer,short:vehicle.short,full:vehicle.full})),categoryId:baseline.categoryId,categories,parameters:parameters.slice(0,80).map(p=>({id:p.id,name:p.name,type:p.type,multiple:p.restrictions?.multipleChoices===true,dictionary:p.dictionary?.slice(0,300)})),current:{title:baseline.title,partNumber:baseline.enteredPartNumber,pricePLN:baseline.price,description:baseline.descriptionText}}};
     const job={id:product.id,baseline,payload,vehicles,parameters,categories,imagesAllowed,photoProvider:selectedPhotoProvider,uppercase:el("titleUppercase")?.checked===true,photos:(baseline.photoNames||[]).map(name=>({name,file:state.localPhotosByName.get(name)?.file})),skipCodes:el("betaSkipCodePhotos").checked,fill:el("betaFillEmpty").checked,connected:state.allegroConnected};
-    job.localFull=localFull&&!options.trial;if(job.localFull)payload.useWeb=false;
+    job.localFull=localFull&&!options.trial;if(job.localFull)payload.useWeb=true;
     if(options.trial)return job;
     backgroundQueue.push(job);
     product.betaAIResult="AI: w kolejce.";
@@ -640,6 +640,7 @@
     if(!product)return;
     if(job.localFull){
       try{
+        await window.LocalDraftAI.setup();
         await window.LocalDraftAI.check(controller.signal);
         if(await window.LocalPhotoAI.concurrency(controller.signal)===2)throw Error('Ustaw 1 wykonawce zdjec w Komputer AI. Druga karta przygotowuje opisy. Nie uzyto OpenAI.');
       }catch(error){error.stopQueue=true;error.localAI=true;throw error;}
@@ -701,8 +702,8 @@
     const analyze=async input=>{
       if(!job.localFull)return analyzeJob(product,input);
       const labels=window.LabelOCR.selectionCandidates(product.betaLabelOCR||{});
-      const result=await window.LocalDraftAI.run({payload:{...input,useWeb:false},labels},controller.signal);
-      return {...result,model:'Moj komputer AI',sources:[]};
+      const result=await window.LocalDraftAI.run({payload:{...input,useWeb:true},labels},controller.signal);
+      return {...result,model:'Moj komputer AI'};
     };
     const reviewPayload={...payload,review:true};
     const resumeReview=product.betaAIJob?.review===true&&product.betaAIJob.expires>Date.now()&&product.betaAIJob.inputKey===JSON.stringify(reviewPayload);

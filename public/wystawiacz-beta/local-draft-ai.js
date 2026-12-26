@@ -4,7 +4,20 @@
   const response=await fetch('/api/local-photo-ai/draft/'+path,{method,signal,cache:'no-store',headers:{Authorization:`Bearer ${token}`,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
   const data=await response.json();if(!response.ok)throw Error(data.message||'Blad proby lokalnej.');return data;
  }
- async function check(signal){const data=await request('status','GET',null,signal);if(!data.enabled||!data.online)throw Error('Wlacz probe w panelu Komputer AI i uruchom program tekstowy na drugim komputerze. Bez wywolania OpenAI.');return data;}
+ async function check(signal){const data=await request('status','GET',null,signal);if(!data.enabled||!data.online)throw Error('Uruchom START-KOMPUTER-AI.cmd na komputerze z kartami. Model opisow nie jest polaczony. Nie uzyto OpenAI.');return data;}
+ async function setup(){
+  const data=await request('status');
+  if(!data.enabled){
+   if(!confirm('Przesylac komentarze, odczytane numery i ograniczony kontekst wybranych aukcji do Twojego komputera AI? Bez kluczy Allegro i bez automatycznej publikacji.'))throw Error('Nie zmieniono silnika AI.');
+  }
+  const token=await window.getWystawiaczToken(),headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+  const status=await fetch('/api/local-photo-ai/status',{headers,cache:'no-store'});if(!status.ok)throw Error('Nie odczytano komputera AI.');
+  const photo=await status.json();
+  if(photo.parallel?.ready&&photo.parallel.parallelism===2){
+   const r=await fetch('/api/local-photo-ai/parallelism',{method:'POST',headers,body:JSON.stringify({parallelism:1})});const result=await r.json();if(!r.ok)throw Error(result.message||'Zakoncz aktywne zadania AI przed zmiana silnika.');
+  }
+  if(!data.enabled)await request('configure','POST',{enabled:true});
+ }
  function pause(signal){return new Promise((resolve,reject)=>{const cancel=()=>{clearTimeout(timer);reject(signal.reason);};const timer=setTimeout(()=>{signal.removeEventListener('abort',cancel);resolve();},2500);signal.addEventListener('abort',cancel,{once:true});if(signal.aborted)cancel();});}
  async function run(body,signal){
   const id=crypto.randomUUID(),combined=AbortSignal.any([signal,AbortSignal.timeout(10*60000)]);
@@ -23,5 +36,5 @@
   const use=document.createElement('button');use.textContent='Zastosuj po sprawdzeniu';use.onclick=()=>{try{const message=apply();if(message){feedback.textContent=message;use.disabled=true;}}catch(error){feedback.textContent=error.message;}};
   const close=document.createElement('button');close.textContent='Zamknij bez zmian';close.onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove());dialog.append(use,close,feedback);document.body.append(dialog);dialog.showModal();
  }
- window.LocalDraftAI={check,run,show};
+ window.LocalDraftAI={check,run,show,setup};
 })();

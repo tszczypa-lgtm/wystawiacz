@@ -19,7 +19,7 @@ export async function analyzeDraft(job,model,endpoint,signal,fetcher=fetch,local
  if(data.choices?.[0]?.finish_reason!=='stop'||typeof data.choices?.[0]?.message?.content!=='string')throw Error('Niekompletna odpowiedz modelu.');
  return JSON.parse(data.choices[0].message.content);
 }
-export async function draftLoop(config,model,endpoint,signal,fetcher=fetch,sleeper=sleep,localToken=''){
+export async function draftLoop(config,model,endpoint,signal,fetcher=fetch,sleeper=sleep,localToken='',waitForConsent=false){
  while(!signal.aborted){
   try{
    const {job}=await draftRemote(config,'claim',{model},AbortSignal.any([signal,AbortSignal.timeout(20000)]),fetcher);
@@ -33,8 +33,8 @@ export async function draftLoop(config,model,endpoint,signal,fetcher=fetch,sleep
    }
   }catch(error){
    if(signal.aborted)break;
-   console.error(error.status?`Polaczenie proby: HTTP ${error.status}. Sprawdz wlaczenie proby i migracje 036.`:'Blad polaczenia proby. Bez wywolania OpenAI.');
-   if([401,403].includes(error.status))break;
+   console.error(error.status===403&&waitForConsent?'Czekam na wybor Moj komputer i zgode w Opcjach AI.':error.status?`Polaczenie modelu opisow: HTTP ${error.status}.`:'Blad polaczenia modelu opisow. Bez wywolania OpenAI.');
+   if(error.status===401||error.status===403&&!waitForConsent)break;
    await sleeper(15000,null,{signal}).catch(()=>{});
   }
  }

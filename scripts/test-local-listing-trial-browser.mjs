@@ -3,15 +3,17 @@ import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {pathToFileURL} from 'node:url';
 const root=new URL('../public/',import.meta.url),calls=[],errors=[];
-let textOnline=true;
+let textOnline=true,textEnabled=true,parallelism=1,parallelBusy=false;
 const result={catalogVerified:false,provider:'local-trial',proposal:{title:'Sterownik silnika 169102698R',partName:'Sterownik silnika',partNumber:'169102698R',description:'Dodatkowe oznaczenie Bosch: 0261 S16 707',additionalNumbers:['0261 S16 707'],pricePLN:null,conditionNotes:null,side:null,location:null,vehicleId:null,categoryId:null,parameters:[],evidence:[],warnings:['PROBA bez katalogu'],questions:[]}};
 const server=createServer(async(req,res)=>{
  const path=new URL(req.url,'http://fixture').pathname;let body='';for await(const chunk of req)body+=chunk;
  if(path.startsWith('/api/')){
   calls.push({path,method:req.method,body:body?JSON.parse(body):null});res.setHeader('Content-Type','application/json');
-  if(path==='/api/local-photo-ai/draft/status')return res.end(JSON.stringify({enabled:true,online:textOnline}));
+  if(path==='/api/local-photo-ai/draft/status')return res.end(JSON.stringify({enabled:textEnabled,online:textOnline}));
+  if(path==='/api/local-photo-ai/draft/configure'){textEnabled=JSON.parse(body).enabled;return res.end('{}');}
+  if(path==='/api/local-photo-ai/parallelism'){if(parallelBusy){res.statusCode=409;return res.end(JSON.stringify({message:'Trwa zadanie OCR.'}));}parallelism=JSON.parse(body).parallelism;return res.end('{}');}
   if(path==='/api/local-photo-ai/draft/job')return res.end(JSON.stringify(req.method==='GET'?{state:'done',result}:{}));
-  if(path==='/api/local-photo-ai/status')return res.end(JSON.stringify({parallel:{ready:true,parallelism:1}}));
+  if(path==='/api/local-photo-ai/status')return res.end(JSON.stringify({parallel:{ready:true,parallelism}}));
   if(path.endsWith('/status'))return res.end(JSON.stringify({aiEnabled:false,publishing:false,connected:false}));
   return res.end(JSON.stringify({categories:[],parameters:[],vehicles:[],connected:false,sessions:[]}));
  }
@@ -28,7 +30,7 @@ try{
   const photo={photoName:file.name,fingerprint:'fp',provider:'local:fixture',localOrientationVersion:2,localRotationChecked:true,numbers:[{number:'169102698R',lineIndex:0,kind:'oem',legibility:'clear'},{number:'0261 S16 707',lineIndex:1,kind:'supplier',legibility:'clear'}],lines:['169102698R','0261 S16 707'],codes:[],warnings:[]};
   state.products=[{...getFormProduct('trial'),id:'trial',title:'Czesc 1',enteredPartNumber:'',price:'900',betaComment:'Sterownik',photoNames:[file.name],betaLabelOCR:{version:2,photos:[photo]}}];BetaStorage.setItem('local-photo-ai-consent','true');editProduct('trial');
  });
- await page.locator('#betaOpenAI').click();await page.locator('#localDraftTrialButton').click();
+ await page.locator('#betaOpenAI').click();await page.evaluate(()=>void BetaWorkflow.localTrial());
  await page.locator('#localDraftTrialResult').waitFor({state:'visible'});
  assert.match(await page.locator('#localDraftTrialResult').textContent(),/0261 S16 707/);
  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'','Preview never silently fills OEM');
@@ -37,7 +39,18 @@ try{
  await page.getByRole('button',{name:'Zastosuj po sprawdzeniu',exact:true}).click();
  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'169102698R');assert.equal(await page.evaluate(()=>state.products[0].price),'900','Manual price protected');
  await page.getByRole('button',{name:'Zamknij bez zmian',exact:true}).click();
+ assert.deepEqual(await page.locator('#localPhotoProvider option').evaluateAll(options=>options.map(option=>option.value)),['cloud','local-full']);
+ assert.equal(await page.locator('#localDraftTrialButton').count(),0,'No extra trial mode in the UI');
+ textEnabled=false;parallelism=2;parallelBusy=true;
  await page.locator('#localPhotoProvider').selectOption('local-full');
+ await page.waitForFunction(()=>!document.getElementById('localPhotoProvider').disabled);
+ assert.equal(await page.evaluate(()=>LocalPhotoAI.fullSelected()),false,'Busy OCR prevents engine switch');
+ assert.equal(textEnabled,false,'Busy switch does not enable another queue');
+ parallelBusy=false;
+ await page.locator('#localPhotoProvider').selectOption('local-full');
+ await page.waitForFunction(()=>LocalPhotoAI.fullSelected());
+ assert.equal(textEnabled,true,'First engine selection enables text processing with consent');
+ assert.equal(parallelism,1,'One photo lane leaves the second server for text');
  assert.equal(await page.locator('#betaConsent').isVisible(),false);
  assert.equal(await page.locator('#betaUseWeb').isVisible(),false);
  assert.equal(await page.locator('#betaTranscribe').isVisible(),false);

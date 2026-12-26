@@ -1,13 +1,14 @@
 import { accountContext,accountAccess,type AccountEnv } from './account-api';
 import { localListingInput,localListingResult,localListingSpec } from './local-listing';
+import {researchLocalCatalog} from './local-catalog';
 type Env=AccountEnv&{LOCAL_PHOTO_AI_ENABLED?:string};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail=(status:number,message:string):never=>{throw Object.assign(Error(message),{status});};
-async function json(response:Request|Response){
- if(Number(response.headers.get('Content-Length'))>65536)fail(413,'Za duze dane proby.');
+async function json(response:Request|Response,max=65536){
+ if(Number(response.headers.get('Content-Length'))>max)fail(413,'Za duze dane proby.');
  const reader=response.body?.getReader();if(!reader)fail(400,'Brak JSON.');
  const chunks:Uint8Array[]=[];let size=0;
- try{while(true){const next=await reader!.read();if(next.done)break;size+=next.value.length;if(size>65536){await reader!.cancel();fail(413,'Za duze dane proby.');}chunks.push(next.value);}}finally{reader!.releaseLock();}
+ try{while(true){const next=await reader!.read();if(next.done)break;size+=next.value.length;if(size>max){await reader!.cancel();fail(413,'Za duze dane proby.');}chunks.push(next.value);}}finally{reader!.releaseLock();}
  const body=new Uint8Array(size);let offset=0;for(const chunk of chunks){body.set(chunk,offset);offset+=chunk.length;}return JSON.parse(new TextDecoder().decode(body));
 }
 async function hash(value:string){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))].map(n=>n.toString(16).padStart(2,'0')).join('');}
@@ -54,7 +55,17 @@ export async function handleLocalDraftAI(request:Request,env:Env){
   }
   const id=url.searchParams.get('id');if(!uuid.test(id||''))fail(400,'Nieprawidlowe ID.');
   if(path==='job'&&request.method==='POST'){
-   const input=localListingInput(await json(request));return reply(await rpc(env,{...base,p_action:'enqueue',p_job:id,p_payload:{input,hash:await hash(JSON.stringify(input))}}));
+   const input=localListingInput(await json(request));
+   if(input.catalogRequested){
+    const status=await rpc(env,{...base,p_action:'status'});if(!status.enabled)fail(403,'Najpierw wybierz Moj komputer w Opcjach AI.');if(!status.online)fail(503,'Model opisow jest niepolaczony.');
+    const candidates=[input.input.context.current.partNumber,...input.labels.filter(item=>item.legibility==='clear'&&item.kind!=='supplier').map(item=>item.number)].filter(Boolean);
+    input.catalog=await researchLocalCatalog(context.user.id,candidates,async path=>{
+     const {handleAllegroApi}=await import('./allegro-api');
+     const response=await handleAllegroApi(new Request(new URL(path,url.origin),{headers:{Authorization:request.headers.get('Authorization')||''}}),env);
+     if(!response.ok){await response.body?.cancel();throw Error('catalog');}return json(response,512000);
+    });
+   }
+   return reply(await rpc(env,{...base,p_action:'enqueue',p_job:id,p_payload:{input,hash:await hash(JSON.stringify(input))}}));
   }
   if(path==='job'&&['GET','DELETE'].includes(request.method))return reply(await rpc(env,{...base,p_action:request.method==='GET'?'read':'cancel',p_job:id}));
   return reply({message:'Nieznana operacja.'},404);

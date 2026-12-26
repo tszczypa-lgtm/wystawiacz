@@ -1,6 +1,6 @@
 (function () {
   const storage = () => window.BetaStorage;
-  function fullSelected() { return storage().getItem('photo-ai-provider') === 'local-full'; }
+  function fullSelected() { return ['local-full','local'].includes(storage().getItem('photo-ai-provider')); }
   function selected() { return fullSelected() || storage().getItem('photo-ai-provider') === 'local' ? 'local' : 'cloud'; }
   function consentKey(provider = selected()) { return provider === 'local' ? 'local-photo-ai-consent' : 'label-ocr-all-consent'; }
   function consentMessage(provider = selected()) {
@@ -55,12 +55,19 @@
   function mount(container) {
     const label = document.createElement('label'), select = document.createElement('select'), link = document.createElement('a');
     select.id = 'localPhotoProvider'; select.setAttribute('aria-label', 'Odczyt zdjec');
-    for (const [value, text] of [['local-full','AI: moj komputer (zdjecia i opisy)'],['cloud','AI: OpenAI'],['local','Zdjecia lokalnie, opisy OpenAI']]) { const option = document.createElement('option'); option.value = value; option.textContent = text; select.append(option); }
-    select.value = fullSelected() ? 'local-full' : selected(); select.onchange = () => {if(window.BetaWorkflow?.canChangeAIProvider?.()===false){select.value=fullSelected()?'local-full':selected();return;}storage().setItem('photo-ai-provider',select.value);window.BetaWorkflow?.refresh();};
+    for (const [value, text] of [['cloud','OpenAI'],['local-full','Moj komputer']]) { const option = document.createElement('option'); option.value = value; option.textContent = text; select.append(option); }
+    select.value = fullSelected()||selected()==='local' ? 'local-full' : 'cloud';
+    select.onchange = async () => {
+      const before=fullSelected()||selected()==='local'?'local-full':'cloud';
+      if(window.BetaWorkflow?.canChangeAIProvider?.()===false){select.value=before;return;}
+      const next=select.value;select.disabled=true;
+      try{if(next==='local-full')await window.LocalDraftAI.setup();storage().setItem('photo-ai-provider',next);window.BetaWorkflow?.refresh();}
+      catch(error){select.value=before;alert(error.message);}
+      finally{select.disabled=false;}
+    };
     label.append(select); link.href = '/panel/local-ai'; link.target = '_blank'; link.rel = 'noopener'; link.textContent = 'Polacz komputer AI';
     link.title = 'Polaczenie modeli zdjec i opisow. W trybie lokalnym nie uzywamy OpenAI.';
     container.append(label, link);
-    const trial=document.createElement('button');trial.id='localDraftTrialButton';trial.type='button';trial.textContent='Pelna propozycja lokalna (proba)';trial.onclick=()=>void window.BetaWorkflow?.localTrial();container.append(trial);
   }
   window.LocalPhotoAI = { selected, fullSelected, consentKey, consentMessage, read, mount, concurrency, mapPhotos };
 })();

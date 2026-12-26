@@ -8,10 +8,19 @@ import {analyzeDraft,draftRemote} from '../public/local-draft-worker.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url)),native=createRequire(import.meta.url),cache=new Map();
 function load(file){if(cache.has(file))return cache.get(file).exports;const module={exports:{}};cache.set(file,module);new Function('require','module','exports',ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(name=>name.startsWith('.')?load(path.resolve(path.dirname(file),name+'.ts')):native(name),module,module.exports);return module.exports;}
 const {localListingInput,localListingResult,localListingSpec}=load(path.join(root,'lib/local-listing.ts'));
+const {researchLocalCatalog}=load(path.join(root,'lib/local-catalog.ts'));
+const catalogId='12345678-1234-1234-1234-123456789abc',catalogCalls=[];
+const catalog=await researchLocalCatalog('catalog-owner',['169102698R'],async route=>{catalogCalls.push(route);return {products:[{id:catalogId,name:'Sterownik silnika 169102698R'},{id:'22345678-1234-1234-1234-123456789abc',name:'Zly numer 169102698R1'}]};});
+assert.equal(catalog.status,'ready');assert.equal(catalog.sources.length,1);assert.equal(catalog.sources[0].id,catalogId);assert.match(catalogCalls[0],/^\/api\/catalog-products\?number=169102698R$/);
+assert.equal((await researchLocalCatalog('catalog-owner',['169102698R'],async()=>{throw Error('cache miss');})).status,'ready');
 const {handleLocalDraftAI}=load(path.join(root,'lib/local-draft-ai.ts'));
 const input=localListingInput({payload:{comment:'Sterownik silnika, uzywany, cena 200 PLN, polka A3',context:{vehicles:[{id:'one',full:'Car WVWZZZ1KZAW000001'}],categories:[{id:'123',name:'Sterowniki'}],parameters:[{id:'side',name:'Strona',type:'dictionary',dictionary:[{id:'left',value:'lewa'}]}],current:{},memory:{permanent:'Krotko.'},OPENAI_API_KEY:'never-forward'}},labels:[{number:'169102698R',kind:'oem',legibility:'clear',lines:['169102698R']},{number:'0261 S16 707',kind:'supplier',legibility:'clear',lines:['0261 S16 707']}]});
 const proposal={title:'Sterownik silnika 169102698R',partName:'Sterownik silnika',partNumber:'169102698R',description:'Sterownik silnika.',side:null,conditionNotes:'uzywany',pricePLN:'200',location:'A3',vehicleId:'one',categoryId:'123',additionalNumbers:['0261 S16 707','invented'],parameters:[{id:'side',valueIds:['left'],values:[]},{id:'bad',valueIds:['x'],values:[]}],evidence:['title','partName','partNumber','description'].map(field=>({field,source:'label',detail:'169102698R'})).concat(['conditionNotes','pricePLN','location'].map(field=>({field,source:'comment',detail:input.input.comment})),[{field:'vehicleId',source:'vehicle',detail:'one'},{field:'categoryId',source:'current',detail:'123'}]),warnings:[],questions:[]};
 const result=localListingResult(proposal,input);
+const sourced={...input,catalog};const catalogProposal={...proposal,evidence:proposal.evidence.map(e=>e.field==='title'?{...e,source:'catalog',detail:catalogId}:e)};
+assert.equal(localListingResult(catalogProposal,sourced).proposal.title,proposal.title);
+assert.equal(localListingResult({...catalogProposal,evidence:catalogProposal.evidence.map(e=>e.field==='title'?{...e,detail:'invented-source'}:e)},sourced).proposal.title,null);
+assert.match(localListingSpec(sourced).instructions,/catalog.sources/);
 assert.equal(result.proposal.partNumber,'169102698R');assert.deepEqual(result.proposal.additionalNumbers,['0261 S16 707']);assert.match(result.proposal.description,/0261 S16 707/);assert.equal(result.proposal.pricePLN,'200');assert.equal(result.catalogVerified,false);assert.equal(result.proposal.parameters.length,1);
 assert.equal(JSON.stringify(input).includes('never-forward'),false);assert.equal(JSON.stringify(input).includes('WVWZZZ1KZAW000001'),false);
 assert.equal(localListingResult({...proposal,partNumber:'invented'},input).proposal.partNumber,null);
@@ -20,7 +29,7 @@ assert.equal(localListingResult({...proposal,pricePLN:'900',conditionNotes:'spra
 assert.equal(localListingResult({...proposal,pricePLN:'900',conditionNotes:'sprawny'},input).proposal.conditionNotes,null);
 assert.equal(localListingResult({...proposal,vehicleId:'other',categoryId:'other'},input).proposal.vehicleId,null);
 assert.throws(()=>localListingInput({payload:{comment:'x'},labels:[{number:'dane_1'}]}));
-const spec=localListingSpec(input);assert.ok(spec.schema.properties.description);assert.match(spec.instructions,/BEZ internetu/);
+const spec=localListingSpec(input);assert.ok(spec.schema.properties.description);assert.match(spec.instructions,/nie przegladasz WWW/);
 let lmBody;
 const lm=await analyzeDraft({...spec},'text-model','http://127.0.0.1:1235',new AbortController().signal,async(url,options)=>{assert.equal(url,'http://127.0.0.1:1235/v1/chat/completions');lmBody=JSON.parse(options.body);return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(proposal)}}]});});
 assert.equal(lm.partNumber,'169102698R');assert.equal(typeof lmBody.messages[1].content,'string');assert.equal(JSON.stringify(lmBody).includes('image_url'),false);assert.equal(lmBody.tools,undefined);

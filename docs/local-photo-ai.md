@@ -1,5 +1,33 @@
 # Wlasny komputer AI przez internet
 
+## Aktualna obsluga: jeden program
+
+W Opcjach AI sa tylko `OpenAI` i `Moj komputer`. Pierwszy wybor lokalny
+wymaga zgody na przekazanie ograniczonego kontekstu aukcji i ustawia jedna
+kolejke zdjec oraz jedna opisow; aktywne zadania blokuja zmiane. Dawny wybor
+samego OCR lokalnego jest traktowany jako pelny tryb lokalny.
+
+Panel `/panel/local-ai` udostepnia `komputer-ai.zip`. Rozpakuj go obok
+istniejacego `komputer-ai.json`, bez tworzenia nowego klucza. Po zakonczeniu
+starych zadan zatrzymaj stare programy i uruchom `START-KOMPUTER-AI.cmd`.
+Program automatycznie rozpoznaje model VL na pierwszym porcie i tekstowy
+Qwen3-4B-Instruct-2507 na drugim. Nie uruchamia serwerow modeli ani nie
+wybiera fizycznej karty; to jednorazowe przygotowanie komputera. Pelna
+instrukcja: `public/KOMPUTER-AI-START.md`.
+
+Normalne przyciski wypelniaja aukcje, zachowujac reczne pola i ceny.
+Nie ma przycisku osobnej proby ani automatycznego fallbacku do OpenAI.
+Stary podglad probny pozostaje tylko wewnetrznie dla kompatybilnosci.
+
+Internet: istniejace polaczenie Allegro pobiera katalog po dokladnym numerze
+czesci. Serwer odrzuca niedokladne dopasowania i nie ufa zrodlom podanym
+przez przegladarke. Brak katalogu nie zatrzymuje analizy OCR, ale wynik
+zawiera ostrzezenie. Nie jest to pelna wyszukiwarka WWW ani potwierdzenie
+producenta. Klucze Allegro nigdy nie trafiaja do modelu.
+
+Ponizsze sekcje dokumentuja poprzednie etapy i pliki zachowane do wycofania;
+ich przyciski i dodatkowe wybory nie sa juz aktualna instrukcja obslugi.
+
 ## Zwykle Wypelnij AI bez OpenAI
 
 W Opcjach AI wybierz `AI: moj komputer (zdjecia i opisy)`. Zwykly przycisk

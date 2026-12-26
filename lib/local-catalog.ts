@@ -1,0 +1,35 @@
+export type CatalogSource={id:string;url:string;number:string;title:string};
+export type CatalogResearch={status:'not_requested'|'ready'|'empty'|'unavailable';sources:CatalogSource[]};
+type Row=Record<string,unknown>;
+const row=(value:unknown):Row=>value&&typeof value==='object'&&!Array.isArray(value)?value as Row:{};
+const list=(value:unknown)=>Array.isArray(value)?value:[];
+const compact=(value:string)=>value.toUpperCase().replace(/[^A-Z0-9]/g,'');
+const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const cache=new Map<string,{until:number;result:CatalogResearch}>(),limits=new Map<string,number[]>();
+export async function researchLocalCatalog(owner:string,numbers:string[],read:(path:string)=>Promise<unknown>):Promise<CatalogResearch>{
+ const queries=[...new Set(numbers.map(compact).filter(n=>/^[A-Z0-9]{6,32}$/.test(n)&&/\d/.test(n)&&!/^\d{2,3}R\d/.test(n)))].slice(0,2);
+ if(!queries.length)return {status:'empty',sources:[]};
+ const key=owner+':'+queries.join(','),now=Date.now(),cached=cache.get(key);if(cached&&cached.until>now)return cached.result;
+ const recent=(limits.get(owner)||[]).filter(time=>now-time<60000);if(recent.length>=6)return {status:'unavailable',sources:[]};
+ if(limits.size>=200)limits.delete(limits.keys().next().value!);limits.set(owner,[...recent,now]);
+ const sources:CatalogSource[]=[];let failed=false;
+ for(const number of queries){
+  try{
+   const data=row(await read('/api/catalog-products?number='+encodeURIComponent(number)));
+   for(const value of list(data.products).slice(0,10)){
+    const product=row(value),id=String(product.id||''),title=typeof product.name==='string'?product.name.replace(/<[^>]*>/g,'').slice(0,400):'';
+    if(!uuid.test(id)||!title)continue;
+    const titleMatch=new RegExp('(?:^|[^A-Z0-9])'+number.split('').join('[ .\\/-]*')+'(?:$|[^A-Z0-9])','i').test(title);
+    const parameterMatch=list(product.parameters).some(value=>{
+     const p=row(value);return typeof p.name==='string'&&/numer.*(?:katalog|cz[eę][sś]ci)|\bmpn\b|\boem\b/i.test(p.name)&&list(p.values).some(v=>typeof v==='string'&&compact(v)===number);
+    });
+    if(!titleMatch&&!parameterMatch)continue;
+    if(!sources.some(s=>s.id===id))sources.push({id,url:'https://api.allegro.pl/sale/products/'+id,number,title});
+    if(sources.length>=4)break;
+   }
+  }catch{failed=true;}
+  if(sources.length>=4)break;
+ }
+ const result:CatalogResearch={status:sources.length?'ready':failed?'unavailable':'empty',sources};
+ if(cache.size>=200)cache.delete(cache.keys().next().value!);cache.set(key,{until:now+(failed?15000:300000),result});return result;
+}
