@@ -1,5 +1,6 @@
 import { accountContext, accountAccess, type AccountEnv } from './account-api';
-import { labelImage, labelRequest, labelResult } from './label-ocr';
+import { labelImage } from './label-ocr';
+import { localLabelSpec, localLabelResult, LocalLabelError } from './local-photo-label';
 
 export type LocalPhotoEnv = AccountEnv & { LOCAL_PHOTO_AI_ENABLED?: string };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -21,6 +22,10 @@ const failures: Record<string, string> = {
   lm_incomplete: 'LM Studio zwrocilo niekompletna odpowiedz zamiast zakonczonego odczytu. Sprawdz log tej proby.',
   lm_json: 'Model nie zwrocil poprawnego JSON w wymaganym formacie. Sprawdz obsluge structured output w LM Studio dla tego modelu.',
   lm_schema: 'Wynik modelu nie przeszedl walidacji oznaczen ze zdjecia. Pola pozostaly bez zmian.',
+  lm_label_structure: 'Model zwrocil nieprawidlowa strukture wyniku lub liste numerow. Nie zastosowano danych. Wymagany obiekt z listami lines, numbers, warnings i codes.',
+  lm_label_lines: 'Model zwrocil nieprawidlowa liste wierszy etykiety (lines). Nie mozna potwierdzic numerow w zrodle; nie zastosowano danych.',
+  lm_label_warnings: 'Model zwrocil nieprawidlowa liste ostrzezen (warnings), zamiast maksymalnie 8 krotkich tekstow. Nie zastosowano danych.',
+  lm_label_codes: 'Model zwrocil nieprawidlowa liste typow kodow (codes). Dozwolone sa barcode, qr lub data_matrix. Nie zastosowano danych.',
 };
 async function bounded(request: Request | Response, limit: number) {
   if (Number(request.headers.get('Content-Length')) > limit) fail(413, 'Za duzo danych.');
@@ -71,7 +76,7 @@ export async function handleLocalPhotoAI(request: Request, env: LocalPhotoEnv) {
         if (typeof input.model !== 'string' || !input.model || input.model.length > 160) fail(400, 'Nieprawidlowy model.');
         // Never allow a worker to provide prompts, URLs, credentials or tools.
         const data = await rpc(env, { p_action: 'claim', p_device: token[2], p_hash: await hash(token[1]), p_payload: { model: input.model } });
-        if (data.job) { const spec = labelRequest(data.job.image, input.model); data.job.instructions = spec.instructions; data.job.schema = spec.text.format.schema; }
+        if (data.job) { const spec = localLabelSpec(data.job.image, input.model); data.job.instructions = spec.instructions; data.job.schema = spec.schema; }
         return reply(data);
       }
       if (!uuid.test(input.id) || !uuid.test(input.lease) || typeof input.failed !== 'boolean') fail(400, 'Nieprawidlowe zadanie.');
@@ -80,10 +85,15 @@ export async function handleLocalPhotoAI(request: Request, env: LocalPhotoEnv) {
         payload = { lease: input.lease, failed: true, result: { failureCode: code, message: code === 'lm_unknown' ? 'LM Studio nie odczytalo zdjecia. Pobierz aktualny program komputera AI, aby zobaczyc konkretny kod bledu, i sprawdz log LM Studio.' : `${failures[code]} [${code}]` } };
       }
       else {
-        const result = labelResult({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(input.result) }] }] });
-        // Local OCR always requires the seller to verify numbers; no automatic OEM fill.
-        result.numbers = result.numbers.map(item => ({ ...item, legibility: 'uncertain' }));
-        payload = { lease: input.lease, failed: false, result: { ...result, model: 'wlasny-komputer', provider: `local:${token[2]}`, tier: 'review' } };
+        try {
+          const result = localLabelResult(input.result);
+          // Local OCR always requires the seller to verify numbers; no automatic OEM fill.
+          result.numbers = result.numbers.map(item => ({ ...item, legibility: 'uncertain' }));
+          payload = { lease: input.lease, failed: false, result: { ...result, model: 'wlasny-komputer', provider: `local:${token[2]}`, tier: 'review' } };
+        } catch (error) {
+          if (!(error instanceof LocalLabelError)) throw error;
+          payload = { lease: input.lease, failed: true, result: { failureCode: error.code, message: `${failures[error.code]} [${error.code}]` } };
+        }
       }
       return reply(await rpc(env, { p_action: 'finish', p_device: token[2], p_hash: await hash(token[1]), p_job: input.id, p_payload: payload }));
     }

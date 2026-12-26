@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 const root = new URL('../public/', import.meta.url), calls=[], errors=[];
-let offline=true;
+let offline=true,failFirst=true;
+const localJobs=new Map();
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://fixture'), path=url.pathname;
   if(path.startsWith('/api/')) {
@@ -13,7 +14,8 @@ const server=createServer(async(req,res)=>{
     if(path==='/api/local-photo-ai/job') {
       if(req.method==='DELETE')return res.end(JSON.stringify({cancelled:true}));
       if(offline){res.statusCode=503;return res.end(JSON.stringify({message:'Komputer offline. Bez OpenAI.'}));}
-      if(req.method==='POST')return res.end(JSON.stringify({state:'queued'}));
+      if(req.method==='POST'){localJobs.set(url.searchParams.get('id'),{fail:failFirst&&localJobs.size===0});return res.end(JSON.stringify({state:'queued'}));}
+      if(localJobs.get(url.searchParams.get('id'))?.fail)return res.end(JSON.stringify({state:'failed',result:{failureCode:'lm_label_structure',message:'Nieprawidlowa struktura zdjecia nr 1.'}}));
       return res.end(JSON.stringify({state:'done',result:{provider:'local:fixture',tier:'review',model:'wlasny-komputer',numbers:[{number:'1234567',lineIndex:0,kind:'oem',legibility:'uncertain'}],lines:['OEM 1234567'],codes:[],warnings:[]}}));
     }
     if(path.endsWith('/status'))return res.end(JSON.stringify({aiEnabled:true,publishing:true}));
@@ -37,9 +39,8 @@ try {
   assert.equal(await page.locator('#localPhotoProvider').inputValue(),'cloud','Existing provider remains default');
   await page.evaluate(()=>{
     for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
-    const file=new File(['fixture'],'label.jpg',{type:'image/jpeg'});
-    state.localPhotosByName.set('label.jpg',{name:'label.jpg',file,url:URL.createObjectURL(file)});
-    state.products=[{...getFormProduct('one'),id:'one',title:'Czesc 1',enteredPartNumber:'',price:'',photoNames:['label.jpg'],betaComment:'Pompa testowa'}];
+    for(let i=0;i<3;i++){const name=`label-${i}.jpg`,file=new File([`fixture-${i}`],name,{type:'image/jpeg'});state.localPhotosByName.set(name,{name,file,url:URL.createObjectURL(file)});}
+    state.products=[{...getFormProduct('one'),id:'one',title:'Czesc 1',enteredPartNumber:'',price:'',photoNames:['label-0.jpg','label-1.jpg','label-2.jpg'],betaComment:'Pompa testowa'}];
     LabelOCR.imageData=async()=> 'data:image/jpeg;base64,/9j/AAAA';LabelOCR.fingerprint=async()=> 'fixture-fingerprint';
     document.querySelector('#betaConsent').checked=true;editProduct('one');
     document.querySelector('#localPhotoProvider').value='local';document.querySelector('#localPhotoProvider').dispatchEvent(new Event('change'));
@@ -52,13 +53,23 @@ try {
   await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
   offline=false;
   await page.locator('#betaSuggest').click();
+  await page.waitForFunction(()=>state.products[0].betaLabelOCR?.complete===false);
+  await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
+  assert.equal(localJobs.size,3,'Every photo is attempted, including those after a bad first result');
+  assert.equal(await page.evaluate(()=>state.products[0].betaLabelOCR.photos.length),2);
+  assert.equal(await page.evaluate(()=>state.products[0].betaLabelOCR.failedPhotos.length),1);
+  assert.equal(calls.some(call=>call.path.endsWith('/suggest')),false,'No automatic fill from incomplete image batch');
+  failFirst=false;
+  await page.locator('#betaSuggest').click();
   // Change preference while a source item is in flight: its provider remains frozen.
   await page.waitForFunction(()=>!document.querySelector('#betaCancelAI').disabled);
   await page.evaluate(()=>{const select=document.querySelector('#localPhotoProvider');select.value='cloud';select.dispatchEvent(new Event('change'));});
-  await page.waitForFunction(()=>state.products[0].betaLabelOCR?.photos?.[0]?.provider==='local:fixture');
+  await page.waitForFunction(()=>state.products[0].betaLabelOCR?.complete===true);
   await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
   assert.equal(calls.some(call=>call.path.endsWith('/ocr')),false,'No cloud re-review of local uncertain result');
   assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'','Local uncertain number never auto-fills');
+  assert.equal(await page.evaluate(()=>state.products[0].betaLabelOCR.photos.length),3,'Complete receipt covers all three photos');
+  assert.equal(localJobs.size,4,'Retry reuses unchanged successful photo reads, never silently skips failed one');
   assert.ok(calls.some(call=>call.path.endsWith('/suggest')),'Existing text/web analysis remains available');
   assert.ok(calls.some(call=>call.path==='/api/local-photo-ai/job'&&call.method==='DELETE'),'Temporary job removed after read');
   // A local cached result must not masquerade as a cloud OCR result.
@@ -66,6 +77,11 @@ try {
   await page.locator('#betaSuggest').click();
   await page.waitForFunction(()=>document.querySelector('#betaCancelAI').disabled);
   assert.equal(calls.filter(call=>call.path.endsWith('/ocr')).length,cloudBefore+1,'Provider-specific cache');
+  await page.evaluate(()=>{const select=document.querySelector('#localPhotoProvider');select.value='local';select.dispatchEvent(new Event('change'));state.products[0].mobileExpectedPhotos=['label-0.jpg','label-1.jpg','label-2.jpg','missing.jpg'];});
+  const jobsBeforeMissing=localJobs.size;
+  await page.locator('#betaSuggest').click();
+  await page.waitForFunction(()=>state.products[0].betaAIError?.message.includes('Brakuje plikow'));
+  assert.equal(localJobs.size,jobsBeforeMissing,'Missing assigned photos block pretending the batch is complete');
   assert.deepEqual(errors,[]);
   console.log('Local photo AI browser: optional default, offline no fallback, frozen queued provider, no automatic OEM, no cloud re-review, cleanup and provider-specific cache passed. APIs mocked.');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

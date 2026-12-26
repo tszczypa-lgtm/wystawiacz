@@ -16,6 +16,8 @@ function load(file) {
   return module.exports;
 }
 const { handleLocalPhotoAI, cleanupLocalPhotoAI } = load(path.join(root, 'lib/local-photo-ai.ts'));
+const { localLabelSpec, localLabelResult } = load(path.join(root, 'lib/local-photo-label.ts'));
+const { labelSchema, labelResult } = load(path.join(root, 'lib/label-ocr.ts'));
 const owner = '00000000-0000-4000-8000-000000000001', job = '00000000-0000-4000-8000-000000000002', lease = '00000000-0000-4000-8000-000000000003';
 const env = { LOCAL_PHOTO_AI_ENABLED:'true', SUPABASE_SERVICE_ROLE_KEY:'server-secret' };
 const image = 'data:image/jpeg;base64,' + Buffer.from([255,216,255,1,2,3,4,5,6,7,8,9]).toString('base64');
@@ -53,7 +55,20 @@ try {
   assert.equal((await handleLocalPhotoAI(req('finish','POST',{id:job,lease,failed:false,result},auth,null),env)).status,200);
   assert.equal(rpcArgs.at(-1).p_payload.result.numbers[0].legibility,'uncertain','No local OEM auto-fill');
   assert.equal(rpcArgs.at(-1).p_payload.result.provider.startsWith('local:'),true);
-  assert.equal((await handleLocalPhotoAI(req('finish','POST',{id:job,lease,failed:false,result:{numbers:'wrong'}},auth,null),env)).status,400);
+  assert.equal((await handleLocalPhotoAI(req('finish','POST',{id:job,lease,failed:false,result:{numbers:'wrong'}},auth,null),env)).status,200);
+  assert.equal(rpcArgs.at(-1).p_payload.failed,true);
+  assert.equal(rpcArgs.at(-1).p_payload.result.failureCode,'lm_label_structure');
+  const mixed={...result,numbers:[...result.numbers,{number:'',kind:'oem',legibility:'clear',lineIndex:0},{number:'VDO',kind:'supplier',legibility:'clear',lineIndex:0}]};
+  assert.throws(()=>labelResult({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(mixed)}]}]}),/schema/,'Original cloud validator stays strict');
+  assert.deepEqual(localLabelResult(mixed).numbers.map(item=>item.number),['1234567'],'Bad local candidates discarded, never repaired');
+  assert.equal(localLabelResult({...result,numbers:mixed.numbers.slice(1)}).numbers.length,0,'No number is invented for placeholders');
+  assert.equal(localLabelResult({...result,numbers:[{...result.numbers[0],number:'7654321'}]}).numbers.length,0,'Ungrounded local numbers still rejected');
+  for(const [field,value,code] of [['lines',null,'lm_label_lines'],['warnings','text','lm_label_warnings'],['codes',['unknown'],'lm_label_codes']]) {
+    await handleLocalPhotoAI(req('finish','POST',{id:job,lease,failed:false,result:{...result,[field]:value}},auth,null),env);
+    assert.equal(rpcArgs.at(-1).p_payload.result.failureCode,code);
+  }
+  assert.equal(localLabelSpec(image,'vision').schema.properties.numbers.items.properties.number.maxLength,80);
+  assert.equal(labelSchema.properties.numbers.items.properties.number.maxLength,undefined,'Local schema cannot mutate cloud schema');
   assert.equal((await handleLocalPhotoAI(req('finish','POST',{id:job,lease,failed:true,result:'server-secret'},auth,null),env)).status,200);
   assert.equal(JSON.stringify(rpcArgs.at(-1)).includes('server-secret'),false,'Never store echoed worker errors');
   assert.equal((await handleLocalPhotoAI(req('finish','POST',{id:job,lease,failed:true,failureCode:'lm_projector',message:'server-secret'},auth,null),env)).status,200);

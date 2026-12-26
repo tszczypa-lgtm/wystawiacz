@@ -73,6 +73,20 @@ konfiguracja. Brak czerwonego logu LM Studio nie potwierdza poprawnosci JSON
 ani zgodnosci wyniku z walidatorem Wystawiacza. Nie ponawiaj calej listy,
 dopoki proba jednej aukcji nie przejdzie.
 
+Lokalny schemat numerow ma takie same limity znakow i dlugosci jak walidator.
+Puste wpisy, nazwy producentow bez cyfr i inne wadliwe kandydatury sa pomijane
+z ostrzezeniem; nie uzupelniamy ich ani nie poprawiamy znakow. Dowod w wierszu
+etykiety, odrzucanie VIN i zakaz automatycznego wpisywania niepewnych numerow
+pozostaja obowiazkowe. Walidator OpenAI nie zostal zmieniony.
+
+Przetwarzane sa wszystkie przypisane zdjecia czesci, kolejno. Blad formatu
+jednego odczytu nie pomija kolejnych zdjec. Niekompletna seria ma jawne
+liczniki sukcesow/bledow i nie uruchamia automatycznego wypelniania pol.
+Ponowienie korzysta z zapisanych poprawnych odczytow tych samych plikow,
+ale ponawia zdjecia z bledem. Brak przypisanego pliku blokuje udawanie
+kompletnego odczytu. Awaria calego komputera (offline, autoryzacja, pamiec)
+zatrzymuje serie z komunikatem; nigdy nie przelacza zdjec do chmury.
+
 ## Dokumentacja dostawcy
 
 - https://lmstudio.ai/docs/developer/openai-compat/structured-output

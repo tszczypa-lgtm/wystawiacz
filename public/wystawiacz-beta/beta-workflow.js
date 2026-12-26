@@ -242,12 +242,14 @@
     const names=[...(job ? job.baseline.photoNames || [] : state.selectedPhotoNames)],snapshots=names.map(name=>({name,photo:state.localPhotosByName.get(name)}));
     const available=snapshots.filter(item=>item.photo?.file);
     if(job && !job.imagesAllowed)return {number:numberValue(),numbers:[],warning:"Bez zgody na zdjecia. AI korzysta z komentarza i wpisanych danych."};
+    if(local && (available.length!==names.length || (job?.baseline.mobileExpectedPhotos || product.mobileExpectedPhotos || []).length>available.length))throw Error('Brakuje plikow zdjec tej czesci. Dodaj caly folder sesji; lokalne AI musi sprawdzic wszystkie przypisane zdjecia.');
     if(!available.length)return {number:numberValue(),numbers:[],warning:"Brak lokalnych zdjec tej aukcji. Analiza korzystala z komentarza i wpisanych danych."};
     if(window.BetaStorage.getItem(photoConsentKey(provider))!=="true"){
       if(!confirm(photoConsentMessage(provider)))return {number:numberValue(),numbers:[],warning:"Nie udzielono zgody na zdjecia. AI korzystalo tylko z komentarza i wpisanych danych."};
       window.BetaStorage.setItem(photoConsentKey(provider),"true");
     }
-    const numberBefore=numberValue(),reads=[];
+    const numberBefore=numberValue(),reads=[],failedPhotos=[];
+    const localImageErrors=new Set(['lm_label_structure','lm_label_lines','lm_label_warnings','lm_label_codes','lm_schema','lm_json','lm_incomplete','lm_output_limit','lm_image_format']);
     const unchanged=(allowApplied=false)=> (job ? state.products.includes(product) && !product.allegroOfferId && !product.ovokoResult?.done && (product.enteredPartNumber||"")===numberBefore && JSON.stringify(product.photoNames||[])===JSON.stringify(names) : visible()&&(partNumber.value===numberBefore||allowApplied&&product.betaAIApplied?.number===partNumber.value)&&JSON.stringify(state.selectedPhotoNames)===JSON.stringify(names))&&available.every(item=>state.localPhotosByName.get(item.name)?.file===item.photo.file);
     if(visible())ocrResult.hidden=true;
     for(const [index,{name,photo}] of available.entries()){
@@ -268,7 +270,13 @@
         const image=await window.LabelOCR.imageData(photo.file,local ? 1280 : 2400);
         if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
         if(!local)await reserveAIStart(true);
-        data=local ? await window.LocalPhotoAI.read(image,controller.signal) : await ai("ocr",JSON.stringify({image}),"application/json");labelCache.set(photo.file,data);
+        try{data=local ? await window.LocalPhotoAI.read(image,controller.signal) : await ai("ocr",JSON.stringify({image}),"application/json");}
+        catch(error){
+          if(!local||!error.photoFailure||!localImageErrors.has(error.code))throw error;
+          if(!unchanged())throw Error('Zmieniono aukcje lub zdjecia podczas odczytu. Pola pozostaly bez zmian.');
+          failedPhotos.push({photoName:name,code:error.code});continue;
+        }
+        labelCache.set(photo.file,data);
       }
       if(!unchanged())throw Error("Zmieniono aukcje lub zdjecia podczas odczytu. Pola pozostaly bez zmian.");
       product.betaPhotoCodes={...(product.betaPhotoCodes||{})};
@@ -280,9 +288,11 @@
     }
     const persistReads=()=>{
       const combined=window.LabelOCR.combine(reads);
-      product.betaLabelOCR={version:2,photoName:available[0].name,numbers:combined.numbers,photos:combined.photos,warnings:combined.warnings,readAt:new Date().toISOString()};schedule();return combined;
+      if(failedPhotos.length)combined.warnings.unshift(`Odczyt niekompletny: ${reads.length}/${available.length} zdjec. Nieudane: ${failedPhotos.map(photo=>photo.photoName+' ['+photo.code+']').join(', ')}.`);
+      product.betaLabelOCR={version:2,photoName:available[0].name,numbers:combined.numbers,photos:combined.photos,warnings:combined.warnings,...(local?{complete:failedPhotos.length===0,expectedPhotoCount:available.length,failedPhotos:[...failedPhotos]}:{}),readAt:new Date().toISOString()};schedule();return combined;
     };
     persistReads();
+    if(local&&failedPhotos.length)throw Error(`Sprawdzono wszystkie ${available.length} zdjec tej czesci; odczyt udany: ${reads.length}/${available.length}. Nie uzupelniono pol z niekompletnej analizy. Nieudane odczyty: ${[...new Set(failedPhotos.map(photo=>photo.code))].join(', ')}. Ponow analize tej czesci; poprawne odczyty pozostaja zapisane.`);
     if(!Number.isInteger(product.betaOCRReviewCount)||product.betaOCRReviewCount<0)product.betaOCRReviewCount=0;
     const hasClearNumber=reads.some(read=>read.data.numbers.some(item=>item.legibility==="clear"));
     const candidates=reads.map(read=>({...read,priority:window.LabelOCR.reviewPriority(read.data)}))

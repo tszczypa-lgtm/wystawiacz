@@ -28,7 +28,7 @@
         await pause(2500, combined);
         const job = await request(`job?id=${id}`, 'GET', null, combined);
         if (job.state === 'done') return job.result;
-        if (job.state === 'failed') throw Error(job.result?.message || 'Komputer AI nie odczytal zdjecia.');
+        if (job.state === 'failed') throw Object.assign(Error(job.result?.message || 'Komputer AI nie odczytal zdjecia.'), { photoFailure: true, code: job.result?.failureCode || 'lm_unknown' });
       }
     } finally { await request(`job?id=${id}`, 'DELETE', null, AbortSignal.timeout(10000)).catch(() => {}); }
   }
