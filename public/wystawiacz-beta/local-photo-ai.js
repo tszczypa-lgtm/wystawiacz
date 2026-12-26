@@ -1,0 +1,45 @@
+(function () {
+  const storage = () => window.BetaStorage;
+  function selected() { return storage().getItem('photo-ai-provider') === 'local' ? 'local' : 'cloud'; }
+  function consentKey(provider = selected()) { return provider === 'local' ? 'local-photo-ai-consent' : 'label-ocr-all-consent'; }
+  function consentMessage(provider = selected()) {
+    return provider === 'local' ? 'Wyslac zdjecia tej aukcji przez serwer Wystawiacza do Twojego komputera AI? Kopie sa tymczasowo przechowywane w prywatnej kolejce do 20 minut (usuwanie przez zadanie serwera). Bez wysylania zdjec do OpenAI.' : 'AI sprawdzi zdjecia tej aukcji przez platne API OpenAI. Inne aukcje i oryginaly pozostana bez zmian. Zezwolic?';
+  }
+  async function request(path, method = 'GET', body, signal) {
+    const token = await window.getWystawiaczToken();
+    const response = await fetch(`/api/local-photo-ai/${path}`, { method, signal, cache: 'no-store', headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const data = await response.json();
+    if (!response.ok) throw Error(data.message || `Blad komputera AI: HTTP ${response.status}.`);
+    return data;
+  }
+  function pause(ms, signal) {
+    return new Promise((resolve, reject) => {
+      const cancel = () => { clearTimeout(timer); signal.removeEventListener('abort', cancel); reject(new DOMException('Anulowano', 'AbortError')); };
+      const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve(); }, ms);
+      signal.addEventListener('abort', cancel, { once: true }); if (signal.aborted) cancel();
+    });
+  }
+  async function read(image, signal) {
+    const id = crypto.randomUUID();
+    const combined = AbortSignal.any([signal, AbortSignal.timeout(10 * 60000)]);
+    try {
+      await request(`job?id=${id}`, 'POST', { image }, combined);
+      while (true) {
+        await pause(2500, combined);
+        const job = await request(`job?id=${id}`, 'GET', null, combined);
+        if (job.state === 'done') return job.result;
+        if (job.state === 'failed') throw Error(job.result?.message || 'Komputer AI nie odczytal zdjecia.');
+      }
+    } finally { await request(`job?id=${id}`, 'DELETE', null, AbortSignal.timeout(10000)).catch(() => {}); }
+  }
+  function mount(container) {
+    const label = document.createElement('label'), select = document.createElement('select'), link = document.createElement('a');
+    select.id = 'localPhotoProvider'; select.setAttribute('aria-label', 'Odczyt zdjec');
+    for (const [value, text] of [['cloud','Zdjecia: OpenAI'],['local','Zdjecia: moj komputer']]) { const option = document.createElement('option'); option.value = value; option.textContent = text; select.append(option); }
+    select.value = selected(); select.onchange = () => storage().setItem('photo-ai-provider', select.value);
+    label.append(select); link.href = '/panel/local-ai'; link.target = '_blank'; link.rel = 'noopener'; link.textContent = 'Polacz komputer AI';
+    link.title = 'Dotyczy tylko odczytu zdjec. Opisy i wyszukiwanie nadal korzystaja z dotychczasowego AI.';
+    container.append(label, link);
+  }
+  window.LocalPhotoAI = { selected, consentKey, consentMessage, read, mount };
+})();

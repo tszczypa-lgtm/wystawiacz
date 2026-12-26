@@ -15,6 +15,10 @@
   const intelligence=document.createElement("div");intelligence.className="beta-actions";
   intelligence.innerHTML='<label><input id="betaUseWeb" type="checkbox" checked> Internet</label><label><input id="betaFillEmpty" type="checkbox" checked> Wypelniaj puste pola</label><label title="Przy Wypelnij AI oznacz zdjecia z kodami i pomin je przy publikacji. Zdjecia zostaja w sesji; kliknij ! przy zdjeciu, aby zmienic wybor."><input id="betaSkipCodePhotos" type="checkbox"> Pomijaj zdjecia z kodami</label>';
   el("betaSuggest").before(intelligence);el("betaSuggest").textContent="AI: wypelnij pola";
+  window.LocalPhotoAI?.mount(intelligence);
+  const photoProvider = () => window.LocalPhotoAI?.selected() || (window.BetaStorage.getItem('photo-ai-provider') === 'local' ? 'local' : 'cloud');
+  const photoConsentKey = (provider = photoProvider()) => window.LocalPhotoAI?.consentKey(provider) || (provider === 'local' ? 'local-photo-ai-consent' : 'label-ocr-all-consent');
+  const photoConsentMessage = (provider = photoProvider()) => window.LocalPhotoAI?.consentMessage(provider) || (provider === 'local' ? 'Wyslac zdjecia przez serwer do Twojego komputera AI?' : 'AI sprawdzi zdjecia tej aukcji przez platne API OpenAI. Zezwolic?');
   el("betaSkipCodePhotos").checked=window.BetaStorage.getItem("skip-code-photos")==="true";
   el("betaSkipCodePhotos").onchange=()=>{
     const excluded=el("betaSkipCodePhotos").checked;window.BetaStorage.setItem("skip-code-photos",String(excluded));
@@ -230,15 +234,18 @@
     starts.push(Date.now());
   }
   async function checkLabel(product, job) {
+    const provider = job?.photoProvider || photoProvider();
+    const local = provider === 'local';
+    if(local && !window.LocalPhotoAI)throw Error('Nie zaladowano modulu komputera AI. Odswiez strone. Nie wyslano zdjec do chmury.');
     const numberValue = () => job ? job.baseline.enteredPartNumber || "" : partNumber.value;
     const visible = () => current()?.id === product.id;
     const names=[...(job ? job.baseline.photoNames || [] : state.selectedPhotoNames)],snapshots=names.map(name=>({name,photo:state.localPhotosByName.get(name)}));
     const available=snapshots.filter(item=>item.photo?.file);
     if(job && !job.imagesAllowed)return {number:numberValue(),numbers:[],warning:"Bez zgody na zdjecia. AI korzysta z komentarza i wpisanych danych."};
     if(!available.length)return {number:numberValue(),numbers:[],warning:"Brak lokalnych zdjec tej aukcji. Analiza korzystala z komentarza i wpisanych danych."};
-    if(window.BetaStorage.getItem("label-ocr-all-consent")!=="true"){
-      if(!confirm("Wypelnij AI sprawdzi WSZYSTKIE zdjecia przypisane do analizowanej aukcji. Do OpenAI wysylamy je osobno, bez innych aukcji i bez zmiany oryginalow. To platne API. Przy analizie zaznaczonych dotyczy kazdej zaznaczonej aukcji. Zezwolic?"))return {number:numberValue(),numbers:[],warning:"Nie udzielono zgody na zdjecia. AI korzystalo tylko z komentarza i wpisanych danych."};
-      window.BetaStorage.setItem("label-ocr-all-consent","true");
+    if(window.BetaStorage.getItem(photoConsentKey(provider))!=="true"){
+      if(!confirm(photoConsentMessage(provider)))return {number:numberValue(),numbers:[],warning:"Nie udzielono zgody na zdjecia. AI korzystalo tylko z komentarza i wpisanych danych."};
+      window.BetaStorage.setItem(photoConsentKey(provider),"true");
     }
     const numberBefore=numberValue(),reads=[];
     const unchanged=(allowApplied=false)=> (job ? state.products.includes(product) && !product.allegroOfferId && !product.ovokoResult?.done && (product.enteredPartNumber||"")===numberBefore && JSON.stringify(product.photoNames||[])===JSON.stringify(names) : visible()&&(partNumber.value===numberBefore||allowApplied&&product.betaAIApplied?.number===partNumber.value)&&JSON.stringify(state.selectedPhotoNames)===JSON.stringify(names))&&available.every(item=>state.localPhotosByName.get(item.name)?.file===item.photo.file);
@@ -248,19 +255,20 @@
       status(`Sprawdzam zdjecie ${index+1}/${available.length} tej aukcji. Szukam oznaczen...`);
       const fingerprint=await window.LabelOCR.fingerprint(photo.file);
       let data=labelCache.get(photo.file);
+      if(data && Boolean(data.provider?.startsWith('local:')) !== local)data=null;
       if(!data&&product.betaLabelOCR?.version===2&&Array.isArray(product.betaLabelOCR.photos)){
         const saved=product.betaLabelOCR.photos.find(read=>read?.photoName===name&&read.fingerprint===fingerprint);
         const validNumbers=Array.isArray(saved?.numbers)&&saved.numbers.length<=12&&saved.numbers.every(item=>item&&typeof item.number==="string"&&/^[A-Za-z0-9][A-Za-z0-9 ./_-]{2,79}$/.test(item.number)&&["oem","supplier","unknown"].includes(item.kind)&&["clear","uncertain"].includes(item.legibility));
         const validLines=Array.isArray(saved?.lines)&&saved.lines.length<=12&&saved.lines.every(line=>typeof line==="string"&&line.length<=160);
         const validCodes=Array.isArray(saved?.codes)&&saved.codes.length<=3&&saved.codes.every(code=>["barcode","qr","data_matrix"].includes(code));
         const validWarnings=Array.isArray(saved?.warnings)&&saved.warnings.length<=8&&saved.warnings.every(warning=>typeof warning==="string"&&warning.length<=500);
-        if(validNumbers&&validLines&&validCodes&&validWarnings){data=saved;labelCache.set(photo.file,data);}
+        if(validNumbers&&validLines&&validCodes&&validWarnings&&Boolean(saved.provider?.startsWith('local:'))===local){data=saved;labelCache.set(photo.file,data);}
       }
       if(!data){
-        const image=await window.LabelOCR.imageData(photo.file);
+        const image=await window.LabelOCR.imageData(photo.file,local ? 1280 : 2400);
         if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
-        await reserveAIStart(true);
-        data=await ai("ocr",JSON.stringify({image}),"application/json");labelCache.set(photo.file,data);
+        if(!local)await reserveAIStart(true);
+        data=local ? await window.LocalPhotoAI.read(image,controller.signal) : await ai("ocr",JSON.stringify({image}),"application/json");labelCache.set(photo.file,data);
       }
       if(!unchanged())throw Error("Zmieniono aukcje lub zdjecia podczas odczytu. Pola pozostaly bez zmian.");
       product.betaPhotoCodes={...(product.betaPhotoCodes||{})};
@@ -280,7 +288,7 @@
     const candidates=reads.map(read=>({...read,priority:window.LabelOCR.reviewPriority(read.data)}))
       .filter(read=>read.priority>0||!hasClearNumber&&read.data.tier!=="review"&&read.data.model!=="gpt-4.1")
       .sort((a,b)=>b.priority-a.priority);
-    for(const candidate of candidates){
+    for(const candidate of local ? [] : candidates){
       if((product.betaOCRReviewCount||0)>=2)break;
       if(candidate.priority===0&&reads.some(read=>read.data.numbers.some(item=>item.legibility==="clear")))break;
       const photo=state.localPhotosByName.get(candidate.name);
@@ -442,10 +450,11 @@
     if(activeProductId===product.id&&!options.defer)saveActiveProductDraft();
     const copy=value=>JSON.parse(JSON.stringify(value));
     const baseline=copy(product),vehicles=copy(state.vehicles),selected=product.vehicleSnapshot||vehicles.find(vehicle=>vehicle.id===product.selectedVehicleId);
-    let imagesAllowed=typeof options.imagesAllowed==="boolean"?options.imagesAllowed:window.BetaStorage.getItem("label-ocr-all-consent")==="true";
+    const selectedPhotoProvider=photoProvider();
+    let imagesAllowed=typeof options.imagesAllowed==="boolean"?options.imagesAllowed:window.BetaStorage.getItem(photoConsentKey(selectedPhotoProvider))==="true";
     if(typeof options.imagesAllowed!=="boolean"&&!imagesAllowed && baseline.photoNames?.some(name=>state.localPhotosByName.get(name)?.file)){
-      imagesAllowed=confirm("AI sprawdzi zdjecia przypisane do tej aukcji. To platne API. Inne aukcje i oryginaly zdjec pozostana bez zmian. Zezwolic?");
-      if(imagesAllowed)window.BetaStorage.setItem("label-ocr-all-consent","true");
+      imagesAllowed=confirm(photoConsentMessage(selectedPhotoProvider));
+      if(imagesAllowed)window.BetaStorage.setItem(photoConsentKey(selectedPhotoProvider),"true");
     }
     const memoryContext=copy(memory.context());
     memoryContext.sessionExamples=window.BetaMemory.sessionExamples(state.products,product.id,{rules:[memoryContext.permanent,memoryContext.today,product.betaComment||""].join("\n"),categoryId:baseline.categoryId});
@@ -453,7 +462,7 @@
     const parameters=activeProductId===product.id?copy(state.requiredParameters):[];
     const categories=activeProductId===product.id?[...categoryInput.options].filter(option=>/^\d+$/.test(option.value)).slice(0,100).map(option=>({id:option.value,name:option.textContent})):baseline.categoryId?[{id:baseline.categoryId,name:baseline.category||"Kategoria"}]:[];
     const payload={comment:product.betaComment?.trim()||"Sprawdz dane czesci po zatwierdzonym numerze z pola formularza. Brak komentarza o stanie i cenie.",useWeb:el("betaUseWeb").checked,context:{memory:memoryContext,fixedRules:{catalogMode:el("catalogNumberFullTitle").checked?"title":el("catalogNumberWithSuffix").checked?"number":"off",catalogSuffix:el("catalogNumberSuffix").value,lockedParameterIds:parameters.filter(p=>isCatalogNumberParameter(normalizeText(p.name))).map(p=>p.id)},selectedVehicleId:selected?.id||"",vehicles:[...(selected?[copy(selected)]:[]),...vehicles.filter(vehicle=>vehicle.id!==selected?.id)].slice(0,100).map(vehicle=>({id:vehicle.id,manufacturer:vehicle.manufacturer,short:vehicle.short,full:vehicle.full})),categoryId:baseline.categoryId,categories,parameters:parameters.slice(0,80).map(p=>({id:p.id,name:p.name,type:p.type,multiple:p.restrictions?.multipleChoices===true,dictionary:p.dictionary?.slice(0,300)})),current:{title:baseline.title,partNumber:baseline.enteredPartNumber,pricePLN:baseline.price,description:baseline.descriptionText}}};
-    backgroundQueue.push({id:product.id,baseline,payload,vehicles,parameters,categories,imagesAllowed,uppercase:el("titleUppercase")?.checked===true,photos:(baseline.photoNames||[]).map(name=>({name,file:state.localPhotosByName.get(name)?.file})),skipCodes:el("betaSkipCodePhotos").checked,fill:el("betaFillEmpty").checked,connected:state.allegroConnected});
+    backgroundQueue.push({id:product.id,baseline,payload,vehicles,parameters,categories,imagesAllowed,photoProvider:selectedPhotoProvider,uppercase:el("titleUppercase")?.checked===true,photos:(baseline.photoNames||[]).map(name=>({name,file:state.localPhotosByName.get(name)?.file})),skipCodes:el("betaSkipCodePhotos").checked,fill:el("betaFillEmpty").checked,connected:state.allegroConnected});
     product.betaAIResult="AI: w kolejce.";
     if(!options.defer){renderProducts();schedule();void pumpBackgroundAI();}
   }
@@ -599,8 +608,8 @@
       if(!el("betaConsent").checked){status("Zaznacz zgode w Opcjach AI.",true);document.dispatchEvent(new Event("wystawiacz-ai-options"));return;}
       if(activeProductId)saveActiveProductDraft();
       const selected=state.products.filter(product=>selectedProductIds.has(product.id));
-      let imagesAllowed=window.BetaStorage.getItem("label-ocr-all-consent")==="true";
-      if(!imagesAllowed&&selected.some(product=>product.photoNames?.some(name=>state.localPhotosByName.get(name)?.file))){imagesAllowed=confirm("AI sprawdzi zdjecia przypisane do zaznaczonych aukcji. To platne API. Gotowe i juz wystawione aukcje zostana pominiete. Zezwolic na zdjecia?");if(imagesAllowed)window.BetaStorage.setItem("label-ocr-all-consent","true");}
+      let imagesAllowed=window.BetaStorage.getItem(photoConsentKey())==="true";
+      if(!imagesAllowed&&selected.some(product=>product.photoNames?.some(name=>state.localPhotosByName.get(name)?.file))){imagesAllowed=confirm(photoConsentMessage());if(imagesAllowed)window.BetaStorage.setItem(photoConsentKey(),"true");}
       let done=0,skipped=0,added=0;
       for(const product of selected){
         if(product.allegroOfferId||product.ovokoResult?.done||product.ovokoNativeStarted||publishingProducts.has(product.id)||queuedAI(product.id)){skipped++;continue;}

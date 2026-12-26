@@ -1,0 +1,51 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import { createSupabaseBrowserClient } from '@/lib/supabase';
+
+type Device = { id: string; online: boolean; model: string | null; lastSeen: string | null; expiresAt: string };
+async function api(path: string, method = 'GET') {
+    const client = createSupabaseBrowserClient(); const { data } = await client.auth.getSession();
+    if (!data.session) throw Error('Zaloguj sie ponownie.');
+    const owner = data.session.user.id;
+    const response = await fetch(`/api/local-photo-ai/${path}`, { method, headers: { Authorization: `Bearer ${data.session.access_token}` }, cache: 'no-store' });
+    const result = await response.json() as { device?: Device | null; token?: string; message?: string };
+    if ((await client.auth.getSession()).data.session?.user.id !== owner) throw Error('Zmieniono konto. Odswiez strone.');
+    if (!response.ok) throw Error(result.message || 'Nie odczytano komputera AI.');
+    return result;
+}
+export function LocalAIPanel() {
+  const changing = useRef(false);
+  const button = 'rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-bold hover:bg-white/10 disabled:opacity-40';
+  const [device, setDevice] = useState<Device | null>(null), [token, setToken] = useState(''), [message, setMessage] = useState(''), [busy, setBusy] = useState(false);
+  async function refresh() { try { const result = await api('status'); setDevice(result.device || null); setMessage(''); } catch (error) { setMessage((error as Error).message); } }
+  useEffect(() => {
+    let active = true;
+    void api('status').then(result => { if (active) setDevice(result.device || null); }).catch(error => { if (active) setMessage(error.message); });
+    const { data } = createSupabaseBrowserClient().auth.onAuthStateChange(event => {
+      if (event === 'SIGNED_OUT') { setToken(''); setDevice(null); }
+    });
+    return () => { active = false; data.subscription.unsubscribe(); };
+  }, []);
+  async function change(method: 'POST' | 'DELETE') {
+    if (changing.current) return;
+    if (!confirm(method === 'POST' ? 'Utworzyc klucz tylko do odczytu zdjec? Poprzedni komputer i jego zadania zostana odlaczone.' : 'Odlaczyc komputer AI i anulowac jego zadania? Sesje i oryginalne zdjecia zostaja bez zmian.')) return;
+    changing.current = true; setBusy(true); setToken('');
+    try { const result = await api('device', method); if (result.token) setToken(result.token); await refresh(); }
+    catch (error) { setMessage((error as Error).message); } finally { changing.current = false; setBusy(false); }
+  }
+  function download() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ server: location.origin, token }, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a'); link.href = url; link.download = 'komputer-ai.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  return <section className="space-y-5"><h1 className="text-2xl font-bold">Moj komputer AI</h1>
+    <p>Odczyt zdjec przez internet. Bez dostepu do ofert, rezerwacji i sesji.</p>
+    <p role="status">{message || (device ? `${device.online ? 'Online' : 'Offline'} · ${device.model || 'Model jeszcze niepolaczony'}` : 'Brak polaczonego komputera.')}</p>
+    <div className="flex flex-wrap gap-3"><button className={button} disabled={busy} onClick={() => void refresh()}>Odswiez</button><button className={button} disabled={busy} onClick={() => void change('POST')}>Utworz klucz komputera</button><button className={button} disabled={busy || !device} onClick={() => void change('DELETE')}>Odlacz komputer</button></div>
+    {token && <div className="space-y-3 rounded-xl border border-orange-500 p-4"><p>Klucz jest dostepny tylko teraz. Pliku nie publikuj ani nie wysylaj na czat.</p><div className="flex flex-wrap gap-3"><button className={button} onClick={download}>Pobierz komputer-ai.json</button><button className={button} onClick={() => setToken('')}>Ukryj klucz</button></div></div>}
+    <ol className="list-inside list-decimal space-y-3"><li>Na komputerze z GTX 1070 uruchom model VL i serwer LM Studio pod 127.0.0.1:1234. Serve on Local Network i CORS pozostaja wylaczone.</li>
+      <li>Pobierz <a className="text-orange-400 underline" href="/local-photo-worker.mjs" download>program komputera AI</a>, <a className="text-orange-400 underline" href="/URUCHOM-KOMPUTER-AI.cmd" download>skrot uruchamiania</a> oraz konfiguracje powyzej do jednego folderu.</li>
+      <li>Program wymaga Node.js 22 lub nowszego. Kliknij URUCHOM-KOMPUTER-AI.cmd. Wybierz numer modelu VL, nie Codera.</li>
+      <li>W opcjach AI Wystawiacza wybierz „Zdjecia: moj komputer”. Opisy i wyszukiwanie internetowe nadal korzystaja z dotychczasowego AI.</li></ol>
+    <details><summary>Informacje</summary><p>Klucz dziala 30 dni i mozna go uniewaznic. Kolejka jest prywatna, maksymalnie 5 aktywnych zdjec. Dane wygasaja po 20 minutach; zadanie serwera usuwa wygasle wpisy. Obrazy sa usuwane z kolejki po otrzymaniu wyniku, zakonczeniu odczytu lub anulowaniu. Numery lokalnego AI wymagaja sprawdzenia. Komputer nie musi byc w tej samej sieci. Nie otwieraj portow routera.</p></details>
+  </section>;
+}

@@ -1,0 +1,84 @@
+# Wlasny komputer AI przez internet
+
+Opcjonalny provider OCR zdjec. Nie zmienia publikowania, rezerwacji, VAT,
+autorespondera, logowania ani formatu sesji. Dotychczasowy OpenAI pozostaje
+domyslny. Opisy, transkrypcja i wyszukiwanie nadal dzialaja jak dotychczas.
+Wybor lokalnego OCR nigdy nie uruchamia zapasowego OpenAI dla zdjec.
+
+## Wdrozenie
+
+1. Uruchom cala migracje `supabase/034_local_photo_ai.sql` w odpowiednim
+   projekcie Supabase. Tylko nowe tabele i service-only RPC; bez modyfikacji
+   danych sesji i rezerwacji. GitHub push nie wykonuje migracji.
+2. Wdroz kod normalnym procesem GitHub -> Cloudflare.
+3. Ustaw `LOCAL_PHOTO_AI_ENABLED=true` w Cloudflare. Brak zmiennej oznacza OFF.
+4. Otworz `/panel/local-ai`, utworz klucz i pobierz `komputer-ai.json`.
+   Nowy klucz uniewaznia poprzedni i anuluje jego zadania.
+5. Na komputerze GPU pobierz z tej strony `local-photo-worker.mjs` oraz
+   `URUCHOM-KOMPUTER-AI.cmd` do folderu z konfiguracja. Wymagany Node.js >=22.
+6. W LM Studio zaladuj model wizyjny, wlacz serwer na `127.0.0.1:1234`.
+   Nie zmieniaj portow obecnych integracji. CORS oraz Serve on Local Network
+   pozostaja OFF. Nie otwieraj portow routera i nie dodawaj tunelu publicznego.
+7. Uruchom CMD, wybierz numer modelu VL. Program nie wyladowuje ani nie
+   konfiguruje innych modeli. Wybrany model moze zostac zaladowany przez JIT
+   LM Studio; wybierz juz zaladowany VL, jesli nie chcesz zuzycia dodatkowego RAM.
+   Przy wlaczonej autoryzacji LM Studio ustaw `LM_STUDIO_API_TOKEN` w srodowisku
+   tego procesu. Nie jest wysylany na serwer Wystawiacza.
+8. Odswiez status i w opcjach AI trybu Separatory / Z aplikacji wybierz
+   `Zdjecia: moj komputer`. Klasyczny formularz bez AI pozostaje bez zmian.
+   Pierwszy test: jedna aukcja, jedno ostre zdjecie, bez publikacji.
+
+## Granice i prywatnosc
+
+Komputer sam pobiera zadania przez HTTPS; nie otwiera zadnego portu.
+Jego losowy klucz jest wazny 30 dni, w bazie przechowywany tylko jako SHA-256.
+Klucz umozliwia tylko pobranie zdjec wlasnego konta i oddanie wyniku OCR.
+Nie przekazujemy kluczy Supabase/OpenAI/Allegro, komentarzy, sesji ani innych kont.
+Plik konfiguracji jest sekretem: nie commituj go i nie wysylaj na czat.
+Brak CORS na endpointach workera; nie przyjmuja zadania z przegladarki.
+
+Maks. 5 aktywnych zdjec na konto, do 30 nowych zadan na minute, jedno przetwarzane naraz, obraz do 4 MiB
+w base64. Leasing trwa 5 minut; spozniony lub obcy wynik jest odrzucany.
+Kopia do lokalnego modelu jest zmniejszana do maks. 1280 px dluzszego boku
+dla ograniczenia pamieci GPU; oryginal i rozdzielczosc OCR OpenAI bez zmian.
+Zadanie wygasa po 20 minutach, regularne zadanie serwera usuwa wygasle wpisy.
+Oryginaly nie sa zmieniane. Obraz w kolejce jest kasowany przy potwierdzonym
+wyniku; przegladarka usuwa zadanie po odczycie/anulowaniu. Model moze miec
+wlasne logi LM Studio: sprawdz jego ustawienia logowania osobno.
+Po wylaczeniu flagi pozostaw `LOCAL_PHOTO_AI_ENABLED=false`, nie usuwaj jej,
+aby sprzatanie kolejki nadal dzialalo. Usuwanie danych z kopii zapasowych
+podlega zasadom Supabase. Nie deklarujemy przetwarzania calkowicie offline.
+
+Wyniki sa ograniczone walidatorem istniejacego OCR. Wszystkie lokalne numery
+maja `legibility=uncertain`: sprzedawca musi je sprawdzic. Nie mozna zagwarantowac
+poprawnego odczytu OEM ani zgodnosci z autem. Lokalny model nie ma narzedzi
+wyszukiwania, dostepu do plikow ani uprawnien publikacji.
+
+## Wycofanie
+
+W formularzu wybierz `Zdjecia: OpenAI`. W `/panel/local-ai` odlacz komputer.
+Zatrzymaj CMD przez Ctrl+C. Zadna migracja wsteczna ani zmiana sesji nie jest
+potrzebna. Do potwierdzenia na sprzecie pozostaje jakosc i czas odczytu GTX 1070;
+testy z mockami nie zastapia tego kroku.
+
+## Dokumentacja dostawcy
+
+- https://lmstudio.ai/docs/developer/openai-compat/structured-output
+- https://lmstudio.ai/docs/developer/core/server/settings
+
+## Weryfikacja implementacji
+
+Testy `test-local-photo-ai.mjs`, `test-local-photo-ai-browser.mjs` oraz
+`test-local-photo-ai-db.mjs` obejmuja walidacje, konta, tokeny, leasing,
+odlaczenie, TTL, kolejke, brak fallbacku i oddzielenie cache providerow.
+Baza testowa jest osobnym tymczasowym PostgreSQL, bez danych produkcyjnych.
+Regresje: `test-beta-api.mjs`, `test-background-ai-browser.mjs` oraz
+`test-inventory-batch.mjs`; TypeScript, ESLint i build.
+
+Nie potwierdzono pelnego E2E publikacji: stary `test-listing-tools-browser.mjs`
+ma nieaktualny fixture (nie serwuje wspoldzielonych skryptow, w tym
+`invoice-options.js`). Tymczasowe rozszerzenie fixture przechodzi inicjalizacje,
+ale zatrzymuje sie na nieobslugiwanym zapisie sesji przed publikacja; zmiana
+fixture nie jest czescia tej poprawki. Testy nowego modulu oraz kolejek AI
+korzystaja z aktualnych zasobow. Nie wykonano prawdziwego wystawienia oferty
+ani testu GPU na drugim komputerze.
