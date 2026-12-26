@@ -8,7 +8,7 @@ async function api(path: string, method = 'GET', body?: unknown) {
     if (!data.session) throw Error('Zaloguj sie ponownie.');
     const owner = data.session.user.id;
     const response = await fetch(`/api/local-photo-ai/${path}`, { method, headers: { Authorization: `Bearer ${data.session.access_token}`, ...(body ? {'Content-Type':'application/json'} : {}) }, ...(body?{body:JSON.stringify(body)}:{}), cache: 'no-store' });
-    const result = await response.json() as { device?: Device | null; token?: string; message?: string; parallel?: {ready:boolean;parallelism:number} };
+    const result = await response.json() as { device?: Device | null; token?: string; message?: string; parallel?: {ready:boolean;parallelism:number};enabled?:boolean;online?:boolean;model?:string };
     if ((await client.auth.getSession()).data.session?.user.id !== owner) throw Error('Zmieniono konto. Odswiez strone.');
     if (!response.ok) throw Error(result.message || 'Nie odczytano komputera AI.');
     return result;
@@ -19,6 +19,7 @@ export function LocalAIPanel() {
   const button = 'rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-bold hover:bg-white/10 disabled:opacity-40';
   const [device, setDevice] = useState<Device | null>(null), [token, setToken] = useState(''), [message, setMessage] = useState(''), [busy, setBusy] = useState(false);
   const [parallel, setParallel] = useState({ready:false,parallelism:1});
+  const [trial,setTrial]=useState({enabled:false,online:false,model:''}),[trialMessage,setTrialMessage]=useState('');
   const [instruction, setInstruction] = useState(''), [copyStatus, setCopyStatus] = useState('');
   async function refresh() { try { const result = await api('status'); setDevice(result.device || null); setParallel(result.parallel || {ready:false,parallelism:1}); setMessage(''); } catch (error) { setMessage((error as Error).message); } }
   useEffect(() => {
@@ -28,8 +29,9 @@ export function LocalAIPanel() {
       .then(async response => { if(!response.ok)throw Error();const text=await response.text();if(!text.startsWith('# Komputer AI v3:')||text.length>20000)throw Error();if(active)setInstruction(text); })
       .catch(() => { if(active)setCopyStatus('Nie wczytano instrukcji. Odswiez strone lub pobierz plik ponizej.'); });
     void api('status').then(result => { if (active) {setDevice(result.device || null);setParallel(result.parallel || {ready:false,parallelism:1});} }).catch(error => { if (active) setMessage(error.message); });
+    void api('draft/status').then(result=>{if(active)setTrial({enabled:result.enabled===true,online:result.online===true,model:result.model||''});}).catch(error=>{if(active)setTrialMessage(error.message);});
     const { data } = createSupabaseBrowserClient().auth.onAuthStateChange(event => {
-      if (event === 'SIGNED_OUT') { setToken(''); setDevice(null); setParallel({ready:false,parallelism:1}); }
+      if (event === 'SIGNED_OUT') { setToken(''); setDevice(null); setParallel({ready:false,parallelism:1});setTrial({enabled:false,online:false,model:''});setTrialMessage(''); }
     });
     return () => { active = false; instructionsAbort.abort(); data.subscription.unsubscribe(); };
   }, []);
@@ -57,12 +59,29 @@ export function LocalAIPanel() {
     catch(error){setMessage((error as Error).message);}
     finally{changing.current=false;setBusy(false);}
   }
+  async function configureTrial(){
+    if(changing.current)return;
+    if(!confirm(trial.enabled?'Wylaczyc probe tekstowa i usunac jej tymczasowe zadania? Sesje i oryginaly zostaja bez zmian.':'Zezwalasz swojemu komputerowi AI na otrzymywanie komentarza, zasad opisu i ograniczonego kontekstu JEDNEJ wybranej aukcji do pelnej proby tekstowej? Bez kluczy Allegro, bez automatycznych zmian i publikacji. Dotychczasowy dostep do zdjec zostaje oddzielony.'))return;
+    changing.current=true;setBusy(true);
+    try{await api('draft/configure','POST',{enabled:!trial.enabled});const result=await api('draft/status');setTrial({enabled:result.enabled===true,online:result.online===true,model:result.model||''});setTrialMessage('Zapisano zgode. Uruchom osobny program tekstowy na drugim komputerze.');}
+    catch(error){setTrialMessage((error as Error).message);}finally{changing.current=false;setBusy(false);}
+  }
+  async function refreshTrial(){try{const result=await api('draft/status');setTrial({enabled:result.enabled===true,online:result.online===true,model:result.model||''});setTrialMessage('');}catch(error){setTrialMessage((error as Error).message);}}
+  async function copyTrialGuide(){try{const response=await fetch('/PROBA-PELNEJ-AUKCJI.md',{cache:'no-store',credentials:'omit'});if(!response.ok)throw Error();const text=await response.text();if(!text.startsWith('# Proba pelnej aukcji:')||text.length>16000)throw Error();await navigator.clipboard.writeText(text);setTrialMessage('Skopiowano instrukcje na drugi komputer.');}catch{setTrialMessage('Nie skopiowano. Otworz lub pobierz instrukcje ponizej.');}}
   return <section className="space-y-5"><h1 className="text-2xl font-bold">Moj komputer AI</h1>
-    <p>Odczyt zdjec przez internet. Bez dostepu do ofert, rezerwacji i sesji.</p>
+    <p>Odczyt zdjec przez internet. Osobna proba tekstowa otrzymuje ograniczony kontekst wybranej aukcji tylko po Twojej zgodzie. Bez dostepu do publikowania i rezerwacji.</p>
     <p role="status">{message || (device ? `${device.online ? 'Online' : 'Offline'} · ${device.model || 'Model jeszcze niepolaczony'}` : 'Brak polaczonego komputera.')}</p>
     <div className="flex flex-wrap gap-3"><button className={button} disabled={busy} onClick={() => void refresh()}>Odswiez</button><button className={button} disabled={busy} onClick={() => void change('POST')}>Utworz klucz komputera</button><button className={button} disabled={busy || !device} onClick={() => void change('DELETE')}>Odlacz komputer</button></div>
     <div className="flex flex-wrap items-center gap-3"><label>Wykonawcy <select className={button} value={parallel.parallelism} disabled={busy || !device || !parallel.ready} onChange={event=>void changeParallelism(Number(event.target.value))}><option value={1}>1 - dotychczasowy tryb</option><option value={2}>2 - osobny model na kazdej karcie</option></select></label></div>
     {!parallel.ready && <p className="text-sm text-white/60">Dwie karty wymagaja migracji 035_local_photo_parallel.sql. Dotychczasowy tryb dziala bez niej.</p>}
+    <section className="space-y-3 rounded-xl border border-orange-500/40 p-4"><h2 className="font-bold">Pelna propozycja lokalna - proba jednej aukcji</h2>
+      <p>GTX: zdjecia. RX: tekstowy Qwen3-4B-Instruct-2507. Tytul, OEM, dodatkowe oznaczenia, opis i propozycje parametrow bez OpenAI. Bez internetu/katalogu; brakujace dane pozostaja puste. Wynik wymaga sprawdzenia.</p>
+      <p role="status">{trialMessage||`${trial.enabled?'Wlaczone':'Wylaczone'} · ${trial.online?'Model tekstowy online':'Model tekstowy offline'} ${trial.model}`}</p>
+      <div className="flex flex-wrap gap-3"><button className={button} disabled={busy||!device} onClick={()=>void configureTrial()}>{trial.enabled?'Wylacz probe tekstowa':'Wlacz probe tekstowa (zgoda)'}</button><button className={button} onClick={()=>void refreshTrial()}>Sprawdz model tekstowy</button><button className={button} onClick={()=>void copyTrialGuide()}>Kopiuj probe dla GPT</button></div>
+      <p>Najpierw <a className="text-orange-400 underline" href="https://github.com/tszczypa-lgtm/wystawiacz/blob/main/supabase/036_local_listing_trial.sql" target="_blank" rel="noopener noreferrer">migracja 036 w Supabase</a>. Nie zmienia sesji, ofert ani rezerwacji. Dotychczasowy OCR dziala bez tej migracji.</p>
+      <div className="flex flex-wrap gap-3"><a className="text-orange-400 underline" href="/PROBA-PELNEJ-AUKCJI.md" download>Instrukcja proby</a><a className="text-orange-400 underline" href="/local-draft-worker.mjs?v=trial-1" download>Program tekstowy RX</a><a className="text-orange-400 underline" href="/local-photo-worker.mjs?v=first-only-4" download>Program zdjec GTX</a><a className="text-orange-400 underline" href="/URUCHOM-ZDJECIA-GTX.cmd" download>Start zdjec GTX</a><a className="text-orange-400 underline" href="/URUCHOM-PROBE-AUKCJI.cmd" download>Start proby RX</a></div>
+      <p className="text-sm text-white/60">Zachowaj obecny komputer-ai.json. Po zakonczeniu aktywnych zadan wybierz 1 wykonawce OCR, a pelna probe uruchom osobnym programem. Nie uruchamiaj starego OCR na RX razem z modelem tekstowym.</p>
+    </section>
     <section className="space-y-3 rounded-xl border border-white/15 p-4" aria-labelledby="dualGpuInstructions"><h2 id="dualGpuInstructions" className="font-bold">Instrukcja na drugi komputer / dla GPT</h2>
       <div className="flex flex-wrap items-center gap-3"><button className={button} disabled={!instruction} onClick={()=>void copyInstruction()}>Kopiuj dla GPT</button><a className="text-orange-400 underline" href="/KOMPUTER-AI-DWIE-KARTY.md" download>Pobierz instrukcje</a></div>
       <textarea ref={instructionField} aria-label="Instrukcja konfiguracji dwoch kart dla GPT" readOnly rows={8} value={instruction || 'Wczytywanie instrukcji...'} className="w-full rounded-lg border border-white/15 bg-black/20 p-3 font-mono text-sm" />

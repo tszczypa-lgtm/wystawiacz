@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+import ts from 'typescript';
+import {analyzeDraft,draftRemote} from '../public/local-draft-worker.mjs';
+const root=fileURLToPath(new URL('../',import.meta.url)),native=createRequire(import.meta.url),cache=new Map();
+function load(file){if(cache.has(file))return cache.get(file).exports;const module={exports:{}};cache.set(file,module);new Function('require','module','exports',ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(name=>name.startsWith('.')?load(path.resolve(path.dirname(file),name+'.ts')):native(name),module,module.exports);return module.exports;}
+const {localListingInput,localListingResult,localListingSpec}=load(path.join(root,'lib/local-listing.ts'));
+const {handleLocalDraftAI}=load(path.join(root,'lib/local-draft-ai.ts'));
+const input=localListingInput({payload:{comment:'Sterownik silnika, uzywany, cena 200 PLN, polka A3',context:{vehicles:[{id:'one',full:'Car WVWZZZ1KZAW000001'}],categories:[{id:'123',name:'Sterowniki'}],parameters:[{id:'side',name:'Strona',type:'dictionary',dictionary:[{id:'left',value:'lewa'}]}],current:{},memory:{permanent:'Krotko.'},OPENAI_API_KEY:'never-forward'}},labels:[{number:'169102698R',kind:'oem',legibility:'clear',lines:['169102698R']},{number:'0261 S16 707',kind:'supplier',legibility:'clear',lines:['0261 S16 707']}]});
+const proposal={title:'Sterownik silnika 169102698R',partName:'Sterownik silnika',partNumber:'169102698R',description:'Sterownik silnika.',side:null,conditionNotes:'uzywany',pricePLN:'200',location:'A3',vehicleId:'one',categoryId:'123',additionalNumbers:['0261 S16 707','invented'],parameters:[{id:'side',valueIds:['left'],values:[]},{id:'bad',valueIds:['x'],values:[]}],evidence:['title','partName','partNumber','description'].map(field=>({field,source:'label',detail:'169102698R'})).concat(['conditionNotes','pricePLN','location'].map(field=>({field,source:'comment',detail:input.input.comment})),[{field:'vehicleId',source:'vehicle',detail:'one'},{field:'categoryId',source:'current',detail:'123'}]),warnings:[],questions:[]};
+const result=localListingResult(proposal,input);
+assert.equal(result.proposal.partNumber,'169102698R');assert.deepEqual(result.proposal.additionalNumbers,['0261 S16 707']);assert.match(result.proposal.description,/0261 S16 707/);assert.equal(result.proposal.pricePLN,'200');assert.equal(result.catalogVerified,false);assert.equal(result.proposal.parameters.length,1);
+assert.equal(JSON.stringify(input).includes('never-forward'),false);assert.equal(JSON.stringify(input).includes('WVWZZZ1KZAW000001'),false);
+assert.equal(localListingResult({...proposal,partNumber:'invented'},input).proposal.partNumber,null);
+assert.equal(localListingResult({...proposal,partNumber:'0261 S16 707'},input).proposal.partNumber,null);
+assert.equal(localListingResult({...proposal,pricePLN:'900',conditionNotes:'sprawny'},input).proposal.pricePLN,null);
+assert.equal(localListingResult({...proposal,pricePLN:'900',conditionNotes:'sprawny'},input).proposal.conditionNotes,null);
+assert.equal(localListingResult({...proposal,vehicleId:'other',categoryId:'other'},input).proposal.vehicleId,null);
+assert.throws(()=>localListingInput({payload:{comment:'x'},labels:[{number:'dane_1'}]}));
+const spec=localListingSpec(input);assert.ok(spec.schema.properties.description);assert.match(spec.instructions,/BEZ internetu/);
+let lmBody;
+const lm=await analyzeDraft({...spec},'text-model','http://127.0.0.1:1235',new AbortController().signal,async(url,options)=>{assert.equal(url,'http://127.0.0.1:1235/v1/chat/completions');lmBody=JSON.parse(options.body);return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(proposal)}}]});});
+assert.equal(lm.partNumber,'169102698R');assert.equal(typeof lmBody.messages[1].content,'string');assert.equal(JSON.stringify(lmBody).includes('image_url'),false);assert.equal(lmBody.tools,undefined);
+await assert.rejects(()=>draftRemote({server:'https://app.test',token:'secret'},'publish',{},null));
+const owner='00000000-0000-4000-8000-000000000001',device='00000000-0000-4000-8000-000000000002',job='00000000-0000-4000-8000-000000000003',lease='00000000-0000-4000-8000-000000000004';
+const env={LOCAL_PHOTO_AI_ENABLED:'true',SUPABASE_SERVICE_ROLE_KEY:'server-secret'};const token=`lpa_${device}.${'a'.repeat(64)}`,original=fetch;let args,actionResponse={};
+const req=(route,method='GET',body,worker=false,origin='https://app.test')=>new Request('https://app.test/api/local-photo-ai/draft/'+route,{method,headers:{Authorization:'Bearer '+(worker?token:'user'),'Content-Type':'application/json',...(!worker&&origin?{Origin:origin}:{})},...(body?{body:JSON.stringify(body)}:{})});
+globalThis.fetch=async(url,options={})=>{url=new URL(url);assert.equal(url.origin,'https://wgshalvkjfefavnbccil.supabase.co','Never calls OpenAI or portals');if(url.pathname==='/auth/v1/user')return Response.json({id:owner,email_confirmed_at:'today'});if(url.pathname.includes('customer_accounts'))return Response.json([{owner_id:owner,suspended:false,access_mode:'free',company:{}}]);if(url.pathname.includes('account_admins'))return Response.json([]);assert.equal(url.pathname,'/rest/v1/rpc/local_draft_queue');args=JSON.parse(options.body);return Response.json(typeof actionResponse==='function'?actionResponse(args):actionResponse);};
+try{
+ assert.equal((await handleLocalDraftAI(req('status'),{})).status,503);
+ assert.equal((await handleLocalDraftAI(req('configure','POST',{enabled:true},false,'https://evil.test'),env)).status,403);
+ actionResponse={enabled:true};await handleLocalDraftAI(req('configure','POST',{enabled:true,p_owner:'victim'}),env);assert.equal(args.p_owner,owner);assert.deepEqual(args.p_payload,{enabled:true});
+ actionResponse={error:'disabled'};assert.equal((await handleLocalDraftAI(req('claim','POST',{model:'text'},true),env)).status,403);
+ actionResponse={job:{id:job,lease,payload:input}};const claim=await(await handleLocalDraftAI(req('claim','POST',{model:'text',owner:'victim'},true),env)).json();assert.ok(claim.job.instructions);assert.equal(claim.job.payload,undefined);assert.equal(args.p_owner,undefined);assert.deepEqual(args.p_payload,{model:'text'});
+ actionResponse=value=>value.p_action==='inspect'?{payload:input}:{saved:true};const response=await handleLocalDraftAI(req('finish','POST',{id:job,lease,failed:false,result:proposal},true),env);assert.equal(response.status,200);assert.equal(args.p_payload.result.catalogVerified,false);assert.equal(args.p_payload.result.proposal.partNumber,'169102698R');
+ actionResponse={saved:true};await handleLocalDraftAI(req('finish','POST',{id:job,lease,failed:false,result:proposal},true),env);assert.equal(args.p_action,'inspect','Lost acknowledgement is idempotent, not a second inference');
+}finally{globalThis.fetch=original;}
+console.log('Local full trial: complete proposal schema, exact OCR references, Bosch retention, no invented price/state/IDs, owner scope/opt-in, text-only loopback, no OpenAI/publication, idempotent finish passed.');

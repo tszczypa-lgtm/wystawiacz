@@ -59,6 +59,7 @@
     label.append(select); link.href = '/panel/local-ai'; link.target = '_blank'; link.rel = 'noopener'; link.textContent = 'Polacz komputer AI';
     link.title = 'Dotyczy tylko odczytu zdjec. Opisy i wyszukiwanie nadal korzystaja z dotychczasowego AI.';
     container.append(label, link);
+    const trial=document.createElement('button');trial.id='localDraftTrialButton';trial.type='button';trial.textContent='Pelna propozycja lokalna (proba)';trial.onclick=()=>void window.BetaWorkflow?.localTrial();container.append(trial);
   }
   window.LocalPhotoAI = { selected, consentKey, consentMessage, read, mount, concurrency, mapPhotos };
 })();

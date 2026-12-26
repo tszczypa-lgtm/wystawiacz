@@ -1,6 +1,7 @@
 import { accountContext, accountAccess, type AccountEnv } from './account-api';
 import { labelImage } from './label-ocr';
 import { localLabelSpec, localLabelResult, LocalLabelError } from './local-photo-label';
+import { handleLocalDraftAI,cleanupLocalDraftAI } from './local-draft-ai';
 
 export type LocalPhotoEnv = AccountEnv & { LOCAL_PHOTO_AI_ENABLED?: string };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -58,8 +59,10 @@ async function rpc(env: LocalPhotoEnv, args: Record<string, unknown>, name = 'lo
 export async function cleanupLocalPhotoAI(env: LocalPhotoEnv) {
   if (env.LOCAL_PHOTO_AI_ENABLED === undefined) return;
   try { await rpc(env, { p_action: 'cleanup' }); } catch { console.warn('local_photo_ai_cleanup_unavailable'); }
+  await cleanupLocalDraftAI(env);
 }
 export async function handleLocalPhotoAI(request: Request, env: LocalPhotoEnv) {
+  if(new URL(request.url).pathname.startsWith('/api/local-photo-ai/draft/'))return handleLocalDraftAI(request,env);
   try {
     if (env.LOCAL_PHOTO_AI_ENABLED !== 'true') return reply({ message: 'Wlasny komputer AI nie jest jeszcze wlaczony na serwerze.' }, 503);
     const url = new URL(request.url), path = url.pathname.slice('/api/local-photo-ai'.length);

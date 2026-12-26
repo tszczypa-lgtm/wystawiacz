@@ -120,7 +120,8 @@ async function main() {
   if (!file) throw Error('Uruchom: node local-photo-worker.mjs komputer-ai.json');
   const config = validateConfig(JSON.parse(await readFile(file, 'utf8')));
   const stop = new AbortController(); process.once('SIGINT', () => stop.abort()); process.once('SIGTERM', () => stop.abort());
-  const workers=config.workers||[{endpoint:LOCAL}];
+  const configured=config.workers||[{endpoint:LOCAL}];
+  const workers=process.argv.includes('--first-only')?configured.slice(0,1):configured;
   const terminal=createInterface({input:process.stdin,output:process.stdout});
   try {
     for (const worker of workers) {

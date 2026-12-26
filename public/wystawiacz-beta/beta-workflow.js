@@ -373,6 +373,7 @@
       if(!unchanged())throw Error("Zmieniono dane podczas weryfikacji.");
     }
     const data=persistReads();
+    if(job?.localTrial)return {number:numberBefore,numbers:window.LabelOCR.selectionCandidates(data),warning:'Proba lokalna bez OpenAI.'};
     for(const read of reads){const photo=state.localPhotosByName.get(read.name),old=getPhotoCodeInfo(read.name,product);if(read.data.codes?.length)product.betaPhotoCodes[read.name]={types:read.data.codes,size:photo.file.size,lastModified:photo.file.lastModified,excluded:old?old.excluded:job ? job.skipCodes : el("betaSkipCodePhotos").checked};else delete product.betaPhotoCodes[read.name];}
     if(visible())renderPhotos();
     if(available.length!==names.length)data.warnings.push("Nie wszystkie przypisane zdjecia sa dostepne lokalnie. Dodaj brakujace pliki.");
@@ -539,14 +540,14 @@
   }
   el("betaTranscribe").onclick = () => void process(true);
   function enqueueBackgroundAI(product=current(),options={}) {
-    if(!writable() || !aiAvailable)return;
+    if(!writable() || !options.trial&&!aiAvailable)return;
     if(!product || queuedAI(product.id) || product.allegroOfferId || product.ovokoResult?.done || product.ovokoNativeStarted)return;
-    if(!el("betaConsent").checked){status("Zaznacz zgode w Opcjach AI.",true);document.dispatchEvent(new Event("wystawiacz-ai-options"));return;}
+    if(!options.trial&&!el("betaConsent").checked){status("Zaznacz zgode w Opcjach AI.",true);document.dispatchEvent(new Event("wystawiacz-ai-options"));return;}
     if(backgroundQueue.length>=200){status("Kolejka AI ma juz 200 aukcji. Poczekaj na jej skrocenie.",true);return;}
     if(activeProductId===product.id&&!options.defer)saveActiveProductDraft();
     const copy=value=>JSON.parse(JSON.stringify(value));
     const baseline=copy(product),vehicles=copy(state.vehicles),selected=product.vehicleSnapshot||vehicles.find(vehicle=>vehicle.id===product.selectedVehicleId);
-    const selectedPhotoProvider=photoProvider();
+    const selectedPhotoProvider=options.trial?'local':photoProvider();
     let imagesAllowed=typeof options.imagesAllowed==="boolean"?options.imagesAllowed:window.BetaStorage.getItem(photoConsentKey(selectedPhotoProvider))==="true";
     if(typeof options.imagesAllowed!=="boolean"&&!imagesAllowed && baseline.photoNames?.some(name=>state.localPhotosByName.get(name)?.file)){
       imagesAllowed=confirm(photoConsentMessage(selectedPhotoProvider));
@@ -558,9 +559,42 @@
     const parameters=activeProductId===product.id?copy(state.requiredParameters):[];
     const categories=activeProductId===product.id?[...categoryInput.options].filter(option=>/^\d+$/.test(option.value)).slice(0,100).map(option=>({id:option.value,name:option.textContent})):baseline.categoryId?[{id:baseline.categoryId,name:baseline.category||"Kategoria"}]:[];
     const payload={comment:product.betaComment?.trim()||"Sprawdz dane czesci po zatwierdzonym numerze z pola formularza. Brak komentarza o stanie i cenie.",useWeb:el("betaUseWeb").checked,context:{memory:memoryContext,fixedRules:{catalogMode:el("catalogNumberFullTitle").checked?"title":el("catalogNumberWithSuffix").checked?"number":"off",catalogSuffix:el("catalogNumberSuffix").value,lockedParameterIds:parameters.filter(p=>isCatalogNumberParameter(normalizeText(p.name))).map(p=>p.id)},selectedVehicleId:selected?.id||"",vehicles:[...(selected?[copy(selected)]:[]),...vehicles.filter(vehicle=>vehicle.id!==selected?.id)].slice(0,100).map(vehicle=>({id:vehicle.id,manufacturer:vehicle.manufacturer,short:vehicle.short,full:vehicle.full})),categoryId:baseline.categoryId,categories,parameters:parameters.slice(0,80).map(p=>({id:p.id,name:p.name,type:p.type,multiple:p.restrictions?.multipleChoices===true,dictionary:p.dictionary?.slice(0,300)})),current:{title:baseline.title,partNumber:baseline.enteredPartNumber,pricePLN:baseline.price,description:baseline.descriptionText}}};
-    backgroundQueue.push({id:product.id,baseline,payload,vehicles,parameters,categories,imagesAllowed,photoProvider:selectedPhotoProvider,uppercase:el("titleUppercase")?.checked===true,photos:(baseline.photoNames||[]).map(name=>({name,file:state.localPhotosByName.get(name)?.file})),skipCodes:el("betaSkipCodePhotos").checked,fill:el("betaFillEmpty").checked,connected:state.allegroConnected});
+    const job={id:product.id,baseline,payload,vehicles,parameters,categories,imagesAllowed,photoProvider:selectedPhotoProvider,uppercase:el("titleUppercase")?.checked===true,photos:(baseline.photoNames||[]).map(name=>({name,file:state.localPhotosByName.get(name)?.file})),skipCodes:el("betaSkipCodePhotos").checked,fill:el("betaFillEmpty").checked,connected:state.allegroConnected};
+    if(options.trial)return job;
+    backgroundQueue.push(job);
     product.betaAIResult="AI: w kolejce.";
     if(!options.defer){renderProducts();schedule();void pumpBackgroundAI();}
+  }
+  async function localTrial(){
+    if(pending||backgroundPumping||batch||!writable())return;
+    const product=current();if(!product||product.allegroOfferId||product.ovokoResult?.done)return;
+    const job=enqueueBackgroundAI(product,{trial:true});if(!job)return;
+    if(!confirm('Przeslac komentarz, odczytane oznaczenia, zasady opisu i ograniczony kontekst tej jednej aukcji do Twojego komputera AI? Bez OpenAI, bez automatycznych zmian i publikacji.'))return;
+    pending=true;controller=new AbortController();job.localTrial=true;job.ocrSignal=controller.signal;sync();
+    try{
+      await window.LocalDraftAI.check(controller.signal);
+      if(await window.LocalPhotoAI.concurrency(controller.signal)===2)throw Error('Przed proba ustaw 1 wykonawce OCR w panelu Komputer AI. Druga karta ma obslugiwac tylko model tekstowy.');
+      status('Proba lokalna: sprawdzam wszystkie zdjecia tej aukcji...');
+      await checkLabel(product,job);
+      controller.signal.throwIfAborted();
+      const labels=window.LabelOCR.selectionCandidates(product.betaLabelOCR||{});
+      job.payload.useWeb=false;job.payload.context.labelNumbers=labels.map(({number,kind})=>({number,kind}));
+      status('Proba lokalna: model tekstowy przygotowuje pelny szkic...');
+      const result=await window.LocalDraftAI.run({payload:job.payload,labels},controller.signal);
+      product.betaLocalTrial=result;schedule();await save();
+      window.LocalDraftAI.show(result,()=>{
+        if(activeProductId===job.id)saveActiveProductDraft();
+        const same=state.products.includes(product)&&!product.allegroOfferId&&!product.ovokoResult?.done&&JSON.stringify(product.photoNames||[])===JSON.stringify(job.baseline.photoNames||[])&&(product.betaComment||'')===(job.baseline.betaComment||'')&&['title','enteredPartNumber','descriptionText','price','categoryId','selectedVehicleId'].every(key=>JSON.stringify(product[key]??'')===JSON.stringify(job.baseline[key]??''))&&job.photos.every(photo=>state.localPhotosByName.get(photo.name)?.file===photo.file);
+        if(!same)throw Error('Dane aukcji zmienily sie. Uruchom nowa probe; nie nadpisano pol.');
+        if(!confirm('Zatwierdzasz propozycje lokalnego modelu bez potwierdzenia katalogowego? Uzupelnimy tylko puste lub automatyczne pola. Niczego nie wystawiamy.'))return;
+        const applied=window.BackgroundAI.safeApply(product,job.baseline,result.proposal,{categories:job.categories.map(category=>({...category,parameters:category.id===job.baseline.categoryId?job.parameters:[]})),vehicles:job.vehicles,parameterCategoryId:job.baseline.categoryId,parameters:job.parameters,isCatalogNumberParameter,buildDescription:window.BetaMemory.descriptionLayout});
+        product.description=buildProductDescriptionForPublish(product,[]);product.betaLocalTrialAppliedAt=new Date().toISOString();
+        if(activeProductId===job.id){originalEdit(product.id);sync();}renderProducts();schedule();void save();
+        return `Zastosowano ${applied.appliedKeys.length} pol. Reczne wartosci pozostaly chronione. Niczego nie wystawiono.`;
+      });
+      status('Proba lokalna gotowa. Pola pozostaly bez zmian.');
+    }catch(error){status(error.name==='AbortError'?'Przerwano probe lokalna.':error.message,true);}
+    finally{pending=false;controller=null;sync();renderProducts();}
   }
   async function acceptResearchedNumber(product,job,data,label,payload) {
     const proof=data.verifiedLabelNumber;
@@ -1115,7 +1149,7 @@
   sessionSnapshot = function () { return { ...originalSnapshot(), ...(window.BetaActiveSession?{unifiedSession:window.BetaActiveSession}:{}), betaSeparators: qrControl.snapshot(), betaPhotoOrder:[...state.localPhotosByName.keys()] }; };
   restoreSessionPayload = async function (payload) { if(backgroundPumping)throw Error("Najpierw zakoncz lub przerwij kolejke AI.");await originalRestore(payload); qrControl.restore(payload.betaSeparators); reorderPhotos(Array.isArray(payload.betaPhotoOrder)?payload.betaPhotoOrder:state.products.filter(p=>p.mobileCaptureSessionId).flatMap(p=>p.photoNames||[]));renderPhotos(); };
   window.BetaSession.snapshot = sessionSnapshot; window.BetaSession.restore = restoreSessionPayload;
-  window.BetaWorkflow = { save, savePublication, openSession, continueSession,appendProducts,aiDiagnostics,canEdit: writable, editBlockReason, showPhone, startPhoneWorkspace:changeWorkspace, fillSelected, cancelAI, refresh:sync,
+  window.BetaWorkflow = { save, savePublication, openSession, continueSession,appendProducts,aiDiagnostics,canEdit: writable, editBlockReason, showPhone, startPhoneWorkspace:changeWorkspace, fillSelected, cancelAI, localTrial, refresh:sync,
     readSyncBaseline(id){if(!db)return;return new Promise((resolve,reject)=>{const request=db.transaction("session").objectStore("session").get(`server-baseline:${id}`);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});},
     writeSyncBaseline(id,value){if(!db)return;return new Promise((resolve,reject)=>{const transaction=db.transaction("session","readwrite");transaction.objectStore("session").put(value,`server-baseline:${id}`);transaction.oncomplete=resolve;transaction.onabort=transaction.onerror=()=>reject(transaction.error||Error("Nie zapisano potwierdzenia synchronizacji."));});},
     cloudReady: () => ready && (!rolling||rollPhase==='old'||rollPhase==='new') && !recording && !pending && !batch && !backgroundJob && !photoAhead && !qrControl?.busy && !batchPublishing && !publishingProducts.size,

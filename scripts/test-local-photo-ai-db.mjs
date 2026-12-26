@@ -22,4 +22,7 @@ try {
   run('psql',[...args,'-f',path.join(root,'supabase/035_local_photo_parallel.sql')]);
   run('psql',[...args,'-f',path.join(root,'supabase/035_local_photo_parallel.sql')]);
   console.log(run('psql',[...args,'-f',path.join(root,'scripts/test-local-photo-parallel-sql.sql')]));
+  run('psql',[...args,'-f',path.join(root,'supabase/036_local_listing_trial.sql')]);
+  run('psql',[...args,'-f',path.join(root,'supabase/036_local_listing_trial.sql')]);
+  console.log(run('psql',[...args,'-f',path.join(root,'scripts/test-local-listing-trial-sql.sql')]));
 } finally { if(started)run('pg_ctl',['-D',dir,'-m','immediate','-w','stop']); }

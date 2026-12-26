@@ -1,5 +1,43 @@
 # Wlasny komputer AI przez internet
 
+## Pelna lokalna propozycja - opcjonalna proba
+
+Migracja `036_local_listing_trial.sql` dodaje osobne prywatne tabele i RPC
+do przetwarzania tekstu jednej aukcji. Stara kolejka OCR pozostaje bez zmian.
+Domyslnie OFF. W panelu Komputer AI wlasciciel jawnie zezwala swojemu
+urzadzeniu na odbieranie komentarza, zasad opisu i ograniczonego kontekstu
+wybranej aukcji. Zgoda jest przypisana do urzadzenia i resetuje sie przy
+ponownym utworzeniu klucza. Odlaczenie urzadzenia uniewaznia dostep.
+
+`local-draft-worker.mjs` wymaga obecnego `komputer-ai.json` oraz osobnego
+serwera tekstowego na `127.0.0.1:1235`. Importuje wspolne funkcje z
+`local-photo-worker.mjs`, dlatego pobierz obydwa pliki. Nigdy nie otrzymuje
+kluczy portali, Supabase lub OpenAI. Nie ma narzedzi ani uprawnien publikacji.
+Przesyla wynik do serwera; serwer waliduje go wobec zapisanego kontekstu,
+nie wobec danych dostarczonych w odpowiedzi przez model.
+
+W pierwszej probie wymagany jest 1 wykonawca OCR. Nowy parametr
+`--first-only` programu zdjec ignoruje drugi wpis konfiguracji bez zmieniania
+oryginalnego pliku; brak parametru zachowuje stary tryb 1/2 kart.
+Instrukcja, skroty i przycisk kopiowania dla drugiego GPT sa w panelu.
+
+Przycisk `Pelna propozycja lokalna (proba)` jest w Opcjach AI. Czyta wszystkie
+zdjecia lokalnym OCR, wykorzystuje poprawne zapisane odczyty, nie wywoluje
+OpenAI OCR/selektora/analizy. Tytul, OEM, dodatkowe oznaczenia, opis i
+pozostale pola pokazywane sa w osobnym oknie. Zastosowanie wymaga klikniecia
+i potwierdzenia, chroni reczne pola i odrzuca zmieniony kontekst. Proba nie
+nadpisuje chmurowej propozycji, nie uruchamia publikacji ani zmiany portali.
+
+Model tekstowy NIE ma internetu/katalogu: wynik oznaczony jako
+`catalogVerified:false`. Nie gwarantujemy trafnosci OEM, zastosowania ani
+tej samej wiedzy co usluga chmurowa. Brak danych/listy kategorii daje puste
+pole, a nie wymyslone ID. Potrzebny jest pomiar na prawdziwych etykietach.
+Maks. 1 aktywny szkic, 6 prob/min, leasing 8 minut, TTL 20 minut.
+Kontekst znika po odebraniu wyniku; cleanup obejmuje rowniez nowa kolejke.
+Zalecane przygotowanie: `public/PROBA-PELNEJ-AUKCJI.md`.
+
+Ponizszy opis dotyczy dotychczasowego trybu OCR, nie pelnej proby tekstowej.
+
 Opcjonalny provider OCR zdjec. Nie zmienia publikowania, rezerwacji, VAT,
 autorespondera, logowania ani formatu sesji. Dotychczasowy OpenAI pozostaje
 domyslny. Opisy, transkrypcja i wyszukiwanie nadal dzialaja jak dotychczas.
