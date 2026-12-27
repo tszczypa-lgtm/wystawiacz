@@ -1,3 +1,5 @@
+import {referenceHint,referencePriority} from './oem-reference';
+
 export type CatalogSource={id:string;url:string;number:string;title:string;provider?:'allegro'|'web';excerpt?:string};
 export const unrelatedListingSource=(title:string)=>/\b(?:zszywacz|stapler|leitz|drukarka|printer cartridge|toner|kosmetyk|perfumy|perfume|sukienka|buty sportowe|lego|playmobil)\b/i.test(title);
 export function sourceIsSoftware(title:string){
@@ -53,18 +55,16 @@ type Row=Record<string,unknown>;
 const row=(value:unknown):Row=>value&&typeof value==='object'&&!Array.isArray(value)?value as Row:{};
 const list=(value:unknown)=>Array.isArray(value)?value:[];
 const compact=(value:string)=>value.toUpperCase().replace(/[^A-Z0-9]/g,'');
-const manufacturerReference=/^(?:\d{9}R|A\d{10}|(?:96|98)\d{8}(?:[A-Z]{2})?|98\d{6}[A-Z]{2}|(?:46|51|52|55|13)\d{6}|\d{5}[A-Z]{2}\d{3}|\d{5}(?:[A-Z]\d{4}|\d{2}[A-Z]\d{2})|(?=[A-Z0-9]{0,2}[A-Z])[A-Z0-9]{3}\d{6}[A-Z]{0,2}|\d{9}[A-Z]{1,2}|[A-Z0-9]{4}\d{2}[A-Z]\d{3}[A-Z]{2})$/;
 export function numberFragment(number:string,numbers:string[]){
  const value=compact(number);
- if(manufacturerReference.test(value))return false;
+ if(referencePriority(number)>=4)return false;
  return value.length>=3&&numbers.some(other=>{const whole=compact(other);return whole.length>=value.length+2&&(whole.startsWith(value)||whole.endsWith(value));});
 }
 export function localResearchNumbers(entered:string,labels:{number:string;kind:string;legibility:string}[]){
- const usable=(value:string)=>!/^(?:\d{1,2}[./-]\d{1,2}[./-](?:\d{2}|\d{4})|(?:19|20)\d{2}[./-]\d{1,2}[./-]\d{1,2})$/.test(value.trim())&&!/^(?:E\d+\b|\d+\s*R(?:AI)?[- /]|(?:HW|SW|SN|Diagnostic)\b)/i.test(value.trim())&&compact(value).length>=6;
+ const usable=(value:string)=>referenceHint(value).role!=='non_part';
  const score=(item:typeof labels[number])=>{
   const number=compact(item.number);
-  const manufacturer=manufacturerReference.test(number);
-  return (item.kind==='supplier'?-10:0)+(manufacturer?4:0)+(item.kind==='oem'?1:0)-(number.length>18?30:0);
+  return Math.min(item.kind==='supplier'?-10:100,referencePriority(item.number))+(item.kind==='oem'?1:0)-(number.length>18?30:0);
  };
  const numbers=labels.filter(item=>item.legibility==='clear').map(item=>item.number);
  const candidates=[...(entered?[{number:entered,kind:'unknown',legibility:'clear'}]:[]),...labels.filter(item=>item.legibility==='clear')];
