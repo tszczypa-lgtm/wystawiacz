@@ -157,14 +157,44 @@ try{
  assert.equal((await(await handleLocalDraftAI(req('check-web','POST',{}),env)).json()).webCheck.status,'not_configured');assert.equal(webFetches,0);
  const checked=await(await handleLocalDraftAI(req('check-web','POST',{number:'arbitrary-user-data'}),{...env,BRAVE_SEARCH_API_KEY:'never-return-this-key'})).json();
  assert.equal(checked.webCheck.status,'ready');assert.equal(checked.webCheck.sources[0].number,'98221SG230');assert.equal(webFetches,1);assert.equal(rpcCalls,beforeCheck,'Diagnostic must not enqueue, write or inspect any auction');assert.equal(JSON.stringify(checked).includes('never-return-this-key'),false);
- const catalogBridge=[];
+ const catalogBridge=[];let bridgeProductName='Sterownik silnika Lancia Ypsilon 52121648';
  cache.set(path.join(root,'lib/allegro-api.ts'),{exports:{handleAllegroApi:async request=>{
   const url=new URL(request.url);catalogBridge.push(url.pathname);assert.equal(url.origin,'https://app.test');assert.equal(url.pathname,'/api/allegro/catalog-products','The internal bridge must use the real Allegro route prefix');assert.equal(request.headers.get('Authorization'),'Bearer user');
-  return Response.json({products:[{id:catalogId,name:'Sterownik silnika Lancia Ypsilon 52121648'}]});
+  return Response.json({products:[{id:catalogId,name:bridgeProductName}]});
  }}});
  actionResponse=args=>args.p_action==='status'?{enabled:true,online:true}:{saved:true};
  const enqueue=await handleLocalDraftAI(req('job?id='+job,'POST',{payload:{comment:'Sprawdz czesc.',useWeb:true,context:{}},labels:[{number:'52121648',kind:'oem',legibility:'clear'}]}),env);
  assert.equal(enqueue.status,200);assert.equal(catalogBridge.length,1);assert.equal(args.p_action,'enqueue');assert.equal(args.p_payload.input.catalog.sources[0].title,'Sterownik silnika Lancia Ypsilon 52121648');assert.equal(args.p_payload.input.catalog.status,'ready');
+ const localCars=[...Array.from({length:20},(_,i)=>({id:'ford-'+i,manufacturer:'Ford',short:'Transit '+i,full:'Ford Transit'})),{id:'my-lancia',manufacturer:'Lancia',short:'Ypsilon 1.2',full:'Lancia Ypsilon VIN ZLA31200000000001'}];
+ const engineBody=(comment,vehicles=localCars,selectedVehicleId='',number='52121648')=>({payload:{comment,useWeb:true,context:{vehicles,selectedVehicleId}},labels:[{number,kind:'oem',legibility:'clear',lines:[number]}]});
+ const webEnv={...env,BRAVE_SEARCH_API_KEY:'mock-search-key'},beforeMatchWeb=webFetches;
+ assert.equal((await handleLocalDraftAI(req('job?id='+job,'POST',engineBody('Sterownik silnika Lancia Ypsilon.')),webEnv)).status,200);
+ const helperMatch=args.p_payload.input;
+ assert.equal(helperMatch.vehicleLookup.state,'matched');assert.equal(helperMatch.vehicleLookup.source,'comment');assert.equal(helperMatch.input.context.vehicles[0].id,'my-lancia','Check the full helper list before trimming the model context to 12');assert.equal(helperMatch.web.status,'not_requested');assert.equal(webFetches,beforeMatchWeb,'A list hit plus known part identity must not query Brave');
+ const known=localListingResult({...emptyModel,application:'Ford Focus',vehicleId:'my-lancia'},helperMatch);
+ assert.equal(known.proposal.application,'Lancia Ypsilon');assert.equal(known.proposal.vehicleId,null);assert.match(known.proposal.description,/Model: Lancia Ypsilon/);assert.doesNotMatch(known.proposal.description,/VIN|Samochód dawca|Ford Focus/);assert.equal(known.proposal.warnings.some(w=>w.startsWith('Wyszukiwanie WWW:')),false,'An intentional skipped search is not an unavailable provider');
+ assert.equal(JSON.parse(localListingSpec(helperMatch).input).context.vehicleLookup.application,'Lancia Ypsilon');
+ assert.equal((await handleLocalDraftAI(req('job?id='+job,'POST',engineBody('Sprawdz sfotografowana czesc.')),webEnv)).status,200);
+ assert.equal(args.p_payload.input.vehicleLookup.source,'catalog');assert.equal(webFetches,beforeMatchWeb,'Model from free catalog checked against the list before paid web fallback');
+ const originalBackendFetch=globalThis.fetch;
+ globalThis.fetch=async(url,options={})=>{
+  const parsed=new URL(url);if(parsed.origin==='https://api.search.brave.com'){
+   webFetches++;const query=parsed.searchParams.get('q');assert.ok(['"52121648"','"ABC12345"'].includes(query),'Search contains only the exact part reference, never helper-list VIN or notes');
+   const number=query.slice(1,-1);return Response.json({web:{results:[{title:'Sterownik silnika Lancia Ypsilon '+number,url:'https://parts.example/'+number}]}});
+  }return originalBackendFetch(url,options);
+ };
+ const differentCars=[{id:'golf',manufacturer:'VW',short:'Golf VII'},{id:'focus',manufacturer:'Ford',short:'Focus MK3'}];
+ assert.equal((await handleLocalDraftAI(req('job?id='+job,'POST',engineBody('VW Golf VII albo Ford Focus MK3.',differentCars)),webEnv)).status,200);
+ assert.equal(args.p_payload.input.vehicleLookup.state,'ambiguous');assert.equal(args.p_payload.input.webPurpose,'vehicle_fallback');assert.equal(webFetches,beforeMatchWeb+1,'Ambiguous local data uses the existing internet fallback rather than choosing the first list car');
+ assert.equal((await handleLocalDraftAI(req('job?id='+job,'POST',engineBody('Lancia Ypsilon.',differentCars,'golf')),webEnv)).status,200);
+ const manualCar=localListingResult({...emptyModel,application:'Lancia Ypsilon'},args.p_payload.input);
+ assert.equal(manualCar.proposal.application,'VW Golf VII');assert.equal(manualCar.proposal.vehicleId,'golf');assert.equal(webFetches,beforeMatchWeb+1,'Selected car remains protected and does not trigger a model web search');
+ bridgeProductName='Element ABC12345';
+ assert.equal((await handleLocalDraftAI(req('job?id='+job,'POST',engineBody('Lancia Ypsilon.',localCars,'','ABC12345')),webEnv)).status,200);
+ assert.equal(args.p_payload.input.vehicleLookup.state,'matched');assert.equal(args.p_payload.input.webPurpose,'part_identity');assert.equal(webFetches,beforeMatchWeb+2,'Knowing the model must not disable part identification when the catalog has no part type');
+ const disabled=engineBody('Lancia Ypsilon.');disabled.payload.useWeb=false;
+ assert.equal((await handleLocalDraftAI(req('job?id='+job,'POST',disabled),webEnv)).status,200);assert.equal(webFetches,beforeMatchWeb+2,'Explicit web=false remains offline');
+ globalThis.fetch=originalBackendFetch;
  actionResponse={error:'disabled'};assert.equal((await handleLocalDraftAI(req('claim','POST',{model:'text'},true),env)).status,403);
  actionResponse={job:{id:job,lease,payload:input}};const claim=await(await handleLocalDraftAI(req('claim','POST',{model:'text',owner:'victim'},true),env)).json();assert.ok(claim.job.instructions);assert.equal(claim.job.payload,undefined);assert.equal(args.p_owner,undefined);assert.deepEqual(args.p_payload,{model:'text'});
  actionResponse=value=>value.p_action==='inspect'?{payload:input}:{saved:true};const response=await handleLocalDraftAI(req('finish','POST',{id:job,lease,failed:false,result:proposal},true),env);assert.equal(response.status,200);assert.equal(args.p_payload.result.catalogVerified,false);assert.equal(args.p_payload.result.proposal.partNumber,'169102698R');

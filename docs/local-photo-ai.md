@@ -312,6 +312,27 @@ zwiekszane przez spekulacyjne zapytania. Status rozroznia OCR, tekst i limit.
 
 ## Weryfikacja implementacji
 
+Lokalny wybor modelu sprawdza najpierw cala liste pomocnicza (do 100 aut),
+zanim kontekst modelu zostanie ograniczony do 12. Reczny selectedVehicleId
+ma pierwszenstwo. Automatyczne dopasowanie wymaga marki i modelu/generacji
+w komentarzu, recznym tytule lub odczycie etykiety; sama obecnosc auta na
+liscie nie wystarcza. Nie wybieramy losowo przy kilku roznych modelach.
+Numery OEM nie sa tu zamieniane na zgadywana marke.
+
+Katalog po OEM nadal rozpoznaje sama czesc. Jego wyniki rowniez porownujemy
+z pelna lista przed uruchomieniem Brave. Gdy znamy model z listy i typ
+czesci, pomijamy wyszukiwarke WWW. Gdy model jest znany, ale typu czesci
+nie udalo sie rozpoznac, WWW sluzy tylko identyfikacji czesci i nie zmienia
+dopasowanego modelu. Brak lub niejednoznacznosc dopasowania pozostawia
+dotychczasowe wyszukiwanie internetowe jako fallback.
+
+Dopasowanie modelu nie przypisuje dawcy: vehicleId pozostaje null i nie
+kopiujemy VIN, silnika ani innych danych konkretnego auta do opisu.
+Raport i kontekst zadania zawieraja vehicleLookup oraz webPurpose.
+Zachowanie obejmuja `test-local-vehicle-lookup.mjs` i testy enqueue/finish
+w `test-local-listing-trial.mjs`, w tym liczniki faktycznych wywolan
+zamockowanej wyszukiwarki. Brak dodatkowych opcji, migracji i zmian OCR.
+
 Lokalny opis sprzedazy skladamy z walidowanych pol: nazwa, marka/model,
 pelny numer, doslowny stan z komentarza lub zatwierdzonej pamieci i dodatkowe
 oznaczenia czesci. Nie przenosimy swobodnego opisu modelu, ceny/rocznika

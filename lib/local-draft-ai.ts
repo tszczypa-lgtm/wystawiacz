@@ -1,7 +1,9 @@
 import { accountContext,accountAccess,type AccountEnv } from './account-api';
 import { localListingInput,localListingResult,localListingSpec } from './local-listing';
-import {researchLocalCatalog,localResearchNumbers} from './local-catalog';
+import {researchLocalCatalog,localResearchNumbers,sourcePartIdentity,sourceIsSoftware,unrelatedListingSource} from './local-catalog';
 import {researchLocalWeb} from './local-web';
+import {context as listingContext} from './beta-ai';
+import {lookupLocalVehicle,prioritizeLocalVehicles} from './local-vehicle-lookup';
 type Env=AccountEnv&{LOCAL_PHOTO_AI_ENABLED?:string;BRAVE_SEARCH_API_KEY?:string};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail=(status:number,message:string):never=>{throw Object.assign(Error(message),{status});};
@@ -60,7 +62,8 @@ export async function handleLocalDraftAI(request:Request,env:Env){
   }
   const id=url.searchParams.get('id');if(!uuid.test(id||''))fail(400,'Nieprawidlowe ID.');
   if(path==='job'&&request.method==='POST'){
-   const input=localListingInput(await json(request));
+   const raw=await json(request),input=localListingInput(raw);
+   const vehicles=listingContext({...raw.payload,useWeb:false}).context.vehicles;
    if(input.catalogRequested){
     const status=await rpc(env,{...base,p_action:'status'});if(!status.enabled)fail(403,'Najpierw wybierz Moj komputer w Opcjach AI.');if(!status.online)fail(503,'Model opisow jest niepolaczony.');
     const candidates=localResearchNumbers(input.input.context.current.partNumber,input.labels);
@@ -69,8 +72,16 @@ export async function handleLocalDraftAI(request:Request,env:Env){
      const response=await handleAllegroApi(new Request(new URL(path.replace(/^\/api\//,'/api/allegro/'),url.origin),{headers:{Authorization:request.headers.get('Authorization')||''}}),env);
      if(!response.ok){await response.body?.cancel();throw Error('catalog');}return json(response,512000);
     });
-    const [catalogResult,webResult]=await Promise.all([catalog,researchLocalWeb(context.user.id,candidates,env.BRAVE_SEARCH_API_KEY)]);
-    input.catalog=catalogResult;input.web=webResult;
+    const catalogResult=await catalog;
+    input.catalog=catalogResult;
+    input.vehicleLookup=lookupLocalVehicle(vehicles,{selectedId:input.input.context.selectedVehicleId,comment:input.input.comment,title:input.input.context.current.title,lines:input.labels.flatMap(label=>label.lines),catalog:catalogResult.sources.filter(source=>!sourceIsSoftware(source.title)&&!unrelatedListingSource(source.title))});
+    input.input.context.vehicles=prioritizeLocalVehicles(vehicles,input.vehicleLookup);
+    const modelKnown=['selected','matched'].includes(input.vehicleLookup.state);
+    const partKnown=sourcePartIdentity(catalogResult.sources)||sourcePartIdentity([{title:input.input.comment},{title:input.input.context.current.title}]);
+    if(!modelKnown||!partKnown){
+     input.webPurpose=modelKnown?'part_identity':'vehicle_fallback';
+     input.web=await researchLocalWeb(context.user.id,candidates,env.BRAVE_SEARCH_API_KEY);
+    }
    }
    return reply(await rpc(env,{...base,p_action:'enqueue',p_job:id,p_payload:{input,hash:await hash(JSON.stringify(input))}}));
   }
