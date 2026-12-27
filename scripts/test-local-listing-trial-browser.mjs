@@ -14,6 +14,8 @@ const server=createServer(async(req,res)=>{
   if(path==='/api/local-photo-ai/parallelism'){if(parallelBusy){res.statusCode=409;return res.end(JSON.stringify({message:'Trwa zadanie OCR.'}));}parallelism=JSON.parse(body).parallelism;return res.end('{}');}
   if(path==='/api/local-photo-ai/draft/job')return res.end(JSON.stringify(req.method==='GET'?{state:'done',result}:{}));
   if(path==='/api/local-photo-ai/status')return res.end(JSON.stringify({parallel:{ready:true,parallelism}}));
+  if(path==='/api/allegro/seller-identity')return res.end(JSON.stringify({sellerId:'321'}));
+  if(path==='/api/allegro/style-examples')return res.end(JSON.stringify({categoryId:'123',offers:[{id:'100300',category:{id:'123'},name:'STEROWNIK - WZORZEC SPRZEDAWCY',description:{sections:[{items:[{type:'TEXT',content:'<p><b>Krótki opis sprzedawcy</b></p><p>Oznaczenia poniżej.</p>'}]}]}}]}));
   if(path.endsWith('/status'))return res.end(JSON.stringify({aiEnabled:false,publishing:false,connected:false}));
   return res.end(JSON.stringify({categories:[],parameters:[],vehicles:[],connected:false,sessions:[]}));
  }
@@ -85,8 +87,13 @@ try{
  await page.locator('#betaSuggest').click();await page.waitForFunction(()=>document.getElementById('betaCancelAI').disabled&&/uzupelniono|propozycje/.test(state.products[0].betaAIResult));
  assert.equal(await page.evaluate(()=>state.products[0].enteredPartNumber),'MANUAL-76','Manual number remains protected in local mode');
  result={...result,incomplete:true,proposal:{...result.proposal,title:null,partName:null,description:null,partNumber:null}};
- await page.evaluate(()=>{state.products[0].enteredPartNumber='';state.products[0].title='Czesc 1';editProduct('normal-1');});
+ await page.evaluate(()=>{state.allegroConnected=true;state.products[0].categoryId='123';state.products[0].categorySelection={mode:'manual'};state.products[0].enteredPartNumber='';state.products[0].title='Czesc 1';editProduct('normal-1');state.categoryId='123';categoryInput.replaceChildren(new Option('Sterowniki','123'));categoryInput.value='123';});
  await page.locator('#betaSuggest').click();await page.waitForFunction(()=>/wynik czesciowy/.test(state.products[0].betaAIResult)&&document.getElementById('betaCancelAI').disabled);
+ const styledPost=calls.filter(call=>call.path.endsWith('/draft/job')&&call.method==='POST').at(-1);
+ assert.ok(styledPost.body.payload.context.memory.styleExamples.length,JSON.stringify({category:styledPost.body.payload.context.categoryId,styleCalls:calls.filter(call=>/style-examples|seller-identity/.test(call.path))}));
+ assert.equal(styledPost.body.payload.context.memory.styleExamples[0].id,'100300','Local AI must load the same seller-owned category examples as OpenAI');
+ assert.match(styledPost.body.payload.context.memory.styleExamples[0].description,/Krótki opis sprzedawcy/);
+ assert.equal(calls.some(call=>/\/(suggest|ocr|select-number|transcribe)$/.test(call.path)),false,'Loading owned examples does not call OpenAI');
  textOnline=false;
  await page.evaluate(()=>{state.products[0].enteredPartNumber='';state.products[0].title='Czesc 1';editProduct('normal-1');});
  const beforeOffline=calls.filter(call=>call.path.endsWith('/draft/job')&&call.method==='POST').length;

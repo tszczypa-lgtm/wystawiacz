@@ -704,7 +704,7 @@
     }
     payload.context.current.partNumber=label.number;
     payload.context.labelNumbers=(label.numbers||[]).slice(0,64);
-    if(!job.localFull)payload.context.memory.styleExamples=await memory.loadStyle(false,controller.signal,job.baseline.categoryId);
+    payload.context.memory.styleExamples=await memory.loadStyle(false,controller.signal,job.baseline.categoryId);
     if(controller.signal.aborted)throw new DOMException("Anulowano","AbortError");
     const analyze=async input=>{
       if(!job.localFull)return analyzeJob(product,input);
@@ -736,7 +736,7 @@
           payload.context.categoryId=category.id;payload.context.categories=categories;
           payload.context.parameters=job.parameters.slice(0,80).map(p=>({id:p.id,name:p.name,type:p.type,multiple:p.restrictions?.multipleChoices===true,dictionary:p.dictionary?.slice(0,300)}));
           payload.context.fixedRules.lockedParameterIds=job.parameters.filter(p=>isCatalogNumberParameter(normalizeText(p.name))).map(p=>p.id);
-          if(changed){if(!job.localFull)payload.context.memory.styleExamples=await memory.loadStyle(false,controller.signal,category.id);data=mergeAnalysis(data,await analyze(payload));}
+          if(changed){payload.context.memory.styleExamples=await memory.loadStyle(false,controller.signal,category.id);data=mergeAnalysis(data,await analyze(payload));}
           data.proposal.categoryId=category.id;
         }else{data.proposal.categoryId=null;data.proposal.warnings=[...(data.proposal.warnings||[]),"Nie potwierdzono kategorii. Wybierz ja recznie."];}
       }catch(error){if(error.name==="AbortError")throw error;data.proposal.warnings=[...(data.proposal.warnings||[]),"Nie odczytano kategorii lub parametrow. Sprawdz kategorie recznie."];}

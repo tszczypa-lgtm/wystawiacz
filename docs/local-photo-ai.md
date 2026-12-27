@@ -79,6 +79,19 @@ chroni formularz; silnikow i rocznikow nie dopisuje sie bez potwierdzenia.
 Przy limicie 75 znakow skraca sie nazwe czesci, nie model ani numer OEM.
 Zmiana nie wymaga aktualizacji programu na drugim komputerze ani migracji.
 
+Jezyk i styl lokalnego szkicu: polski z polskimi znakami, krotki opis
+sprzedawcy zamiast artykulu o produkcie. Lokalna kolejka pobiera te same
+wlasne wzorce Allegro danej kategorii przez `memory.loadStyle` co sciezka
+OpenAI, takze po dopasowaniu nowej kategorii. Serwer zachowuje maksymalnie
+dwa wzorce kategorii i dwa najblizsze przyklady biezacej sesji; kazdy opis
+wzorca jest ograniczony do 1200 znakow. Instrukcje sprzedawcy maja
+pierwszenstwo przed wzorcami, a wzorce potwierdzaja tylko styl, nie fakty.
+Nie kopiuje sie cudzych aut, OEM, cen, wysylki, gwarancji ani sprawnosci.
+W tresci oferty nie zamieszcza sie diagnostyki zrodel i odczytu etykiety.
+Znane obce nazwy sterownikow sa tlumaczone bez zmiany producenta lub
+numeru; obcy/ponad 1500-znakowy wygenerowany opis ma krotki polski
+fallback z zachowaniem rozpoznanej czesci. Reczne opisy sa nadal chronione.
+
 Lokalna analiza odrzuca jako nazwe takze `Czesc uzywana` oraz tytuly
 zlozone tylko z numeru i takiego ogolnika. Fragmenty dluzszych oznaczen
 (np. `150800` przy odczytanym `150800-3650`) nie sa samodzielnymi

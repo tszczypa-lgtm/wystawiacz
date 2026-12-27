@@ -2,14 +2,14 @@ export type CatalogSource={id:string;url:string;number:string;title:string;provi
 export function sourceIsSoftware(title:string){
  return /\b(?:tuning files?|files? tuning|calibration files?|firmware files?|ecu files?|file service|ori files?|original files?|download|dumps?)\b|\bplik(?:i|ow)? (?:kalibrac|tuning|oprogramowan)/i.test(title);
 }
-export function sourcePartName(source:CatalogSource){
+export function sourcePartName(source:Pick<CatalogSource,'title'>){
  if(sourceIsSoftware(source.title))return null;
  const name=source.title.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
  const types:[RegExp,string][]=[
   [/sterownik (?:silnika|silnikowy)|komputer (?:silnika|silnikowy)|engine (?:control (?:unit|module)|computer)|motorsteuergerat|centralina (?:motore|iniezione)/,'Sterownik silnika'],
   [/sterownik (?:poduszek|airbag)|airbag (?:control (?:unit|module)|ecu)|srs (?:control (?:unit|module)|ecu)/,'Sterownik poduszek'],
   [/sterownik abs|abs control (?:unit|module)/,'Sterownik ABS'],
-  [/sterownik (?:skrzyni|automatycznej skrzyni)|transmission control (?:unit|module)/,'Sterownik skrzyni biegow'],
+  [/sterownik (?:skrzyni|automatycznej skrzyni)|transmission control (?:unit|module)/,'Sterownik skrzyni biegów'],
   [/panel (?:klimatyzacji|nawiewu)|climate control panel|heater control panel/,'Panel klimatyzacji'],
  ];
  const matches=types.filter(([pattern])=>pattern.test(name));
