@@ -90,6 +90,22 @@ const stapler=localListingResult({...emptyModel,partName:'Zszywacz Leitz NeXXt W
 assert.equal(stapler.proposal.partName,null);assert.equal(stapler.proposal.title,null);assert.equal(stapler.proposal.description,null);assert.equal(JSON.parse(localListingSpec(office).input).web.sources.length,0,'Do not feed non-automotive code collisions to the text model');
 const {listingReference}=load(path.join(root,'lib/local-listing-text.ts'));
 const {listingPartName}=load(path.join(root,'lib/local-listing-text.ts'));
+assert.equal(listingPartName('Uchwyt alternatora',['Alternator mounting bracket 12345678'],'',true),'Uchwyt alternatora','A Polish translation can be grounded in a real English source without literal word overlap');
+assert.equal(listingPartName('Uchwyt alternatora',[],'',true),null,'No source still means no invented translated identity');
+assert.equal(listingPartName('Moduł sterujący ventilatorem',['Centralina ventola 9801916680'],'',true),'Sterownik wentylatora','Normalize a cited model translation even when the foreign source wording is outside the phrase table');
+assert.equal(listingPartName('Sterownik silnika',['Engine control unit 12345678','Airbag control unit 12345678'],'',true),null,'A translation must not silently resolve contradictory specific source identities');
+for(const fixture of [
+ {number:'9801916680',name:'Moduł sterujący ventilatorem',sources:[{title:'Relais Peugeot 3008 9801916680'},{title:'Boitier relais ventilateur 9801916680'}],expected:'Sterownik wentylatora'},
+ {number:'9823457080',name:'Moduł elektroniczny',sources:[{title:'Center console Peugeot 2008 9823457080'},{title:'Airco bedieningspaneel Peugeot 208 9823457080 9823457180'}],expected:'Panel klimatyzacji'},
+ {number:'52121648',name:'Moduł elektroniczny',sources:[{title:'Controller 52121648 BC.0177253.A Lancia FPT',excerpt:'Part name: Engine control unit, computer – ECU'},{title:'Lancia Ypsilon 1.2 engine control unit 52121648'}],expected:'Sterownik silnika',car:'Lancia Ypsilon'},
+]){
+ const payload=localListingInput({payload:{comment:'Sprawdz sfotografowana czesc.',context:{}},labels:[{number:fixture.number,kind:'oem',legibility:'clear'}]});
+ payload.web={status:'ready',sources:fixture.sources.map((s,i)=>({...s,id:'web-'+i,number:fixture.number,url:'https://parts.example/'+i}))};
+ const value=localListingResult({...emptyModel,partName:fixture.name,evidence:[{field:'partName',source:'catalog',detail:'web-0'}]},payload);
+ assert.equal(value.proposal.partName,fixture.expected);assert.ok(value.proposal.title.includes(fixture.expected));assert.ok(value.proposal.description.includes(fixture.number));assert.equal(value.incomplete,false);
+ if(fixture.car)assert.equal(value.proposal.application,fixture.car,'A word-named Lancia model is not silently discarded');
+ assert.doesNotMatch(value.proposal.title,/ventilator|center console|moduł elektroniczny/i);
+}
 assert.equal(listingPartName('NSO 6004K',['NSO 6004K 0439308'],''),null,'A code is not a part name');
 assert.equal(listingPartName('07S VW AG',['07S VW AG'],''),null,'A marking plus brand is not a part name');
 for(const number of ['20220716','02.12.15','12Volt','00','10R-03 7831','FP6 12V','BOSCH 085 Made in Germany 3158 2197 785'])assert.equal(listingReference(number),false,number);
@@ -141,6 +157,14 @@ try{
  assert.equal((await(await handleLocalDraftAI(req('check-web','POST',{}),env)).json()).webCheck.status,'not_configured');assert.equal(webFetches,0);
  const checked=await(await handleLocalDraftAI(req('check-web','POST',{number:'arbitrary-user-data'}),{...env,BRAVE_SEARCH_API_KEY:'never-return-this-key'})).json();
  assert.equal(checked.webCheck.status,'ready');assert.equal(checked.webCheck.sources[0].number,'98221SG230');assert.equal(webFetches,1);assert.equal(rpcCalls,beforeCheck,'Diagnostic must not enqueue, write or inspect any auction');assert.equal(JSON.stringify(checked).includes('never-return-this-key'),false);
+ const catalogBridge=[];
+ cache.set(path.join(root,'lib/allegro-api.ts'),{exports:{handleAllegroApi:async request=>{
+  const url=new URL(request.url);catalogBridge.push(url.pathname);assert.equal(url.origin,'https://app.test');assert.equal(url.pathname,'/api/allegro/catalog-products','The internal bridge must use the real Allegro route prefix');assert.equal(request.headers.get('Authorization'),'Bearer user');
+  return Response.json({products:[{id:catalogId,name:'Sterownik silnika Lancia Ypsilon 52121648'}]});
+ }}});
+ actionResponse=args=>args.p_action==='status'?{enabled:true,online:true}:{saved:true};
+ const enqueue=await handleLocalDraftAI(req('job?id='+job,'POST',{payload:{comment:'Sprawdz czesc.',useWeb:true,context:{}},labels:[{number:'52121648',kind:'oem',legibility:'clear'}]}),env);
+ assert.equal(enqueue.status,200);assert.equal(catalogBridge.length,1);assert.equal(args.p_action,'enqueue');assert.equal(args.p_payload.input.catalog.sources[0].title,'Sterownik silnika Lancia Ypsilon 52121648');assert.equal(args.p_payload.input.catalog.status,'ready');
  actionResponse={error:'disabled'};assert.equal((await handleLocalDraftAI(req('claim','POST',{model:'text'},true),env)).status,403);
  actionResponse={job:{id:job,lease,payload:input}};const claim=await(await handleLocalDraftAI(req('claim','POST',{model:'text',owner:'victim'},true),env)).json();assert.ok(claim.job.instructions);assert.equal(claim.job.payload,undefined);assert.equal(args.p_owner,undefined);assert.deepEqual(args.p_payload,{model:'text'});
  actionResponse=value=>value.p_action==='inspect'?{payload:input}:{saved:true};const response=await handleLocalDraftAI(req('finish','POST',{id:job,lease,failed:false,result:proposal},true),env);assert.equal(response.status,200);assert.equal(args.p_payload.result.catalogVerified,false);assert.equal(args.p_payload.result.proposal.partNumber,'169102698R');

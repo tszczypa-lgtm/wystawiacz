@@ -336,6 +336,16 @@ Regresje tresci i kategorii: `test-local-listing-trial.mjs`,
 Testy opieraja sie na zanonimizowanych przypadkach, nie pobieraja platnych
 wynikow wyszukiwarki i nie publikuja ofert.
 
+Most wewnetrzny do Allegro musi kierowac odczyt `/api/catalog-products`
+na rzeczywisty handler `/api/allegro/catalog-products`. Test enqueue
+sprawdza pelny adres przekazanego Request i dane katalogowe zadania.
+Poprawne tlumaczenie nazwy z istniejacego zrodla nie musi miec wspolnych
+slow z obcojezycznym tytulem. Szczegolowe opisy maja pierwszenstwo nad
+ogolnym "center console" lub "relay" dla tego samego oznaczenia; nadal
+nie rozstrzygamy sprzecznych szczegolowych typow. Uwzgledniamy opis wyniku
+wyszukiwarki, gdy sam naglowek zrodla jest zbyt ogolny. Nie ma tabeli
+wymuszajacej nazwe na podstawie konkretnych numerow OEM.
+
 Testy `test-local-photo-ai.mjs`, `test-local-photo-ai-browser.mjs` oraz
 `test-local-photo-ai-db.mjs` obejmuja walidacje, konta, tokeny, leasing,
 odlaczenie, TTL, kolejke, brak fallbacku i oddzielenie cache providerow.

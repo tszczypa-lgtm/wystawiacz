@@ -1,6 +1,6 @@
 import { context } from './beta-ai';
 import type {CatalogResearch} from './local-catalog';
-import {numberFragment,sourcePartName,sourceIsSoftware,unrelatedListingSource} from './local-catalog';
+import {numberFragment,sourcePartName,sourcePartIdentity,sourceIsSoftware,unrelatedListingSource} from './local-catalog';
 import {listingPartName,listingReference,listingDescription} from './local-listing-text';
 import type {WebResearch} from './local-web';
 
@@ -11,7 +11,7 @@ const compact=(value:string)=>value.toUpperCase().replace(/[^A-Z0-9]/g,'');
 const clean=(value:unknown,max:number)=>typeof value==='string'?value.slice(0,max):'';
 const list=(value:unknown,max:number)=>Array.isArray(value)?value.slice(0,max):[];
 const foreignPartPhrase=/\b(?:engine control (?:unit|module)|airbag control (?:unit|module)|transmission control (?:unit|module)|abs control (?:unit|module)|climate control panel|heater control panel|motorsteuerger[aä]t|centralina motore)\b/i;
-const makes='Alfa Romeo|Land Rover|Mercedes(?:-Benz)?|Volkswagen|Chevrolet|Mitsubishi|SsangYong|Citroen|Peugeot|Renault|Porsche|Subaru|Toyota|Nissan|Suzuki|Hyundai|Skoda|Dacia|Volvo|Honda|Mazda|Lexus|Isuzu|Jeep|Fiat|Ford|Opel|Seat|Audi|BMW|Mini|Kia|VW|MAN|Iveco|Bentley|Lamborghini|Smart|Tesla';
+const makes='Alfa Romeo|Land Rover|Mercedes(?:-Benz)?|Volkswagen|Chevrolet|Mitsubishi|SsangYong|Citroen|Peugeot|Renault|Porsche|Subaru|Toyota|Nissan|Suzuki|Hyundai|Skoda|Dacia|Volvo|Honda|Mazda|Lexus|Isuzu|Jeep|Fiat|Lancia|Ford|Opel|Seat|Audi|BMW|Mini|Kia|VW|MAN|Iveco|Bentley|Lamborghini|Smart|Tesla';
 const normalize=(value:string)=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 function exactPhrase(value:string,text:string){
  const phrase=compact(normalize(value));if(!phrase)return false;
@@ -29,7 +29,7 @@ function positivePhrase(value:string,text:string){
 }
 function numericModel(title:string,numbers:string[]){
  const match=new RegExp('\\b('+makes+')\\s+([a-z0-9-]{1,9})(?:\\s+([a-z]|[ivx]{2,4}))?\\b','i').exec(normalize(title));
- if(!match||!/^[a-z]{0,3}\d{1,4}[a-z]{0,3}$/i.test(match[2])||/^(?:ECU|MJD|HW|SW)/i.test(match[2])||numbers.some(number=>compact(number)===compact(match[2])||numberFragment(match[2],[number])))return null;
+ if(!match||!(/^[a-z]{0,3}\d{1,4}[a-z]{0,3}$/i.test(match[2])||/^(?:Ypsilon|Musa|Delta|Thema|Forester|Outback|Impreza|Yaris|Auris|Civic|Corolla|Astra|Corsa|Insignia|Passat|Golf|Arteon|Touran|Tiguan|Transit|Focus|Mondeo|Evoque|Discovery|Partner|Rifter|Berlingo|Picasso|Trafic)$/i.test(match[2]))||/^(?:ECU|MJD|HW|SW)/i.test(match[2])||numbers.some(number=>compact(number)===compact(match[2])||numberFragment(match[2],[number])))return null;
  const model=match[2]+(match[3]?(/^\d+$/.test(match[2])&&match[3].length===1?match[3]:' '+match[3]):'');
  const value=match[1]+' '+model;
  return positivePhrase(value,title)?value:null;
@@ -122,12 +122,16 @@ export function localListingResult(raw:unknown,payload:ReturnType<typeof localLi
  for(const key of ['title','partName'])if(placeholder(proposal[key])){proposal[key]=null;warnings.push('Odrzucono zastepczy tytul zamiast nazwy czesci.');}
  for(const key of ['title','partName'])if(typeof proposal[key]==='string'&&sourceIsSoftware(String(proposal[key]))){proposal[key]=null;warnings.push('Odrzucono nazwe pliku zamiast sfotografowanej fizycznej czesci.');}
  if(!proposal.partName){
-  const grounded=sources.map(source=>({source,name:sourcePartName(source)})).filter(item=>item.name&&labels.some(label=>label.legibility==='clear'&&compact(label.number)===compact(item.source.number)));
-  const names=[...new Set(grounded.map(item=>item.name))];
-  if(names.length===1){proposal.partName=names[0];evidence.push({field:'partName',source:'catalog',detail:grounded[0].source.id});}
+  const identity=sourcePartIdentity(partSources),source=partSources.find(source=>sourcePartName(source)===identity);
+  if(identity&&source){proposal.partName=identity;evidence.push({field:'partName',source:'catalog',detail:source.id});}
  }
  if(typeof proposal.partName==='string'){
-  const name=listingPartName(proposal.partName,partSources.map(source=>source.title),input.comment+' '+input.context.current.title);
+  const translatedSource=evidence.some(e=>e.field==='partName'&&e.source==='catalog'&&partSources.some(source=>source.id===e.detail));
+  const identity=sourcePartIdentity(partSources);
+  const supporting=identity?partSources.find(source=>sourcePartName(source)===identity):undefined;
+  const titles=partSources.map(source=>source.title);
+  if(supporting?.excerpt)titles.push(supporting.excerpt);
+  const name=listingPartName(proposal.partName,titles,input.comment+' '+input.context.current.title,translatedSource);
   if(name!==proposal.partName){
    proposal.partName=name;proposal.title=null;proposal.description=null;
    const source=name&&partSources.find(source=>{const type=sourcePartName(source);return type&&name.startsWith(type);});

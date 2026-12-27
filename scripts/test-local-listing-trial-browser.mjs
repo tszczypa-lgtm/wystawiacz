@@ -120,6 +120,21 @@ try{
   assert.equal(stored.description.split(partName).length-1,0,'Use the automatic title block, do not repeat its part name in the body: '+JSON.stringify(stored));
  }
  categoryMode='';
+ for(const sample of [
+  {number:'9801916680',old:'MODUŁ STERUJĄCY VENTILATOREM 9801916680',name:'Sterownik wentylatora'},
+  {number:'9823457080',old:'CENTER CONSOLE PEUGEOT 2008 9823457080',name:'Panel klimatyzacji'},
+ ]){
+  result={...result,proposal:{...result.proposal,title:sample.name+' '+sample.number,partName:sample.name,partNumber:sample.number,description:sample.name+' '+sample.number,warnings:[]}};
+  await page.evaluate(sample=>{
+   state.allegroConnected=false;const file=new File(['fixture'],'label.jpg',{type:'image/jpeg'});state.localPhotosByName.set(file.name,{name:file.name,file,url:URL.createObjectURL(file)});
+   const photo={photoName:file.name,fingerprint:'fp',provider:'local:fixture',localOrientationVersion:2,localRotationChecked:true,numbers:[{number:sample.number,lineIndex:0,kind:'oem',legibility:'clear'}],lines:[sample.number],codes:[],warnings:[]};
+   const p={...getFormProduct('repair-language'),id:'repair-language',title:sample.old,enteredPartNumber:sample.number,price:'900',betaComment:'Sprawdz sfotografowana czesc.',categoryId:'',categorySelection:{mode:'auto'},descriptionText:'Stary opis.',photoNames:[file.name],betaLabelOCR:{version:2,photos:[photo]},betaAIApplied:{title:sample.old,number:sample.number,description:'Stary opis.'}};
+   state.products=[p];editProduct(p.id);
+  },sample);
+  await page.locator('#betaSuggest').click();await page.waitForFunction(()=>document.getElementById('betaCancelAI').disabled&&/uzupelniono/.test(state.products[0].betaAIResult));
+  const saved=await page.evaluate(()=>({title:state.products[0].title,description:state.products[0].descriptionText,number:state.products[0].enteredPartNumber,price:state.products[0].price}));
+  assert.equal(saved.title.toLocaleLowerCase(),(sample.name+' '+sample.number).toLocaleLowerCase(),'A corrected Polish result replaces the previous automatic foreign title');assert.equal(saved.number,sample.number);assert.equal(saved.price,'900');assert.doesNotMatch(saved.description,/Stary opis|ventilatore|center console/i);
+ }
  textOnline=false;
  await page.evaluate(()=>{state.products[0].enteredPartNumber='';state.products[0].title='Czesc 1';editProduct(state.products[0].id);});
  const beforeOffline=calls.filter(call=>call.path.endsWith('/draft/job')&&call.method==='POST').length;

@@ -66,7 +66,7 @@ export async function handleLocalDraftAI(request:Request,env:Env){
     const candidates=localResearchNumbers(input.input.context.current.partNumber,input.labels);
     const catalog=researchLocalCatalog(context.user.id,candidates,async path=>{
      const {handleAllegroApi}=await import('./allegro-api');
-     const response=await handleAllegroApi(new Request(new URL(path,url.origin),{headers:{Authorization:request.headers.get('Authorization')||''}}),env);
+     const response=await handleAllegroApi(new Request(new URL(path.replace(/^\/api\//,'/api/allegro/'),url.origin),{headers:{Authorization:request.headers.get('Authorization')||''}}),env);
      if(!response.ok){await response.body?.cancel();throw Error('catalog');}return json(response,512000);
     });
     const [catalogResult,webResult]=await Promise.all([catalog,researchLocalWeb(context.user.id,candidates,env.BRAVE_SEARCH_API_KEY)]);

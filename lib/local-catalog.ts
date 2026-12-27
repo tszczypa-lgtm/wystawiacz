@@ -3,15 +3,15 @@ export const unrelatedListingSource=(title:string)=>/\b(?:zszywacz|stapler|leitz
 export function sourceIsSoftware(title:string){
  return /\b(?:tuning files?|files? tuning|calibration files?|firmware files?|ecu files?|file service|ori files?|original files?|download|dumps?)\b|\bplik(?:i|ow)? (?:kalibrac|tuning|oprogramowan)/i.test(title);
 }
-export function sourcePartName(source:Pick<CatalogSource,'title'>){
+export function sourcePartName(source:Pick<CatalogSource,'title'>&Partial<Pick<CatalogSource,'excerpt'>>):string|null{
  if(sourceIsSoftware(source.title)||unrelatedListingSource(source.title))return null;
- const name=source.title.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ const name=source.title.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ł/g,'l').toLowerCase();
  const types:[RegExp,string][]=[
   [/sterownik (?:silnika|silnikowy)|komputer (?:silnika|silnikowy)|engine (?:control (?:unit|module)|computer)|motorsteuergerat|centralina (?:motore|iniezione)/,'Sterownik silnika'],
   [/sterownik (?:poduszek|airbag)|airbag (?:control (?:unit|module)|ecu)|srs (?:control (?:unit|module)|ecu)/,'Sterownik poduszek'],
   [/sterownik abs|abs control (?:unit|module)/,'Sterownik ABS'],
   [/sterownik (?:skrzyni|automatycznej skrzyni)|transmission control (?:unit|module)/,'Sterownik skrzyni biegów'],
-  [/panel (?:klimatyzacji|nawiewu)|climate control panel|heater control panel/,'Panel klimatyzacji'],
+  [/panel (?:klimatyzacji|nawiewu)|climate control panel|heater control panel|airco bedieningspaneel|kachel bedieningspaneel|klimabedienteil|commande (?:de )?climatisation|panel (?:de )?climatizacion|aireador central|dash cent(?:er|re) air vent/,'Panel klimatyzacji'],
   [/sterownik (?:drzwi|drzwiami)|modul (?:sterowania |sterujacy )?drzwi|door control (?:unit|module)|door (?:ecu|module)|tursteuergerat|centralina (?:porta|portiera)/,'Sterownik drzwi'],
   [/sterownik (?:parkowania|pdc)|modul (?:sterowania |sterujacy )?parkowani|parking (?:assist |aid |sensor )?(?:control |ecu|module)|parktronic|parkeerhulp/,'Sterownik parkowania'],
   [/blind spot|martwego pola|totwinkel/,'Czujnik martwego pola'],
@@ -26,11 +26,21 @@ export function sourcePartName(source:Pick<CatalogSource,'title'>){
   [/sterownik (?:multimediow|multimediowy)|multimedia control|infotainment control/,'Sterownik multimediów'],
   [/sterownik (?:pompy paliwa|pompowania paliwa)|fuel pump control/,'Sterownik pompy paliwa'],
   [/wzmacniacz (?:audio|dzwieku)|audio amplifier|amplifikator/,'Wzmacniacz audio'],
-  [/sterownik (?:wentylatora|ventilatora)|fan control (?:unit|module)/,'Sterownik wentylatora'],
+  [/(?:sterownik|modul sterujacy) (?:wentylator\w*|ventilator\w*)|fan (?:control (?:unit|module)|controller|relay|module)|(?:control |relay )module.*\bfan\b|(?:boitier|module|relais|commande).*\bventilat\w*|kuhlerlufter|luftersteuergerat/,'Sterownik wentylatora'],
   [/joystick|sterownik ekranu|display control (?:unit|module)|mmi control/,'Sterownik multimediów'],
  ];
  const matches=[...new Set(types.filter(([pattern])=>pattern.test(name)).map(([,value])=>value))];
- return matches.length===1?matches[0]:null;
+ if(matches.length)return matches.length===1?matches[0]:null;
+ if(source.excerpt){const fromExcerpt=sourcePartName({title:source.excerpt});if(fromExcerpt)return fromExcerpt;}
+ if(/\b(?:relay|relais|przekaznik)\b/.test(name))return 'Przekaźnik';
+ if(/\b(?:cent(?:er|re) console|console centrale|konsola srodkowa)\b/.test(name))return 'Konsola środkowa';
+ return null;
+}
+export function sourcePartIdentity(sources:(Pick<CatalogSource,'title'>&Partial<Pick<CatalogSource,'excerpt'>>)[]):string|null{
+ const names=[...new Set(sources.map(sourcePartName).filter((name):name is string=>Boolean(name)))];
+ // Broad marketplace labels do not contradict a more precise description of the same assembly.
+ const specific=names.filter(name=>!(name==='Konsola środkowa'&&names.includes('Panel klimatyzacji'))&&!(name==='Przekaźnik'&&names.includes('Sterownik wentylatora')));
+ return specific.length===1?specific[0]:null;
 }
 export type CatalogResearch={status:'not_requested'|'ready'|'empty'|'unavailable';sources:CatalogSource[]};
 type Row=Record<string,unknown>;

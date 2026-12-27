@@ -1,21 +1,29 @@
-import {sourcePartName,unrelatedListingSource} from './local-catalog';
+import {sourcePartIdentity,sourcePartName,unrelatedListingSource} from './local-catalog';
 
 const fold=(text:string)=>text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ł/g,'l').toLowerCase();
 const words=(text:string):string[]=>fold(text).match(/[a-z]{3,}/g)||[];
 
-export function listingPartName(name:string,sourceTitles:string[],literalText:string){
- const trusted=sourceTitles.map(title=>sourcePartName({title})).filter((value):value is string=>Boolean(value));
- const unique=[...new Set(trusted)];
- if(unique.length===1){
+export function listingPartName(name:string,sourceTitles:string[],literalText:string,translatedSource=false){
+ const identity=sourcePartIdentity(sourceTitles.map(title=>({title})));
+ if(identity){
   const maker=['Magneti Marelli','Bosch','Continental','Siemens','Denso','Delphi','Valeo'].find(value=>fold(name).includes(fold(value))&&sourceTitles.some(title=>fold(title).includes(fold(value))));
-  return [unique[0],maker].filter(Boolean).join(' ');
+  return [identity,maker].filter(Boolean).join(' ');
+ }
+ const recognized=sourceTitles.map(title=>sourcePartName({title})).filter(Boolean);
+ if(recognized.length)return null;
+ if(translatedSource&&sourceTitles.length){
+  const translation=sourcePartName({title:name});
+  if(translation)return translation;
  }
  const normalized=fold(name);
  if(unrelatedListingSource(name)||/^(?:czesc|element|produkt|modul elektroniczny|opcja|application)\b|sterownik sterownika|obreczenie|\b(?:bo[cč]ni|blinkr|centralita|parkeerhulp|pantalla|glow plug|unit.aux|control unit)\b/.test(normalized))return null;
  const nameWords=words(name.replace(/\S*\d\S*/g,' '));
  if(!nameWords.some(word=>word.length>=4||['bsi','bsm','bcm','abs','ecu','srs','usb','aux'].includes(word)))return null;
  const tokens=words(name).filter(word=>!['modul','sterownik','sterujacy','czujnik','przelacznik','panel'].includes(word));
- if(!tokens.length||!tokens.some(token=>words(literalText+' '+sourceTitles.join(' ')).includes(token)))return null;
+ const polishHead=/^(?:sterownik|modul|czujnik|przelacznik|panel|uchwyt|wspornik|wiazka|zlacze|gniazdo|przekaznik|licznik|kamera|ekran|wyswietlacz|pompa|zawor|silnik|mechanizm|pokrywa|ramka|kratka|obudowa|wzmacniacz|konsola|wybierak|lampa|reflektor|radio)\b/.test(normalized);
+ // A valid translation need not share words with an English/German source.
+ // Unknown names still need either literal grounding or an actual supplied source citation.
+ if(!tokens.length||!tokens.some(token=>words(literalText+' '+sourceTitles.join(' ')).includes(token))&&!(translatedSource&&sourceTitles.length&&polishHead))return null;
  return name.replace(/\bmodul\b/gi,'Moduł').replace(/\bsterujacy\b/gi,'sterujący')
   .replace(/sterownik sterowania drzwi[aą]/gi,'Sterownik drzwi')
   .replace(/(?:moduł|sterownik) sterując[ya] drzwiami/gi,'Sterownik drzwi')
