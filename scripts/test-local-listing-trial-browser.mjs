@@ -14,6 +14,7 @@ const server=createServer(async(req,res)=>{
   if(path==='/api/local-photo-ai/draft/configure'){textEnabled=JSON.parse(body).enabled;return res.end('{}');}
   if(path==='/api/local-photo-ai/parallelism'){if(parallelBusy){res.statusCode=409;return res.end(JSON.stringify({message:'Trwa zadanie OCR.'}));}parallelism=JSON.parse(body).parallelism;return res.end('{}');}
   if(path==='/api/local-photo-ai/draft/job'){
+   if(req.method==='POST'&&Buffer.byteLength(body)>65536){res.statusCode=413;return res.end(JSON.stringify({message:'Za duze dane proby.'}));}
    if(categoryMode&&req.method==='POST'&&++categoryJobs===2&&categoryMode==='refine-fail'){res.statusCode=503;return res.end(JSON.stringify({message:'Tekstowy model chwilowo niedostepny'}));}
    return res.end(JSON.stringify(req.method==='GET'?{state:'done',result}:{}));
   }
@@ -23,6 +24,7 @@ const server=createServer(async(req,res)=>{
   }
   if(categoryMode&&path==='/api/allegro/category-path')return res.end(JSON.stringify({categories:[{id:'3',name:'Motoryzacja'},{id:'4',name:'Części samochodowe'},{id:'123',name:'Sterowniki'}]}));
   if(categoryMode==='params-fail'&&path==='/api/allegro/category-parameters/123'){res.statusCode=503;return res.end(JSON.stringify({message:'Parametry chwilowo niedostepne'}));}
+  if(categoryMode==='large-params'&&path==='/api/allegro/category-parameters/123')return res.end(JSON.stringify({parameters:Array.from({length:80},(_,i)=>({id:String(1000+i),name:'Parametr '+i,type:'dictionary',dictionary:Array.from({length:300},(_,j)=>({id:String(j),value:'Wartosc slownika '.repeat(12)+j}))}))}));
   if(path==='/api/local-photo-ai/status')return res.end(JSON.stringify({parallel:{ready:true,parallelism}}));
   if(path==='/api/allegro/seller-identity')return res.end(JSON.stringify({sellerId:'321'}));
   if(path==='/api/allegro/style-examples')return res.end(JSON.stringify({categoryId:'123',offers:[{id:'100300',category:{id:'123'},name:'STEROWNIK - WZORZEC SPRZEDAWCY',description:{sections:[{items:[{type:'TEXT',content:'<p><b>Krótki opis sprzedawcy</b></p><p>Oznaczenia poniżej.</p>'}]}]}}]}));
@@ -104,7 +106,7 @@ try{
  assert.equal(styledPost.body.payload.context.memory.styleExamples[0].id,'100300','Local AI must load the same seller-owned category examples as OpenAI');
  assert.match(styledPost.body.payload.context.memory.styleExamples[0].description,/Krótki opis sprzedawcy/);
  assert.equal(calls.some(call=>/\/(suggest|ocr|select-number|transcribe)$/.test(call.path)),false,'Loading owned examples does not call OpenAI');
- for(const mode of ['params-fail','refine-fail']){
+ for(const mode of ['params-fail','refine-fail','large-params']){
   categoryMode=mode;categoryJobs=0;
   const partName=mode==='params-fail'?'Sterownik poduszek':'Sterownik drzwi';
   result={...result,incomplete:false,proposal:{...result.proposal,partName,title:partName+' 98221SG230',partNumber:'98221SG230',description:partName+' 98221SG230\n\nDodatkowe oznaczenia: 150800-3650',warnings:[]}};
@@ -116,19 +118,25 @@ try{
   await page.waitForFunction(()=>document.getElementById('betaCancelAI').disabled&&state.products[0].categoryId==='123');
   const stored=await page.evaluate(()=>({categoryId:state.products[0].categoryId,warnings:state.products[0].betaAIProposal.warnings,description:state.products[0].descriptionText}));
   assert.equal(stored.categoryId,'123','Keep matched category when parameter read or subsequent inference fails');
-  assert.ok(stored.warnings.some(w=>mode==='params-fail'?/Parametry chwilowo niedostepne/.test(w):/Tekstowy model chwilowo niedostepny/.test(w)),JSON.stringify(stored));
+  if(mode==='large-params'){
+   assert.equal(categoryJobs,2,'Category refinement must run even with large dictionaries');
+   const retry=calls.filter(call=>call.path.endsWith('/draft/job')&&call.method==='POST').at(-1);
+   assert.ok(Buffer.byteLength(JSON.stringify(retry.body))<=48000,'Bound task before posting, not after a transport rejection');
+   assert.ok(!stored.warnings.some(w=>/Nie ponowiono|duze dane/.test(w)),JSON.stringify(stored));
+  }else assert.ok(stored.warnings.some(w=>mode==='params-fail'?/Parametry chwilowo niedostepne/.test(w):/Tekstowy model chwilowo niedostepny/.test(w)),JSON.stringify(stored));
   assert.equal(stored.description.split(partName).length-1,0,'Use the automatic title block, do not repeat its part name in the body: '+JSON.stringify(stored));
  }
  categoryMode='';
  for(const sample of [
   {number:'9801916680',old:'MODUŁ STERUJĄCY VENTILATOREM 9801916680',name:'Sterownik wentylatora'},
   {number:'9823457080',old:'CENTER CONSOLE PEUGEOT 2008 9823457080',name:'Panel klimatyzacji'},
+  {number:'98249153DX',oldNumber:'181024',old:'KLOCKI HAMULCOWE TYŁ HONDA CIVIC VI 181024',name:'Panel wielofunkcyjny Peugeot 3008 II'},
  ]){
   result={...result,proposal:{...result.proposal,title:sample.name+' '+sample.number,partName:sample.name,partNumber:sample.number,description:sample.name+' '+sample.number,warnings:[]}};
   await page.evaluate(sample=>{
    state.allegroConnected=false;const file=new File(['fixture'],'label.jpg',{type:'image/jpeg'});state.localPhotosByName.set(file.name,{name:file.name,file,url:URL.createObjectURL(file)});
    const photo={photoName:file.name,fingerprint:'fp',provider:'local:fixture',localOrientationVersion:2,localRotationChecked:true,numbers:[{number:sample.number,lineIndex:0,kind:'oem',legibility:'clear'}],lines:[sample.number],codes:[],warnings:[]};
-   const p={...getFormProduct('repair-language'),id:'repair-language',title:sample.old,enteredPartNumber:sample.number,price:'900',betaComment:'Sprawdz sfotografowana czesc.',categoryId:'',categorySelection:{mode:'auto'},descriptionText:'Stary opis.',photoNames:[file.name],betaLabelOCR:{version:2,photos:[photo]},betaAIApplied:{title:sample.old,number:sample.number,description:'Stary opis.'}};
+   const p={...getFormProduct('repair-language'),id:'repair-language',title:sample.old,enteredPartNumber:sample.oldNumber||sample.number,price:'900',betaComment:'Sprawdz sfotografowana czesc.',categoryId:'',categorySelection:{mode:'auto'},descriptionText:'Stary opis.',photoNames:[file.name],betaLabelOCR:{version:2,photos:[photo]},betaAIApplied:{title:sample.old,number:sample.oldNumber||sample.number,description:'Stary opis.'}};
    state.products=[p];editProduct(p.id);
   },sample);
   await page.locator('#betaSuggest').click();await page.waitForFunction(()=>document.getElementById('betaCancelAI').disabled&&/uzupelniono/.test(state.products[0].betaAIResult));

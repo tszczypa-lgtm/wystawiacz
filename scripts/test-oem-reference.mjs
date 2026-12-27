@@ -19,6 +19,7 @@ for(const [number,family] of [
  ['169102698R','renault'],['52121648','fiat'],['BK21-12A650-AC','ford-jlr-engineering'],['J8A2-14D618-CC','ford-jlr-engineering'],
  ['LR070051','jlr-service'],['78110-K0030','asian-5-5'],['22765AK711','subaru'],['37820-RCA-L55','honda'],
  ['B61L-67XCX','mazda'],['66325A84CF7','bmw-mini'],['61359196538','bmw-mini'],['81.25806-7076','man'],
+ ['9196538','bmw-mini-short'],['5A84CF7','bmw-mini-short'],['7 585 261-12','bmw-mini-index'],['13 53 7 585 261-12','bmw-mini-index'],
 ])assert.ok(referenceHint(number).families.includes(family),number+' should receive non-exclusive family guidance');
 assert.equal(referenceHint('0261 S16 707').role,'supplier');
 assert.equal(referenceHint('A2-C741-6100').role,'supplier');
@@ -28,6 +29,9 @@ for(const number of ['12V','PBT-GF30','dane_1','18/10/2018','2018-10-18','SW 14/
 assert.equal(referenceHint('XYZ-123456789012').role,'unknown');
 assert.ok(referencePriority('66325A84CF7',['BMW'])>referencePriority('66325A84CF7'));
 assert.equal(referenceHint('61359196538').contextMatch,false,'No make inferred from overlapping BMW/MAN layouts');
+assert.equal(referenceHint('9196538').contextMatch,false,'A short number alone does not establish BMW');
+assert.ok(!referenceHint('9196538-123').families.includes('bmw-mini-index'),'Do not trim arbitrary suffixes');
+assert.ok(!referenceHint('919653812').families.includes('bmw-mini-index'),'Require the actual dash, not guessed grouping');
 assert.equal(numberFragment('52121648',['52121648-3218']),false);
 assert.equal(numberFragment('150800',['150800-3650']),true);
 const label=number=>({number,kind:'unknown',legibility:'clear',lines:[number]});
@@ -38,6 +42,8 @@ const numbers=['169102698R','0261 S16 707','XYZ-123456789012','9196538'];
 const payload=localListingInput({payload:{comment:'Sprawdz etykiete.',context:{}},labels:numbers.map(label)});
 const before=JSON.stringify(payload.labels),spec=localListingSpec(payload),context=JSON.parse(spec.input).context;
 assert.match(context.referenceGuide,/nie katalog/);
+assert.match(context.referenceGuide,/ostatnie 7/);
+assert.match(context.referenceGuide,/Zachowaj indeks/);
 assert.equal(context.referenceHints.find(h=>h.number==='0261 S16 707').role,'supplier');
 assert.ok(context.referenceHints.some(h=>h.number==='XYZ-123456789012'&&h.role==='unknown'));
 assert.equal(JSON.stringify(payload.labels),before,'Hints must not mutate saved OCR');

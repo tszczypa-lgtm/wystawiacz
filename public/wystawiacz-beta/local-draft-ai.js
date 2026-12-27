@@ -19,10 +19,22 @@
   if(!data.enabled)await request('configure','POST',{enabled:true});
  }
  function pause(signal){return new Promise((resolve,reject)=>{const cancel=()=>{clearTimeout(timer);reject(signal.reason);};const timer=setTimeout(()=>{signal.removeEventListener('abort',cancel);resolve();},2500);signal.addEventListener('abort',cancel,{once:true});if(signal.aborted)cancel();});}
+ function compactTask(body){
+  const task=JSON.parse(JSON.stringify(body)),context=task.payload?.context;
+  if(!context)return task;
+  context.parameters=(context.parameters||[]).slice(0,40).map(p=>({id:p.id,name:p.name,type:p.type,multiple:p.multiple,dictionary:(p.dictionary||[]).slice(0,80).map(d=>({id:d.id,value:d.value}))}));
+  if(context.memory)for(const key of ['sessionExamples','styleExamples'])context.memory[key]=(context.memory[key]||[]).slice(0,2).map(example=>({...example,description:String(example.description||'').slice(0,1200)}));
+  const size=()=>new TextEncoder().encode(JSON.stringify(task)).length;
+  while(size()>48000&&context.parameters.some(p=>p.dictionary.length)){
+   const largest=[...context.parameters].sort((a,b)=>b.dictionary.length-a.dictionary.length)[0];
+   largest.dictionary=largest.dictionary.slice(0,Math.floor(largest.dictionary.length/2));
+  }
+  return task;
+ }
  async function run(body,signal){
   const id=crypto.randomUUID(),combined=AbortSignal.any([signal,AbortSignal.timeout(10*60000)]);
   try{
-   await request('job?id='+id,'POST',body,combined);
+   await request('job?id='+id,'POST',compactTask(body),combined);
    while(true){await pause(combined);const job=await request('job?id='+id,'GET',null,combined);if(job.state==='done')return job.result;if(job.state==='failed')throw Error(job.result?.message||'Model tekstowy nie ukonczyl proby.');}
   }finally{await request('job?id='+id,'DELETE',null,AbortSignal.timeout(10000)).catch(()=>{});}
  }
@@ -36,5 +48,5 @@
   const use=document.createElement('button');use.textContent='Zastosuj po sprawdzeniu';use.onclick=()=>{try{const message=apply();if(message){feedback.textContent=message;use.disabled=true;}}catch(error){feedback.textContent=error.message;}};
   const close=document.createElement('button');close.textContent='Zamknij bez zmian';close.onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove());dialog.append(use,close,feedback);document.body.append(dialog);dialog.showModal();
  }
- window.LocalDraftAI={check,run,show,setup};
+ window.LocalDraftAI={check,run,show,setup,compactTask};
 })();

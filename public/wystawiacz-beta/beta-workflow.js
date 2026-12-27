@@ -96,6 +96,8 @@
     const research=product?.betaAIResearch;
     const sourceRead=research?[
       'Analiza: '+String(research.at||''),
+      'Reguly: '+String(research.rulesVersion||'starsza analiza bez wersji'),
+      'Numer do rozpoznania: '+String(research.referenceSelection?.preferred||'brak')+'; wybor regulowy: '+String(research.referenceSelection?.dominant||'brak'),
       'Lista samochodow: '+String(research.vehicleLookup?.state||'brak')+' / '+String(research.vehicleLookup?.application||''),
       'Katalog: '+String(research.catalog||'brak')+'; WWW: '+String(research.web||'brak'),
       ...(Array.isArray(research.sources)?research.sources:[]).slice(0,8).flatMap(source=>[String(source.id||'')+' | '+String(source.number||'')+' | '+String(source.title||''),String(source.excerpt||''),String(source.url||'')]),
@@ -768,7 +770,7 @@
     const inputsChanged=(product.betaComment||"")!==(job.baseline.betaComment||"") || (product.enteredPartNumber||"")!==(job.baseline.enteredPartNumber||"") || JSON.stringify(product.photoNames||[])!==JSON.stringify(job.baseline.photoNames||[]) || job.photos.some(photo=>state.localPhotosByName.get(photo.name)?.file!==photo.file);
     if(inputsChanged){product.betaAIResult="AI: dane zmienione - uruchom ponownie.";product.betaAIDetail="Zmieniono komentarz, numer lub zdjecia w trakcie analizy. Nie zastosowano nieaktualnego wyniku.";return;}
     product.betaAIProposal=data.proposal;product.betaAIProposalComment=product.betaComment;product.betaAIEvidence=data.proposal.evidence||[];product.betaAIModel=data.model||"";
-    if(job.localFull)product.betaAIResearch={at:new Date().toISOString(),vehicleLookup:data.vehicleLookup,catalog:data.catalog?.status,web:data.web?.status,sources:[...(data.catalog?.sources||[]),...(data.web?.sources||[])].slice(0,8).map(source=>({id:source.id,number:source.number,title:source.title,url:source.url,excerpt:source.excerpt||''}))};
+    if(job.localFull)product.betaAIResearch={at:new Date().toISOString(),rulesVersion:data.proposal.rulesVersion,referenceSelection:data.proposal.referenceSelection,vehicleLookup:data.vehicleLookup,catalog:data.catalog?.status,web:data.web?.status,sources:[...(data.catalog?.sources||[]),...(data.web?.sources||[])].slice(0,8).map(source=>({id:source.id,number:source.number,title:source.title,url:source.url,excerpt:source.excerpt||''}))};
     const editingHere=activeProductId===job.id&&document.activeElement?.matches("input,textarea,select,[contenteditable=true]");
     let applied=[],currentFormUpdated=false,ovokoCategoryWarning='';
     if(job.fill && !editingHere){
