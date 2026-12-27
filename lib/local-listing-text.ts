@@ -1,6 +1,6 @@
 import {sourcePartIdentity,sourcePartName,unrelatedListingSource} from './local-catalog';
 
-const fold=(text:string)=>text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ł/g,'l').toLowerCase();
+const fold=(text:string)=>text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/ł/g,'l');
 const words=(text:string):string[]=>fold(text).match(/[a-z]{3,}/g)||[];
 
 export function listingPartName(name:string,sourceTitles:string[],literalText:string,translatedSource=false){
@@ -20,7 +20,8 @@ export function listingPartName(name:string,sourceTitles:string[],literalText:st
  const nameWords=words(name.replace(/\S*\d\S*/g,' '));
  if(!nameWords.some(word=>word.length>=4||['bsi','bsm','bcm','abs','ecu','srs','usb','aux'].includes(word)))return null;
  const tokens=words(name).filter(word=>!['modul','sterownik','sterujacy','czujnik','przelacznik','panel'].includes(word));
- const polishHead=/^(?:sterownik|modul|czujnik|przelacznik|panel|uchwyt|wspornik|wiazka|zlacze|gniazdo|przekaznik|licznik|kamera|ekran|wyswietlacz|pompa|zawor|silnik|mechanizm|pokrywa|ramka|kratka|obudowa|wzmacniacz|konsola|wybierak|lampa|reflektor|radio)\b/.test(normalized);
+ const polishHead=/^(?:sterownik|modul|czujnik|przelacznik|panel|uchwyt|wspornik|wiazka|zlacze|gniazdo|przekaznik|licznik|kamera|ekran|wyswietlacz|pompa|zawor|silnik|mechanizm|pokrywa|ramka|kratka|obudowa|wzmacniacz|konsola|wybierak|lampa|reflektor|radio|klocki|tarcza|zacisk|termostat|rozrusznik|alternator|sruba|nakretka|oslona|wlew|zbiornik|skrzynka|pedal|przepustnica|przeplywomierz|stacyjka|manetka|kierownica|zwijak|tasma|zamek|klamka|potencjometr|regulator|rezystor|opornik|wentylator|chlodnica|komputer|szyba|lusterko|fotel|pas|pasy|poduszka|airbag|abs|bsi|bsm|bcm|ecu|srs)\b/.test(normalized);
+ if(translatedSource&&!polishHead)return null;
  // A valid translation need not share words with an English/German source.
  // Unknown names still need either literal grounding or an actual supplied source citation.
  if(!tokens.length||!tokens.some(token=>words(literalText+' '+sourceTitles.join(' ')).includes(token))&&!(translatedSource&&sourceTitles.length&&polishHead))return null;

@@ -55,6 +55,7 @@
     if(error?.providerState)report.value+='\nStan zadania API: '+error.providerState;
     if(error?.model)report.value+='\nModel API: '+error.model;
     if(error?.responseId)report.value+='\nId odpowiedzi API: '+error.responseId;
+    if(data.sourceRead)report.value+='\n\nZrodla i dopasowanie samochodu:\n'+data.sourceRead;
     copyStatus.textContent='';
   }
   copyReport.onclick=async()=>{try{await navigator.clipboard.writeText(report.value);copyStatus.textContent='Skopiowano raport.';}catch{report.focus();report.select();copyStatus.textContent='Zaznaczono raport. Skopiuj go Ctrl+C.';}};

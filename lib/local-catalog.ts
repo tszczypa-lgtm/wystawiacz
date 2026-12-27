@@ -5,12 +5,18 @@ export function sourceIsSoftware(title:string){
 }
 export function sourcePartName(source:Pick<CatalogSource,'title'>&Partial<Pick<CatalogSource,'excerpt'>>):string|null{
  if(sourceIsSoftware(source.title)||unrelatedListingSource(source.title))return null;
- const name=source.title.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ł/g,'l').toLowerCase();
+ const name=source.title.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/ł/g,'l');
  const types:[RegExp,string][]=[
   [/sterownik (?:silnika|silnikowy)|komputer (?:silnika|silnikowy)|engine (?:control (?:unit|module)|computer)|motorsteuergerat|centralina (?:motore|iniezione)/,'Sterownik silnika'],
   [/sterownik (?:poduszek|airbag)|airbag (?:control (?:unit|module)|ecu)|srs (?:control (?:unit|module)|ecu)/,'Sterownik poduszek'],
   [/sterownik abs|abs control (?:unit|module)/,'Sterownik ABS'],
   [/sterownik (?:skrzyni|automatycznej skrzyni)|transmission control (?:unit|module)/,'Sterownik skrzyni biegów'],
+  [/sterownik (?:klapy|bagaznika)|modul (?:klapy|bagaznika)|(?:tailgate|boot|trunk) control (?:unit|module)|control (?:unit|module) for (?:tailgate|boot|trunk)|gesture (?:gate|tailgate) control/,'Sterownik klapy bagażnika'],
+  [/pedal (?:gazu|przyspieszenia)|accelerator pedal|gaspedal/,'Pedał gazu'],
+  [/modul oswietlenia (?:wnetrza|wewnetrznego)|interior lighting (?:unit|module)|interior light control/,'Moduł oświetlenia wnętrza'],
+  [/panel (?:wielofunkcyjny|multifunkcyjny)|multifunction control panel|multi-function control panel/,'Panel wielofunkcyjny'],
+  [/modul (?:kolumny kierowniczej|kierownicy)|steering column (?:control|electronics)|lenks[aä]ulensteuergerat/,'Moduł kolumny kierownicy'],
+  [/zwijak (?:airbag|tasmy)|tasma (?:airbag|kierownicy)|clock spring|airbag slip ring|wickelfeder/,'Zwijak taśmy kierownicy'],
   [/panel (?:klimatyzacji|nawiewu)|climate control panel|heater control panel|airco bedieningspaneel|kachel bedieningspaneel|klimabedienteil|commande (?:de )?climatisation|panel (?:de )?climatizacion|aireador central|dash cent(?:er|re) air vent/,'Panel klimatyzacji'],
   [/sterownik (?:drzwi|drzwiami)|modul (?:sterowania |sterujacy )?drzwi|door control (?:unit|module)|door (?:ecu|module)|tursteuergerat|centralina (?:porta|portiera)/,'Sterownik drzwi'],
   [/sterownik (?:parkowania|pdc)|modul (?:sterowania |sterujacy )?parkowani|parking (?:assist |aid |sensor )?(?:control |ecu|module)|parktronic|parkeerhulp/,'Sterownik parkowania'],
@@ -26,7 +32,7 @@ export function sourcePartName(source:Pick<CatalogSource,'title'>&Partial<Pick<C
   [/sterownik (?:multimediow|multimediowy)|multimedia control|infotainment control/,'Sterownik multimediów'],
   [/sterownik (?:pompy paliwa|pompowania paliwa)|fuel pump control/,'Sterownik pompy paliwa'],
   [/wzmacniacz (?:audio|dzwieku)|audio amplifier|amplifikator/,'Wzmacniacz audio'],
-  [/(?:sterownik|modul sterujacy) (?:wentylator\w*|ventilator\w*)|fan (?:control (?:unit|module)|controller|relay|module)|(?:control |relay )module.*\bfan\b|(?:boitier|module|relais|commande).*\bventilat\w*|kuhlerlufter|luftersteuergerat/,'Sterownik wentylatora'],
+  [/(?:sterownik|modul sterujacy|przekaznik) (?:wentylator\w*|ventilator\w*)|fan (?:speed )?(?:control (?:unit|module)|controller|relay|module)|(?:control |relay )module.*\bfan\b|(?:boitier|module|relais|commande).*\bventilat\w*|kuhlerlufter|luftersteuergerat/,'Sterownik wentylatora'],
   [/joystick|sterownik ekranu|display control (?:unit|module)|mmi control/,'Sterownik multimediów'],
  ];
  const matches=[...new Set(types.filter(([pattern])=>pattern.test(name)).map(([,value])=>value))];
@@ -47,18 +53,22 @@ type Row=Record<string,unknown>;
 const row=(value:unknown):Row=>value&&typeof value==='object'&&!Array.isArray(value)?value as Row:{};
 const list=(value:unknown)=>Array.isArray(value)?value:[];
 const compact=(value:string)=>value.toUpperCase().replace(/[^A-Z0-9]/g,'');
+const manufacturerReference=/^(?:\d{9}R|A\d{10}|(?:96|98)\d{8}(?:[A-Z]{2})?|98\d{6}[A-Z]{2}|(?:46|51|52|55|13)\d{6}|\d{5}[A-Z]{2}\d{3}|\d{5}(?:[A-Z]\d{4}|\d{2}[A-Z]\d{2})|(?=[A-Z0-9]{0,2}[A-Z])[A-Z0-9]{3}\d{6}[A-Z]{0,2}|\d{9}[A-Z]{1,2}|[A-Z0-9]{4}\d{2}[A-Z]\d{3}[A-Z]{2})$/;
 export function numberFragment(number:string,numbers:string[]){
  const value=compact(number);
+ if(manufacturerReference.test(value))return false;
  return value.length>=3&&numbers.some(other=>{const whole=compact(other);return whole.length>=value.length+2&&(whole.startsWith(value)||whole.endsWith(value));});
 }
 export function localResearchNumbers(entered:string,labels:{number:string;kind:string;legibility:string}[]){
+ const usable=(value:string)=>!/^(?:\d{1,2}[./-]\d{1,2}[./-](?:\d{2}|\d{4})|(?:19|20)\d{2}[./-]\d{1,2}[./-]\d{1,2})$/.test(value.trim())&&!/^(?:E\d+\b|\d+\s*R(?:AI)?[- /]|(?:HW|SW|SN|Diagnostic)\b)/i.test(value.trim())&&compact(value).length>=6;
  const score=(item:typeof labels[number])=>{
   const number=compact(item.number);
-  const manufacturer=/^(?:\d{9}R|A\d{10}|(?:96|98)\d{8}|(?:46|51|52|55)\d{6}|\d{5}[A-Z]{2}\d{3}|[A-Z0-9]{4}\d{2}[A-Z]\d{3}[A-Z]{2})$/.test(number);
-  return (item.kind==='supplier'?-10:0)+(manufacturer?4:0)+(item.kind==='oem'?1:0);
+  const manufacturer=manufacturerReference.test(number);
+  return (item.kind==='supplier'?-10:0)+(manufacturer?4:0)+(item.kind==='oem'?1:0)-(number.length>18?30:0);
  };
  const numbers=labels.filter(item=>item.legibility==='clear').map(item=>item.number);
- return [...new Set([entered,...labels.filter(item=>item.legibility==='clear').sort((a,b)=>score(b)-score(a)).map(item=>item.number)].filter(number=>number&&!numberFragment(number,numbers)))];
+ const candidates=[...(entered?[{number:entered,kind:'unknown',legibility:'clear'}]:[]),...labels.filter(item=>item.legibility==='clear')];
+ return [...new Set(candidates.filter(item=>usable(item.number)&&!numberFragment(item.number,numbers)).sort((a,b)=>score(b)-score(a)).map(item=>item.number))];
 }
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const cache=new Map<string,{until:number;result:CatalogResearch}>(),limits=new Map<string,number[]>();

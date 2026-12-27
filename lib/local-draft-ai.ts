@@ -3,15 +3,15 @@ import { localListingInput,localListingResult,localListingSpec } from './local-l
 import {researchLocalCatalog,localResearchNumbers,sourcePartIdentity,sourceIsSoftware,unrelatedListingSource} from './local-catalog';
 import {researchLocalWeb} from './local-web';
 import {context as listingContext} from './beta-ai';
-import {lookupLocalVehicle,prioritizeLocalVehicles} from './local-vehicle-lookup';
+import {lookupLocalVehicle,prioritizeLocalVehicles,readLocalVehicleLibrary} from './local-vehicle-lookup';
 type Env=AccountEnv&{LOCAL_PHOTO_AI_ENABLED?:string;BRAVE_SEARCH_API_KEY?:string};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail=(status:number,message:string):never=>{throw Object.assign(Error(message),{status});};
 async function json(response:Request|Response,max=65536){
- if(Number(response.headers.get('Content-Length'))>max)fail(413,'Za duze dane proby.');
+ if(Number(response.headers.get('Content-Length'))>max)fail(413,'Przekroczono limit danych analizy lokalnej. Nie zmieniono aukcji.');
  const reader=response.body?.getReader();if(!reader)fail(400,'Brak JSON.');
  const chunks:Uint8Array[]=[];let size=0;
- try{while(true){const next=await reader!.read();if(next.done)break;size+=next.value.length;if(size>max){await reader!.cancel();fail(413,'Za duze dane proby.');}chunks.push(next.value);}}finally{reader!.releaseLock();}
+ try{while(true){const next=await reader!.read();if(next.done)break;size+=next.value.length;if(size>max){await reader!.cancel();fail(413,'Przekroczono limit danych analizy lokalnej. Nie zmieniono aukcji.');}chunks.push(next.value);}}finally{reader!.releaseLock();}
  const body=new Uint8Array(size);let offset=0;for(const chunk of chunks){body.set(chunk,offset);offset+=chunk.length;}return JSON.parse(new TextDecoder().decode(body));
 }
 async function hash(value:string){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))].map(n=>n.toString(16).padStart(2,'0')).join('');}
@@ -19,7 +19,7 @@ async function rpc(env:Env,args:Record<string,unknown>){
  if(!env.SUPABASE_SERVICE_ROLE_KEY)fail(503,'Brak konfiguracji bazy.');
  const response=await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL||'https://wgshalvkjfefavnbccil.supabase.co'}/rest/v1/rpc/local_draft_queue`,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),headers:{apikey:env.SUPABASE_SERVICE_ROLE_KEY!,Authorization:`Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,'Content-Type':'application/json'},body:JSON.stringify(args)});
  if(!response.ok){await response.body?.cancel();fail(503,'Proba lokalna wymaga migracji 036_local_listing_trial.sql. Dotychczasowy OCR nie zostal zmieniony.');}
- const data=await json(response);
+ const data=await json(response,262144);
  const errors:Record<string,[number,string]>={unauthorized:[401,'Klucz komputera jest nieaktywny.'],disabled:[403,'Najpierw wlacz probe tekstowa w panelu Komputer AI.'],offline:[503,'Tekstowy komputer AI jest offline. Nie uzyto OpenAI.'],busy:[429,'Trwa juz proba jednej aukcji. Poczekaj.'],missing:[404,'Proba wygasla.'],conflict:[409,'Wynik proby jest nieaktualny.']};
  if(data.error){const [status,message]=errors[data.error]||[400,'Nieprawidlowa operacja.'];fail(status,message);}return data;
 }
@@ -62,8 +62,13 @@ export async function handleLocalDraftAI(request:Request,env:Env){
   }
   const id=url.searchParams.get('id');if(!uuid.test(id||''))fail(400,'Nieprawidlowe ID.');
   if(path==='job'&&request.method==='POST'){
-   const raw=await json(request),input=localListingInput(raw);
-   const vehicles=listingContext({...raw.payload,useWeb:false}).context.vehicles;
+   const raw=await json(request,2097152),input=localListingInput(raw);
+   const library=await readLocalVehicleLibrary(context,listingContext({...raw.payload,useWeb:false}).context.vehicles);
+   const vehicles=library.vehicles;
+   input.libraryWarnings=library.warnings;
+   const lookup=()=>lookupLocalVehicle(vehicles,{selectedId:input.input.context.selectedVehicleId,comment:input.input.comment,title:input.input.context.current.title,lines:input.labels.flatMap(label=>label.lines),catalog:[...input.catalog.sources,...input.web.sources].filter(source=>!sourceIsSoftware(source.title)&&!unrelatedListingSource(source.title))});
+   input.vehicleLookup=lookup();
+   input.input.context.vehicles=prioritizeLocalVehicles(vehicles,input.vehicleLookup);
    if(input.catalogRequested){
     const status=await rpc(env,{...base,p_action:'status'});if(!status.enabled)fail(403,'Najpierw wybierz Moj komputer w Opcjach AI.');if(!status.online)fail(503,'Model opisow jest niepolaczony.');
     const candidates=localResearchNumbers(input.input.context.current.partNumber,input.labels);
@@ -74,13 +79,15 @@ export async function handleLocalDraftAI(request:Request,env:Env){
     });
     const catalogResult=await catalog;
     input.catalog=catalogResult;
-    input.vehicleLookup=lookupLocalVehicle(vehicles,{selectedId:input.input.context.selectedVehicleId,comment:input.input.comment,title:input.input.context.current.title,lines:input.labels.flatMap(label=>label.lines),catalog:catalogResult.sources.filter(source=>!sourceIsSoftware(source.title)&&!unrelatedListingSource(source.title))});
+    input.vehicleLookup=lookup();
     input.input.context.vehicles=prioritizeLocalVehicles(vehicles,input.vehicleLookup);
     const modelKnown=['selected','matched'].includes(input.vehicleLookup.state);
     const partKnown=sourcePartIdentity(catalogResult.sources)||sourcePartIdentity([{title:input.input.comment},{title:input.input.context.current.title}]);
     if(!modelKnown||!partKnown){
      input.webPurpose=modelKnown?'part_identity':'vehicle_fallback';
      input.web=await researchLocalWeb(context.user.id,candidates,env.BRAVE_SEARCH_API_KEY);
+     input.vehicleLookup=lookup();
+     input.input.context.vehicles=prioritizeLocalVehicles(vehicles,input.vehicleLookup);
     }
    }
    return reply(await rpc(env,{...base,p_action:'enqueue',p_job:id,p_payload:{input,hash:await hash(JSON.stringify(input))}}));

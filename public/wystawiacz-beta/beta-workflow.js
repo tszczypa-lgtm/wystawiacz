@@ -93,7 +93,14 @@
       ...(ocr.warnings||[]).slice(0,8),
       ...(product.betaNumberChoice?[`Wybrany numer: ${product.betaNumberChoice.number} | ${product.betaNumberChoice.method} | ${product.betaNumberChoice.reason}`]:[]),
     ].map(diagnosticText).join('\n'):'';
-    return {auction:product?`${state.products.indexOf(product)+1}. ${product.title||'Bez tytulu'}`:'Nie wybrano aukcji',photoRead,status:diagnosticText(product?.betaAIResult||el('betaStatus').textContent||'Brak analizy AI.'),detail:diagnosticText(product?.betaAIDetail||statusDetails.textContent),error:error?{...error,message:diagnosticText(error.message),code:diagnosticText(error.code),endpoint:diagnosticText(error.endpoint),requestId:diagnosticText(error.requestId)}:null,warnings:(product?.betaAIProposal?.warnings||[]).filter(value=>typeof value==='string').slice(0,20).map(diagnosticText)};
+    const research=product?.betaAIResearch;
+    const sourceRead=research?[
+      'Analiza: '+String(research.at||''),
+      'Lista samochodow: '+String(research.vehicleLookup?.state||'brak')+' / '+String(research.vehicleLookup?.application||''),
+      'Katalog: '+String(research.catalog||'brak')+'; WWW: '+String(research.web||'brak'),
+      ...(Array.isArray(research.sources)?research.sources:[]).slice(0,8).flatMap(source=>[String(source.id||'')+' | '+String(source.number||'')+' | '+String(source.title||''),String(source.excerpt||''),String(source.url||'')]),
+    ].filter(Boolean).map(diagnosticText).join('\n'):'';
+    return {auction:product?`${state.products.indexOf(product)+1}. ${product.title||'Bez tytulu'}`:'Nie wybrano aukcji',photoRead,sourceRead,status:diagnosticText(product?.betaAIResult||el('betaStatus').textContent||'Brak analizy AI.'),detail:diagnosticText(product?.betaAIDetail||statusDetails.textContent),error:error?{...error,message:diagnosticText(error.message),code:diagnosticText(error.code),endpoint:diagnosticText(error.endpoint),requestId:diagnosticText(error.requestId)}:null,warnings:(product?.betaAIProposal?.warnings||[]).filter(value=>typeof value==='string').slice(0,20).map(diagnosticText)};
   }
   function status(message, error = false) {
     statusDetails.textContent = message.length > 100 ? message : "";
@@ -761,6 +768,7 @@
     const inputsChanged=(product.betaComment||"")!==(job.baseline.betaComment||"") || (product.enteredPartNumber||"")!==(job.baseline.enteredPartNumber||"") || JSON.stringify(product.photoNames||[])!==JSON.stringify(job.baseline.photoNames||[]) || job.photos.some(photo=>state.localPhotosByName.get(photo.name)?.file!==photo.file);
     if(inputsChanged){product.betaAIResult="AI: dane zmienione - uruchom ponownie.";product.betaAIDetail="Zmieniono komentarz, numer lub zdjecia w trakcie analizy. Nie zastosowano nieaktualnego wyniku.";return;}
     product.betaAIProposal=data.proposal;product.betaAIProposalComment=product.betaComment;product.betaAIEvidence=data.proposal.evidence||[];product.betaAIModel=data.model||"";
+    if(job.localFull)product.betaAIResearch={at:new Date().toISOString(),vehicleLookup:data.vehicleLookup,catalog:data.catalog?.status,web:data.web?.status,sources:[...(data.catalog?.sources||[]),...(data.web?.sources||[])].slice(0,8).map(source=>({id:source.id,number:source.number,title:source.title,url:source.url,excerpt:source.excerpt||''}))};
     const editingHere=activeProductId===job.id&&document.activeElement?.matches("input,textarea,select,[contenteditable=true]");
     let applied=[],currentFormUpdated=false,ovokoCategoryWarning='';
     if(job.fill && !editingHere){

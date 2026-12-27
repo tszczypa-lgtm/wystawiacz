@@ -49,6 +49,37 @@ const fiat=localListingInput({payload:{comment:'Sprawdz sfotografowana czesc.',u
 assert.equal(localResearchNumbers('',[{number:'500L 95HP MT EU6 D LIGHT',kind:'unknown',legibility:'clear'},...fiat.labels])[0],'52143167','Prefer likely full manufacturer reference over the vehicle specification line');
 fiat.web={status:'ready',sources:[{id:'web-1',title:'Tuning file 52143167 MJD 9DF.X3',number:'52143167',url:'https://files.example/52143167'},{id:'web-2',title:'Sterownik silnika ECU 52143167 MJD 9DF.X3',number:'52143167',url:'https://parts.example/52143167'}]};
 const emptyModel={...proposal,title:null,partName:null,partNumber:null,description:null,evidence:[],warnings:['Numer wystepuje w pliku kalibracji.']};
+const mixed=localListingInput({payload:{comment:'Sprawdz sfotografowana czesc.',context:{}},labels:[{number:'9801916680',kind:'unknown',legibility:'clear'},{number:'0-1801095-5',kind:'unknown',legibility:'clear'}]});
+mixed.web={status:'ready',sources:[{id:'main',number:'9801916680',title:'Fan speed control unit Peugeot 3008 9801916680',url:'https://parts.example/main'},{id:'connector',number:'0-1801095-5',title:'Engine control unit connector 0-1801095-5',url:'https://parts.example/connector'}]};
+assert.equal(localListingResult(emptyModel,mixed).proposal.partName,'Sterownik wentylatora','A connector reference must not veto the main physical part identity');
+const snippet=localListingInput({payload:{comment:'Sprawdz sfotografowana czesc.',context:{}},labels:[{number:'J8A2-14D618-CC',kind:'unknown',legibility:'clear'}]});
+snippet.web={status:'ready',sources:[{id:'door',number:'J8A2-14D618-CC',title:'Door control module J8A2-14D618-CC',excerpt:'Range Rover Velar L560',url:'https://parts.example/door'}]};
+const snippetResult=localListingResult({...emptyModel,application:'Range Rover Velar L560'},snippet);
+assert.equal(snippetResult.proposal.application,'Range Rover Velar L560','A model literally supplied in a search excerpt is as valid as one supplied in its title');
+assert.equal(snippetResult.proposal.title,'Sterownik drzwi Range Rover Velar L560 J8A2-14D618-CC');
+const duplicated={...snippet,web:{status:'ready',sources:[{id:'pdc',number:'J8A2-14D618-CC',title:'Czujnik PDC Skoda Octavia I J8A2-14D618-CC',url:'https://parts.example/pdc'}]}};
+const cleanTitle=localListingResult({...emptyModel,partName:'Czujnik PDC Skoda Octavia I',application:'Skoda Octavia I',evidence:[{field:'partName',source:'catalog',detail:'pdc'}]},duplicated);
+assert.equal(cleanTitle.proposal.title,'Czujnik PDC Skoda Octavia I J8A2-14D618-CC','Do not duplicate the application already included by a small model in partName');
+assert.equal(listingPartNameForTest(),null);
+function listingPartNameForTest(){return load(path.join(root,'lib/local-listing-text.ts')).listingPartName('Screw Piaggio',['Screw Piaggio 672380'],'',true);}
+const decimal={...snippet,web:{status:'ready',sources:[{...snippet.web.sources[0],title:'Sterownik silnika Fiat 1.2 51994073',excerpt:''}]},labels:[{number:'51994073',kind:'unknown',legibility:'clear',lines:[]}]};
+decimal.web.sources[0].number='51994073';
+assert.equal(localListingResult(emptyModel,decimal).proposal.application,null,'Fiat 1.2 is an engine size, never the fictitious model Fiat 1');
+assert.equal(localResearchNumbers('22.02.19',[{number:'22.02.19',kind:'unknown',legibility:'clear'},{number:'C74781-102',kind:'unknown',legibility:'clear'}])[0],'C74781-102','Never research a production date as the OEM');
+assert.equal(localResearchNumbers('181024',[{number:'181024',kind:'unknown',legibility:'clear'},{number:'98249153DX',kind:'unknown',legibility:'clear'}])[0],'98249153DX','A complete manufacturer reference outranks an unexplained short marking');
+assert.equal(localResearchNumbers('116RAI-000029',[{number:'116RAI-000029',kind:'unknown',legibility:'clear'},{number:'1365823080',kind:'unknown',legibility:'clear'}])[0],'1365823080','Do not search a homologation approval as the part reference');
+const largeBody={payload:{comment:'Sterownik silnika.',context:{parameters:Array.from({length:40},(_,i)=>({id:String(i),name:'Parametr',type:'dictionary',dictionary:Array.from({length:300},(_,j)=>({id:String(j),value:'Wartosc '.repeat(15)}))})),current:{}}},labels:[]};
+assert.ok(JSON.stringify(largeBody).length>65536);
+assert.ok(new TextEncoder().encode(JSON.stringify(localListingInput(largeBody))).byteLength<=28000,'A category with large dictionaries must fit the bounded local task without rejecting the auction');
+const joined=localListingInput({payload:{comment:'Sprawdz sfotografowana czesc.',context:{}},labels:[{number:'BC.0114255.A 51933470',kind:'unknown',legibility:'clear',lines:['BC.0114255.A 51933470']},{number:'110 00 6063',kind:'unknown',legibility:'clear'}]});
+assert.ok(joined.labels.some(label=>label.number==='51933470'),'Extract a literal full reference printed alongside another field, without guessing or correcting digits');
+assert.equal(localResearchNumbers('',joined.labels)[0],'51933470');
+const {sourcePartName}=load(path.join(root,'lib/local-catalog.ts'));
+assert.equal(sourcePartName({title:'Control unit for tailgate C74781-102 Range Rover Velar L560'}),'Sterownik klapy bagażnika');
+assert.equal(sourcePartName({title:'Accelerator pedal Toyota Yaris 78110-K0030'}),'Pedał gazu');
+assert.equal(sourcePartName({title:'INTERIOR LIGHTING UNIT 9828517980'}),'Moduł oświetlenia wnętrza');
+const vag=localListingInput({payload:{comment:'Sprawdz czesc.',context:{}},labels:[{number:'5Q0 959 593 F',kind:'unknown',legibility:'clear'},{number:'5Q0 959 593 F 001',kind:'unknown',legibility:'clear'}]});
+assert.equal(localResearchNumbers('',vag.labels)[0],'5Q0 959 593 F','A full structured reference is not a fragment merely because OCR also returned it with a trailing field');
 const fiatResult=localListingResult(emptyModel,fiat);
 assert.equal(fiatResult.proposal.title,'Sterownik silnika 52143167');assert.match(fiatResult.proposal.description,/52143167/);assert.equal(fiatResult.incomplete,false);
 const fiatCar={...fiat,web:{status:'ready',sources:[{...fiat.web.sources[1],title:'Sterownik silnika Fiat 500L 52143167 MJD 9DF.X3'}]}};
@@ -128,7 +159,7 @@ assert.equal(localListingResult(webProposal,webInput).proposal.title,proposal.ti
 assert.deepEqual(localListingResult(webProposal,webInput).sources,[webSource.url]);
 const recovered=localListingResult({...webProposal,partNumber:null},webInput);
 assert.equal(recovered.proposal.partNumber,'169102698R','A unique exact internet/OCR match may recover an omitted number, not invent it');
-const ambiguous=localListingResult({...proposal,partNumber:null},{...input,catalog:{status:'ready',sources:[{id:'one',number:'169102698R',title:'part',url:'https://parts.example/one'},{id:'two',number:'other',title:'part',url:'https://parts.example/two'}]},labels:[...input.labels,{number:'other',kind:'unknown',legibility:'clear',lines:['other']}]});
+const ambiguous=localListingResult({...proposal,partNumber:null},{...input,catalog:{status:'ready',sources:[{id:'one',number:'169102698R',title:'part',url:'https://parts.example/one'},{id:'two',number:'OTHER123',title:'part',url:'https://parts.example/two'}]},labels:[...input.labels,{number:'OTHER123',kind:'unknown',legibility:'clear',lines:['OTHER123']}]});
 assert.equal(ambiguous.proposal.partNumber,null);
 assert.equal(result.proposal.partNumber,'169102698R');assert.deepEqual(result.proposal.additionalNumbers,['0261 S16 707']);assert.match(result.proposal.description,/0261 S16 707/);assert.equal(result.proposal.pricePLN,'200');assert.equal(result.catalogVerified,false);assert.equal(result.proposal.parameters.length,1);
 assert.equal(JSON.stringify(input).includes('never-forward'),false);assert.equal(JSON.stringify(input).includes('WVWZZZ1KZAW000001'),false);
@@ -146,7 +177,7 @@ await assert.rejects(()=>draftRemote({server:'https://app.test',token:'secret'},
 const owner='00000000-0000-4000-8000-000000000001',device='00000000-0000-4000-8000-000000000002',job='00000000-0000-4000-8000-000000000003',lease='00000000-0000-4000-8000-000000000004';
 const env={LOCAL_PHOTO_AI_ENABLED:'true',SUPABASE_SERVICE_ROLE_KEY:'server-secret'};const token=`lpa_${device}.${'a'.repeat(64)}`,original=fetch;let args,actionResponse={},webFetches=0,rpcCalls=0;
 const req=(route,method='GET',body,worker=false,origin='https://app.test')=>new Request('https://app.test/api/local-photo-ai/draft/'+route,{method,headers:{Authorization:'Bearer '+(worker?token:'user'),'Content-Type':'application/json',...(!worker&&origin?{Origin:origin}:{})},...(body?{body:JSON.stringify(body)}:{})});
-globalThis.fetch=async(url,options={})=>{url=new URL(url);if(url.origin==='https://api.search.brave.com'){webFetches++;assert.equal(url.searchParams.get('q'),'"98221SG230"');return Response.json({web:{results:[{title:'Sterownik poduszek 98221SG230',url:'https://parts.example/subaru'}]}});}assert.equal(url.origin,'https://wgshalvkjfefavnbccil.supabase.co','Never calls OpenAI or portals');if(url.pathname==='/auth/v1/user')return Response.json({id:owner,email_confirmed_at:'today'});if(url.pathname.includes('customer_accounts'))return Response.json([{owner_id:owner,suspended:false,access_mode:'free',company:{}}]);if(url.pathname.includes('account_admins'))return Response.json([]);assert.equal(url.pathname,'/rest/v1/rpc/local_draft_queue');rpcCalls++;args=JSON.parse(options.body);return Response.json(typeof actionResponse==='function'?actionResponse(args):actionResponse);};
+globalThis.fetch=async(url,options={})=>{url=new URL(url);if(url.origin==='https://api.search.brave.com'){webFetches++;assert.equal(url.searchParams.get('q'),'"98221SG230"');return Response.json({web:{results:[{title:'Sterownik poduszek 98221SG230',url:'https://parts.example/subaru'}]}});}assert.equal(url.origin,'https://wgshalvkjfefavnbccil.supabase.co','Never calls OpenAI or portals');if(url.pathname==='/auth/v1/user')return Response.json({id:owner,email_confirmed_at:'today'});if(url.pathname.includes('customer_accounts'))return Response.json([{owner_id:owner,suspended:false,access_mode:'free',company:{}}]);if(url.pathname.includes('account_admins'))return Response.json([]);if(/\/workspace_(?:vehicles|sessions)$/.test(url.pathname)){assert.equal(url.searchParams.get('owner_id'),'eq.'+owner);return Response.json(url.pathname.endsWith('workspace_vehicles')?[{id:'library-lancia',payload:{manufacturer:'Lancia',short:'Ypsilon 1.2',full:'PRIVATE VIN MUST NOT REACH MODEL'}}]:[]);}assert.equal(url.pathname,'/rest/v1/rpc/local_draft_queue');rpcCalls++;args=JSON.parse(options.body);return Response.json(typeof actionResponse==='function'?actionResponse(args):actionResponse);};
 try{
  assert.equal((await handleLocalDraftAI(req('status'),{})).status,503);
  assert.equal((await handleLocalDraftAI(req('configure','POST',{enabled:true},false,'https://evil.test'),env)).status,403);
@@ -165,6 +196,9 @@ try{
  actionResponse=args=>args.p_action==='status'?{enabled:true,online:true}:{saved:true};
  const enqueue=await handleLocalDraftAI(req('job?id='+job,'POST',{payload:{comment:'Sprawdz czesc.',useWeb:true,context:{}},labels:[{number:'52121648',kind:'oem',legibility:'clear'}]}),env);
  assert.equal(enqueue.status,200);assert.equal(catalogBridge.length,1);assert.equal(args.p_action,'enqueue');assert.equal(args.p_payload.input.catalog.sources[0].title,'Sterownik silnika Lancia Ypsilon 52121648');assert.equal(args.p_payload.input.catalog.status,'ready');
+ assert.equal(args.p_payload.input.vehicleLookup.state,'matched','An empty session must still use the account helper library');assert.equal(args.p_payload.input.vehicleLookup.ids[0],'library-lancia');assert.equal(JSON.stringify(args).includes('PRIVATE VIN'),false);
+ const largeResponse=await handleLocalDraftAI(req('job?id='+job,'POST',largeBody),env);
+ assert.equal(largeResponse.status,200,'Large category dictionaries must pass the request reader, then be reduced before enqueue');
  const localCars=[...Array.from({length:20},(_,i)=>({id:'ford-'+i,manufacturer:'Ford',short:'Transit '+i,full:'Ford Transit'})),{id:'my-lancia',manufacturer:'Lancia',short:'Ypsilon 1.2',full:'Lancia Ypsilon VIN ZLA31200000000001'}];
  const engineBody=(comment,vehicles=localCars,selectedVehicleId='',number='52121648')=>({payload:{comment,useWeb:true,context:{vehicles,selectedVehicleId}},labels:[{number,kind:'oem',legibility:'clear',lines:[number]}]});
  const webEnv={...env,BRAVE_SEARCH_API_KEY:'mock-search-key'},beforeMatchWeb=webFetches;
