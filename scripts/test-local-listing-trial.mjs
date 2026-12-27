@@ -65,9 +65,35 @@ const donorInput=localListingInput({payload:{comment:'Sterownik silnika.',contex
 const donorResult=localListingResult({...emptyModel,partName:'Sterownik silnika',partNumber:'52143167'},donorInput);
 assert.equal(donorResult.proposal.application,'Volkswagen Golf');assert.match(donorResult.proposal.description,/Samochód dawca: Volkswagen Golf/);assert.doesNotMatch(donorResult.proposal.description,/Zastosowanie/,'Donor identity is not a universal compatibility claim');
 const english=localListingResult({...emptyModel,title:'Engine control unit Fiat 500L 52143167',partName:'Engine control unit Magneti Marelli',description:'This unit is compatible with cars worldwide.',application:'Fiat 500L',evidence:['title','partName','description'].map(field=>({field,source:'catalog',detail:'web-2'}))},fiatCar);
-assert.equal(english.proposal.title,'Sterownik silnika Magneti Marelli Fiat 500L 52143167');assert.match(english.proposal.description,/Sterownik silnika Magneti Marelli/);assert.doesNotMatch(english.proposal.description,/worldwide|This unit|wedlug zrodla|wg zrodla|odczytane/);
+assert.equal(english.proposal.title,'Sterownik silnika Fiat 500L 52143167');assert.match(english.proposal.description,/Sterownik silnika/);assert.doesNotMatch(english.proposal.description,/Magneti Marelli|worldwide|This unit|wedlug zrodla|wg zrodla|odczytane/,'Manufacturer cannot be copied from an unsupported model assertion');
 const concise=localListingResult({...emptyModel,partName:'Sterownik silnika',description:'Sterownik silnika. '.repeat(200),evidence:[{field:'partName',source:'catalog',detail:'web-2'},{field:'description',source:'catalog',detail:'web-2'}]},fiatCar);
 assert.ok(concise.proposal.description.length<600,'Do not pass an article-length generated listing');
+const translatedParts=[
+ ['JPLA-19E110-BB','Opcja USB w konsoli sterującej','Gniazdo port USB Jaguar XE JPLA-19E110-BB','Gniazdo USB'],
+ ['5Q0959407G','Motor okna','Window regulator motor 5Q0959407G','Silnik podnośnika szyby'],
+ ['52128723','Sensor czujnika miejscowego przeszkod','Jeep Renegade blind spot sensor 52128723','Czujnik martwego pola'],
+ ['HK83-14D619-BB','Moduł sterujący drzwiami prawym tylnym','Door control module HK83-14D619-BB','Sterownik drzwi'],
+ ['88035FJ120','KEYLESS CONTROL UNIT','Keyless control unit Subaru XV 88035FJ120','Sterownik systemu bezkluczykowego'],
+ ['30919AE440','Skrzynia biegów CVT','Transmission control unit CVT Subaru 30919AE440','Sterownik skrzyni biegów'],
+ ['132700-0030','Glow plug','Glow plug control module Subaru 132700-0030','Sterownik świec żarowych'],
+];
+for(const [number,badName,title,expected]of translatedParts){
+ const fixture=localListingInput({payload:{comment:'Sprawdz sfotografowana czesc.',context:{}},labels:[{number,kind:'oem',legibility:'clear'}]});
+ fixture.web={status:'ready',sources:[{id:'web-1',url:'https://parts.example/item',number,title}]};
+ const actual=localListingResult({...emptyModel,partName:badName,partNumber:number,title:badName+' '+number,description:'Wzorzec z oferty: 100,00 € TTC. Wszystkie dane potwierdzone w web-1. Dostępny w wersji 1.5 HDI z 2017 r. Zgodny z wszystkimi autami.',evidence:['partName','title','description','partNumber'].map(field=>({field,source:'catalog',detail:'web-1'}))},fixture);
+ assert.equal(actual.proposal.partName,expected);assert.match(actual.proposal.title,new RegExp(expected));
+ assert.ok(actual.proposal.description.includes(number));assert.doesNotMatch(actual.proposal.description,/100,00|TTC|web-1|HDI|2017|wszystkimi|Wzorzec/);
+}
+const office=localListingInput({payload:{comment:'Sprawdz sfotografowana czesc.',context:{}},labels:[{number:'55281054',kind:'oem',legibility:'clear'}]});
+office.web={status:'ready',sources:[{id:'web-1',url:'https://office.example/item',number:'55281054',title:'Zszywacz Leitz NeXXt WOW Mini 55281054'}]};
+const stapler=localListingResult({...emptyModel,partName:'Zszywacz Leitz NeXXt WOW Mini',title:'Zszywacz Leitz 55281054',description:'Zszywacz.',evidence:['partName','title','description'].map(field=>({field,source:'catalog',detail:'web-1'}))},office);
+assert.equal(stapler.proposal.partName,null);assert.equal(stapler.proposal.title,null);assert.equal(stapler.proposal.description,null);assert.equal(JSON.parse(localListingSpec(office).input).web.sources.length,0,'Do not feed non-automotive code collisions to the text model');
+const {listingReference}=load(path.join(root,'lib/local-listing-text.ts'));
+const {listingPartName}=load(path.join(root,'lib/local-listing-text.ts'));
+assert.equal(listingPartName('NSO 6004K',['NSO 6004K 0439308'],''),null,'A code is not a part name');
+assert.equal(listingPartName('07S VW AG',['07S VW AG'],''),null,'A marking plus brand is not a part name');
+for(const number of ['20220716','02.12.15','12Volt','00','10R-03 7831','FP6 12V','BOSCH 085 Made in Germany 3158 2197 785'])assert.equal(listingReference(number),false,number);
+for(const number of ['0 263 014 166','169102698R','A2C15940004','150800-3650'])assert.equal(listingReference(number),true,number);
 const styledInput=localListingInput({payload:{comment:'Sterownik.',context:{categoryId:'123',memory:{permanent:'Krótkie opisy po polsku.',currentOrdinal:3,styleExamples:[{id:'100',categoryId:'123',title:'Wzorzec tytułu',description:'**{{TYTUL}}**\n\nKrótki opis.'},{id:'101',categoryId:'123',title:'Wzorzec drugi',description:'Oznaczenia: ...'}],sessionExamples:[{ordinal:2,categoryId:'123',title:'Zapisana aukcja',description:'**{{CZESC}}**\n\nKrótka treść ze znakami polskimi.'}]}}},labels:[]});
 assert.equal(styledInput.input.context.memory.styleExamples.length,2);assert.equal(styledInput.input.context.memory.sessionExamples.length,1);assert.match(styledInput.input.context.memory.sessionExamples[0].description,/Krótka treść/);assert.match(localListingSpec(styledInput).instructions,/MUSZA byc po polsku/);assert.match(localListingSpec(styledInput).instructions,/Tylko do stylu|TYLKO do stylu/);
 const fileCar=localListingResult({...emptyModel,application:'Fiat 500L'},{...fiat,web:{status:'ready',sources:[{...fiat.web.sources[0],title:'Tuning file Fiat 500L 52143167'}]}});

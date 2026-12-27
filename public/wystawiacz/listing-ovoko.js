@@ -227,7 +227,7 @@ window.ListingOvoko = (() => {
     input.placeholder=data.categorySource==='auto'&&data.categoryId?`Auto: ${data.categoryName}`:'Auto - wpisz, aby zmienic';
     input.title=data.categoryName;refreshWheels();
   }
-  async function lookupCategory(title,signal){
+  async function lookupCategory(title,signal,product){
     const controller=new AbortController();let timer,abort;
     // Race the whole request (including token lookup and body read), not only fetch.
     const stopped=new Promise((_,reject)=>{abort=()=>{controller.abort();reject(new DOMException('Anulowano','AbortError'));};signal?.addEventListener('abort',abort,{once:true});timer=setTimeout(()=>{controller.abort();reject(Error('Przekroczono czas odczytu kategorii.'));},12000);});
@@ -237,6 +237,7 @@ window.ListingOvoko = (() => {
       if(!result.category)return null;
       const row=result.category;
       if(typeof row.id!=='string'||!/^[1-9]\d{0,11}$/.test(row.id)||typeof row.name!=='string'||!row.name.trim()||row.name.length>1000)throw Error('Nieprawidlowa kategoria serwera.');
+      if(product?.betaAIModel==='Moj komputer AI'&&window.LocalListingCategories&&!window.LocalListingCategories.compatibleOvoko(product.betaAIProposal?.partName,row.name))return null;
       return {id:row.id,name:row.name};
     }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
   }
@@ -254,7 +255,7 @@ window.ListingOvoko = (() => {
     const binding=categoryBinding,run=categoryRun,job={};categoryJobs.set(product,job);
     const current=()=>available&&!expected.signal?.aborted&&categoryJobs.get(product)===job&&categoryPresent(product)&&!categoryProtected(product)&&product.title===title&&categoryKey(product.ovokoListing)===before&&(!wasActive||categoryActive(product)&&binding===categoryBinding&&run===categoryRun);
     try{
-      const category=await lookupCategory(title.trim(),expected.signal);
+      const category=await lookupCategory(title.trim(),expected.signal,product);
       if(!current())return {applied:false,reason:expected.signal?.aborted?'aborted':categoryFields(product.ovokoListing).categorySource==='manual'?'manual':'stale'};
       if(!category)return {applied:false,reason:'no-match'};
       const fields={categoryId:category.id,categoryName:category.name,categorySource:'auto',categoryTitle:title.trim()};storeCategory(product,fields);
@@ -278,7 +279,7 @@ window.ListingOvoko = (() => {
     categoryTimer=setTimeout(async()=>{
       if(!current())return;
       try{
-        const category=await lookupCategory(title);if(!current())return;
+        const category=await lookupCategory(title,undefined,product);if(!current())return;
         if(!category){$("listingOvokoCategorySearch").placeholder='Nie dopasowano - wpisz kategorie';categoryTitle='';return;}
         categoryState={categoryId:category.id,categoryName:category.name,categorySource:'auto',categoryTitle:title};storeCategory(product,categoryState);paintCategory();
         document.dispatchEvent(new Event('wystawiacz-session-change'));

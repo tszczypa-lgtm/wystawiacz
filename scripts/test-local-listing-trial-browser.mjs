@@ -4,15 +4,25 @@ import {createServer} from 'node:http';
 import {pathToFileURL} from 'node:url';
 const root=new URL('../public/',import.meta.url),calls=[],errors=[];
 let textOnline=true,textEnabled=true,parallelism=1,parallelBusy=false;
+let categoryMode='',categoryJobs=0;
 let result={catalogVerified:false,provider:'local-trial',proposal:{title:'Sterownik silnika 169102698R',partName:'Sterownik silnika',partNumber:'169102698R',description:'Dodatkowe oznaczenie Bosch: 0261 S16 707',additionalNumbers:['0261 S16 707'],pricePLN:null,conditionNotes:null,side:null,location:null,vehicleId:null,categoryId:null,parameters:[],evidence:[],warnings:['PROBA bez katalogu'],questions:[]}};
 const server=createServer(async(req,res)=>{
  const path=new URL(req.url,'http://fixture').pathname;let body='';for await(const chunk of req)body+=chunk;
  if(path.startsWith('/api/')){
-  calls.push({path,method:req.method,body:body?JSON.parse(body):null});res.setHeader('Content-Type','application/json');
+  calls.push({path,query:new URL(req.url,'http://fixture').search,method:req.method,body:body?JSON.parse(body):null});res.setHeader('Content-Type','application/json');
   if(path==='/api/local-photo-ai/draft/status')return res.end(JSON.stringify({enabled:textEnabled,online:textOnline}));
   if(path==='/api/local-photo-ai/draft/configure'){textEnabled=JSON.parse(body).enabled;return res.end('{}');}
   if(path==='/api/local-photo-ai/parallelism'){if(parallelBusy){res.statusCode=409;return res.end(JSON.stringify({message:'Trwa zadanie OCR.'}));}parallelism=JSON.parse(body).parallelism;return res.end('{}');}
-  if(path==='/api/local-photo-ai/draft/job')return res.end(JSON.stringify(req.method==='GET'?{state:'done',result}:{}));
+  if(path==='/api/local-photo-ai/draft/job'){
+   if(categoryMode&&req.method==='POST'&&++categoryJobs===2&&categoryMode==='refine-fail'){res.statusCode=503;return res.end(JSON.stringify({message:'Tekstowy model chwilowo niedostepny'}));}
+   return res.end(JSON.stringify(req.method==='GET'?{state:'done',result}:{}));
+  }
+  if(categoryMode&&path==='/api/allegro/matching-categories'){
+   const name=new URL(req.url,'http://fixture').searchParams.get('name');
+   return res.end(JSON.stringify({matchingCategories:name===result.proposal.partName?[]:[{id:'123',name:'Sterowniki'}]}));
+  }
+  if(categoryMode&&path==='/api/allegro/category-path')return res.end(JSON.stringify({categories:[{id:'3',name:'Motoryzacja'},{id:'4',name:'Części samochodowe'},{id:'123',name:'Sterowniki'}]}));
+  if(categoryMode==='params-fail'&&path==='/api/allegro/category-parameters/123'){res.statusCode=503;return res.end(JSON.stringify({message:'Parametry chwilowo niedostepne'}));}
   if(path==='/api/local-photo-ai/status')return res.end(JSON.stringify({parallel:{ready:true,parallelism}}));
   if(path==='/api/allegro/seller-identity')return res.end(JSON.stringify({sellerId:'321'}));
   if(path==='/api/allegro/style-examples')return res.end(JSON.stringify({categoryId:'123',offers:[{id:'100300',category:{id:'123'},name:'STEROWNIK - WZORZEC SPRZEDAWCY',description:{sections:[{items:[{type:'TEXT',content:'<p><b>Krótki opis sprzedawcy</b></p><p>Oznaczenia poniżej.</p>'}]}]}}]}));
@@ -94,8 +104,24 @@ try{
  assert.equal(styledPost.body.payload.context.memory.styleExamples[0].id,'100300','Local AI must load the same seller-owned category examples as OpenAI');
  assert.match(styledPost.body.payload.context.memory.styleExamples[0].description,/Krótki opis sprzedawcy/);
  assert.equal(calls.some(call=>/\/(suggest|ocr|select-number|transcribe)$/.test(call.path)),false,'Loading owned examples does not call OpenAI');
+ for(const mode of ['params-fail','refine-fail']){
+  categoryMode=mode;categoryJobs=0;
+  const partName=mode==='params-fail'?'Sterownik poduszek':'Sterownik drzwi';
+  result={...result,incomplete:false,proposal:{...result.proposal,partName,title:partName+' 98221SG230',partNumber:'98221SG230',description:partName+' 98221SG230\n\nDodatkowe oznaczenia: 150800-3650',warnings:[]}};
+  await page.evaluate(()=>{
+   const old=state.products[0];state.products=[{...getFormProduct('category-retry'),id:'category-retry',title:'Czesc 1',enteredPartNumber:'',categoryId:'',category:'',categorySelection:{mode:'auto'},price:'900',descriptionText:'{{TYTUL}}\n\nCzesc uzywana. Stan do sprawdzenia.\n\n{{AUTO}}',betaComment:'Sprawdz czesc.',photoNames:old.photoNames,betaLabelOCR:old.betaLabelOCR}];
+   editProduct('category-retry');state.categoryId='';categoryInput.replaceChildren(new Option('Wybierz',''));categoryInput.value='';
+  });
+  await page.locator('#betaSuggest').click();
+  await page.waitForFunction(()=>document.getElementById('betaCancelAI').disabled&&state.products[0].categoryId==='123');
+  const stored=await page.evaluate(()=>({categoryId:state.products[0].categoryId,warnings:state.products[0].betaAIProposal.warnings,description:state.products[0].descriptionText}));
+  assert.equal(stored.categoryId,'123','Keep matched category when parameter read or subsequent inference fails');
+  assert.ok(stored.warnings.some(w=>mode==='params-fail'?/Parametry chwilowo niedostepne/.test(w):/Tekstowy model chwilowo niedostepny/.test(w)),JSON.stringify(stored));
+  assert.equal(stored.description.split(partName).length-1,0,'Use the automatic title block, do not repeat its part name in the body: '+JSON.stringify(stored));
+ }
+ categoryMode='';
  textOnline=false;
- await page.evaluate(()=>{state.products[0].enteredPartNumber='';state.products[0].title='Czesc 1';editProduct('normal-1');});
+ await page.evaluate(()=>{state.products[0].enteredPartNumber='';state.products[0].title='Czesc 1';editProduct(state.products[0].id);});
  const beforeOffline=calls.filter(call=>call.path.endsWith('/draft/job')&&call.method==='POST').length;
  await page.locator('#betaSuggest').click();
  await page.waitForFunction(()=>/wstrzymano/.test(state.products[0].betaAIResult));

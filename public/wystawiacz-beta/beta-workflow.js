@@ -566,7 +566,7 @@
       if(imagesAllowed)window.BetaStorage.setItem(photoConsentKey(selectedPhotoProvider),"true");
     }
     const memoryContext=copy(memory.context());
-    memoryContext.sessionExamples=window.BetaMemory.sessionExamples(state.products,product.id,{rules:[memoryContext.permanent,memoryContext.today,product.betaComment||""].join("\n"),categoryId:baseline.categoryId});
+    memoryContext.sessionExamples=window.BetaMemory.sessionExamples(state.products,product.id,{rules:[memoryContext.permanent,memoryContext.today,product.betaComment||""].join("\n"),categoryId:baseline.categoryId,trustedOnly:localFull});
     memoryContext.currentOrdinal=state.products.indexOf(product)+1;
     const parameters=activeProductId===product.id?copy(state.requiredParameters):[];
     const categories=activeProductId===product.id?[...categoryInput.options].filter(option=>/^\d+$/.test(option.value)).slice(0,100).map(option=>({id:option.value,name:option.textContent})):baseline.categoryId?[{id:baseline.categoryId,name:baseline.category||"Kategoria"}]:[];
@@ -727,19 +727,30 @@
     const manualCategory=job.baseline.categorySelection?.mode==="manual";
     if(phrase && job.connected && (!job.baseline.categoryId || !manualCategory)){
       try{
-        const matching=await apiRequest(`/api/matching-categories?name=${encodeURIComponent(phrase)}`,{signal:controller.signal});
+        const matching=job.localFull?await window.LocalListingCategories.find(data.proposal,apiRequest,controller.signal).then(result=>({matchingCategories:result.categories})):
+          await apiRequest(`/api/matching-categories?name=${encodeURIComponent(phrase)}`,{signal:controller.signal});
         const categories=(matching.matchingCategories||[]).filter(category=>/^\d+$/.test(category.id));
         if(categories.length){
-          const category=categories[0],definitions=await apiRequest(`/api/category-parameters/${encodeURIComponent(category.id)}`,{signal:controller.signal});
+          const category=categories[0];
+          let definitions;
+          try{definitions=await apiRequest(`/api/category-parameters/${encodeURIComponent(category.id)}`,{signal:controller.signal});}
+          catch(error){
+            if(!job.localFull||error.name==='AbortError')throw error;
+            definitions={parameters:[]};data.proposal.warnings=[...(data.proposal.warnings||[]),'Kategoria znaleziona, ale nie odczytano parametrow: '+String(error.message).slice(0,250)];
+          }
           job.categories=categories;job.parameters=definitions.parameters||[];
           const changed=payload.context.categoryId!==category.id;
           payload.context.categoryId=category.id;payload.context.categories=categories;
           payload.context.parameters=job.parameters.slice(0,80).map(p=>({id:p.id,name:p.name,type:p.type,multiple:p.restrictions?.multipleChoices===true,dictionary:p.dictionary?.slice(0,300)}));
           payload.context.fixedRules.lockedParameterIds=job.parameters.filter(p=>isCatalogNumberParameter(normalizeText(p.name))).map(p=>p.id);
-          if(changed){payload.context.memory.styleExamples=await memory.loadStyle(false,controller.signal,category.id);data=mergeAnalysis(data,await analyze(payload));}
+          if(changed){
+            payload.context.memory.styleExamples=await memory.loadStyle(false,controller.signal,category.id);
+            try{data=mergeAnalysis(data,await analyze(payload));}
+            catch(error){if(!job.localFull||error.name==='AbortError'||error.stopQueue)throw error;data.proposal.warnings=[...(data.proposal.warnings||[]),'Nie ponowiono opisu po dopasowaniu kategorii. Zachowano pierwsza analize i znaleziona kategorie: '+String(error.message).slice(0,250)];}
+          }
           data.proposal.categoryId=category.id;
         }else{data.proposal.categoryId=null;data.proposal.warnings=[...(data.proposal.warnings||[]),"Nie potwierdzono kategorii. Wybierz ja recznie."];}
-      }catch(error){if(error.name==="AbortError")throw error;data.proposal.warnings=[...(data.proposal.warnings||[]),"Nie odczytano kategorii lub parametrow. Sprawdz kategorie recznie."];}
+      }catch(error){if(error.name==="AbortError"||error.stopQueue)throw error;data.proposal.warnings=[...(data.proposal.warnings||[]),"Nie odczytano kategorii lub parametrow. "+String(error.message).slice(0,250)];}
     }
     if(label.warning)data.proposal.warnings=[...(data.proposal.warnings||[]),label.warning];
     if(job.ocrNumber)data.proposal.partNumber=job.ocrNumber;
@@ -754,7 +765,12 @@
     let applied=[],currentFormUpdated=false,ovokoCategoryWarning='';
     if(job.fill && !editingHere){
       const categories=job.categories.map(category=>({...category,parameters:category.id===payload.context.categoryId?job.parameters:[]}));
-      const result=window.BackgroundAI.safeApply(product,job.baseline,data.proposal,{categories,vehicles:job.vehicles,parameterCategoryId:payload.context.categoryId,parameters:job.parameters,isCatalogNumberParameter,buildDescription:window.BetaMemory.descriptionLayout,replaceAutomaticNumber:job.localFull&&job.replaceAutomaticNumber});
+      const buildDescription=job.localFull?(body,vehicle)=>{
+        const heading=[data.proposal.partName,data.proposal.partNumber].filter(Boolean).join(' ');
+        const first=body.split('\n')[0],bold=first==='**'+heading+'**';
+        return window.BetaMemory.descriptionLayout(heading&&(first===heading||bold)?body.replace(/^[^\n]+(?:\n\n|$)/,(bold?'**{{TYTUL}}**':'{{TYTUL}}')+'\n\n'):body,vehicle);
+      }:window.BetaMemory.descriptionLayout;
+      const result=window.BackgroundAI.safeApply(product,job.baseline,data.proposal,{categories,vehicles:job.vehicles,parameterCategoryId:payload.context.categoryId,parameters:job.parameters,isCatalogNumberParameter,buildDescription,replaceAutomaticNumber:job.localFull&&job.replaceAutomaticNumber});
       applied=result.appliedKeys;
       if(applied.includes("categoryId"))product.categorySelection={mode:"auto",query:phrase};
       if(applied.includes("title") && !data.proposal.title){const vehicle=job.vehicles.find(item=>item.id===product.selectedVehicleId);if(vehicle?.short)product.title=[product.title,vehicle.short].join(" ");}

@@ -38,6 +38,12 @@ try{
  let data=await p.evaluate(()=>({listing:product.ovokoListing,captured:ListingOvoko.capture(null)}));
  assert.equal(data.listing.categorySource,'auto');assert.equal(data.listing.categoryTitle,'Sterownik silnika');assert.equal(data.captured.categoryId,'987');assert.equal(data.captured.categorySource,'auto');
  assert.equal(data.captured.price,'100','Category writes preserve prices');
+ await p.addScriptTag({content:await readFile(new URL('../public/wystawiacz-beta/local-listing-categories.js',import.meta.url),'utf8')});
+ await p.evaluate(()=>{setup();product.betaAIModel='Moj komputer AI';product.betaAIProposal={partName:'Sterownik systemu bezkluczykowego'};plans.push({category:{id:'1836',name:'Sterownik / Nastawnik turbiny'}});});
+ result=await p.evaluate(()=>ListingOvoko.suggestCategory(product,{expectedTitle:product.title}));
+ assert.equal(result.reason,'no-match','Local keyless is not a turbo actuator just because both are controllers');
+ assert.equal(await p.evaluate(()=>Boolean(product.ovokoListing.categoryId)),false);
+ await p.evaluate(()=>setup());
  await p.evaluate(()=>{const saved=structuredClone(product);ListingOvoko.restore(saved);window.restored=ListingOvoko.capture(null);});
  assert.equal(await p.evaluate(()=>restored.categorySource),'auto','Roundtrip must not convert automatic categories to manual');
  await p.evaluate(()=>{setup();activeProductId='b';document.getElementById('titleInput').value=other.title;ListingOvoko.restore(other);});

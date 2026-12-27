@@ -1,9 +1,10 @@
 export type CatalogSource={id:string;url:string;number:string;title:string;provider?:'allegro'|'web';excerpt?:string};
+export const unrelatedListingSource=(title:string)=>/\b(?:zszywacz|stapler|leitz|drukarka|printer cartridge|toner|kosmetyk|perfumy|perfume|sukienka|buty sportowe|lego|playmobil)\b/i.test(title);
 export function sourceIsSoftware(title:string){
  return /\b(?:tuning files?|files? tuning|calibration files?|firmware files?|ecu files?|file service|ori files?|original files?|download|dumps?)\b|\bplik(?:i|ow)? (?:kalibrac|tuning|oprogramowan)/i.test(title);
 }
 export function sourcePartName(source:Pick<CatalogSource,'title'>){
- if(sourceIsSoftware(source.title))return null;
+ if(sourceIsSoftware(source.title)||unrelatedListingSource(source.title))return null;
  const name=source.title.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
  const types:[RegExp,string][]=[
   [/sterownik (?:silnika|silnikowy)|komputer (?:silnika|silnikowy)|engine (?:control (?:unit|module)|computer)|motorsteuergerat|centralina (?:motore|iniezione)/,'Sterownik silnika'],
@@ -11,9 +12,25 @@ export function sourcePartName(source:Pick<CatalogSource,'title'>){
   [/sterownik abs|abs control (?:unit|module)/,'Sterownik ABS'],
   [/sterownik (?:skrzyni|automatycznej skrzyni)|transmission control (?:unit|module)/,'Sterownik skrzyni biegów'],
   [/panel (?:klimatyzacji|nawiewu)|climate control panel|heater control panel/,'Panel klimatyzacji'],
+  [/sterownik (?:drzwi|drzwiami)|modul (?:sterowania |sterujacy )?drzwi|door control (?:unit|module)|door (?:ecu|module)|tursteuergerat|centralina (?:porta|portiera)/,'Sterownik drzwi'],
+  [/sterownik (?:parkowania|pdc)|modul (?:sterowania |sterujacy )?parkowani|parking (?:assist |aid |sensor )?(?:control |ecu|module)|parktronic|parkeerhulp/,'Sterownik parkowania'],
+  [/blind spot|martwego pola|totwinkel/,'Czujnik martwego pola'],
+  [/keyless (?:control|entry)|systemu bezklucz|sterownik klucza bezklucz/,'Sterownik systemu bezkluczykowego'],
+  [/silnik (?:podnosnika |podnoszenia |regulacji )?szyb|window (?:regulator )?motor|fensterhebermotor|motor (?:okna|regulacji szyby)/,'Silnik podnośnika szyby'],
+  [/gniazdo (?:port )?usb|usb (?:port|socket|hub|interface)/,'Gniazdo USB'],
+  [/gniazdo aux|aux terminal/,'Gniazdo AUX'],
+  [/przelacznik (?:regulacji )?fotel|seat (?:adjustment |control )?switch/,'Przełącznik regulacji fotela'],
+  [/sterownik (?:swiec|podgrzewania swiec)|glow plug (?:control|relay)|glow control/,'Sterownik świec żarowych'],
+  [/zestaw wskaznikow|licznik (?:zegary|cyfrowy)|instrument cluster|speedometer/,'Licznik zegary'],
+  [/ekran (?:nawigacji|multimedialny)|wyswietlacz (?:nawigacji|multimedialny)|navigation (?:screen|display)|pantalla.*(?:gps|navi)/,'Ekran nawigacji'],
+  [/sterownik (?:multimediow|multimediowy)|multimedia control|infotainment control/,'Sterownik multimediów'],
+  [/sterownik (?:pompy paliwa|pompowania paliwa)|fuel pump control/,'Sterownik pompy paliwa'],
+  [/wzmacniacz (?:audio|dzwieku)|audio amplifier|amplifikator/,'Wzmacniacz audio'],
+  [/sterownik (?:wentylatora|ventilatora)|fan control (?:unit|module)/,'Sterownik wentylatora'],
+  [/joystick|sterownik ekranu|display control (?:unit|module)|mmi control/,'Sterownik multimediów'],
  ];
- const matches=types.filter(([pattern])=>pattern.test(name));
- return matches.length===1?matches[0][1]:null;
+ const matches=[...new Set(types.filter(([pattern])=>pattern.test(name)).map(([,value])=>value))];
+ return matches.length===1?matches[0]:null;
 }
 export type CatalogResearch={status:'not_requested'|'ready'|'empty'|'unavailable';sources:CatalogSource[]};
 type Row=Record<string,unknown>;

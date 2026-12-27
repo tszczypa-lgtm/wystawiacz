@@ -40,7 +40,7 @@
       if (confirmedVehicle && !value.includes("{{AUTO}}")) value += "\n\n{{AUTO}}";
       return value;
     },
-    sessionExamples(products, currentId, {rules = "", categoryId = ""} = {}) {
+    sessionExamples(products, currentId, {rules = "", categoryId = "", trustedOnly = false} = {}) {
       const currentIndex = products.findIndex(product => product.id === currentId);
       const requested=references(rules,products.length).map(number=>number-1);
       const query=new Set(words(`${products[currentIndex]?.title || ""} ${rules}`).match(/[a-z]{3,}/g)||[]);
@@ -50,7 +50,13 @@
         + (product.allegroOfferId||product.ovokoResult ? 15 : product.descriptionManuallyEdited ? 10 : 0)
         - Math.abs(index-currentIndex)/Math.max(1,products.length)
       })).filter(row=>row.index!==currentIndex&&products[row.index].descriptionText?.trim()).sort((a,b)=>b.score-a.score||a.index-b.index);
-      const indices=[...new Set([...requested,...ranked.map(row=>row.index)])].filter(index=>index!==currentIndex&&products[index]?.descriptionText?.trim()).slice(0,8);
+      const indices=[...new Set([...requested,...ranked.map(row=>row.index)])].filter(index=>{
+        const product=products[index];
+        if(index===currentIndex||!product?.descriptionText?.trim())return false;
+        if(!trustedOnly||requested.includes(index))return true;
+        const generated=product.betaAIApplied?.description===product.descriptionText;
+        return product.descriptionText!=="{{TYTUL}}\n\nCzesc uzywana. Stan do sprawdzenia.\n\n{{AUTO}}"&&(!generated||product.allegroOfferId||product.ovokoResult?.done||product.descriptionManuallyEdited);
+      }).slice(0,8);
       return indices.filter(index => index >= 0 && index < products.length && index !== currentIndex)
         .sort((a, b) => a - b).map(index => {
           const product = products[index];

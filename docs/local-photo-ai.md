@@ -312,6 +312,30 @@ zwiekszane przez spekulacyjne zapytania. Status rozroznia OCR, tekst i limit.
 
 ## Weryfikacja implementacji
 
+Lokalny opis sprzedazy skladamy z walidowanych pol: nazwa, marka/model,
+pelny numer, doslowny stan z komentarza lub zatwierdzonej pamieci i dodatkowe
+oznaczenia czesci. Nie przenosimy swobodnego opisu modelu, ceny/rocznika
+cudzej oferty, zrodel web-N ani komentarzy diagnostycznych do aukcji.
+Nazwy popularnych podzespolow normalizujemy po tresci dokladnego zrodla;
+zbieznosc kodu z produktem pozamotoryzacyjnym nie dowodzi nazwy czesci.
+Surowy OCR nie jest zmieniany. Daty, napiecia i wieloslowne serie pozostaja
+w odczycie, ale nie sa dopisywane hurtem do opisu jako dodatkowe numery.
+Naglowek i jego pogrubienie odwzorowuja wzorzec wlasnej aukcji; niezatwierdzone
+automatyczne opisy lokalne nie sa wzorcami nastepnych pozycji.
+
+Dobor kategorii lokalnego AI uzywa nazwy podzespolu, synonimu i tytulu bez
+OEM, sprawdza sciezke czesci samochodowych / car audio i buforuje udane
+dopasowania. Nie wymysla ID kategorii. Nieudany odczyt parametrow lub druga
+analiza nie usuwa juz dopasowanej kategorii; zachowujemy konkretny komunikat
+bledu. Reczne kategorie pozostaja chronione. Dodatkowy filtr Ovoko dla
+lokalnego modelu odrzuca m.in. turbine dla keyless i zaplon dla kamery;
+standardowy formularz nie korzysta z tego filtra.
+
+Regresje tresci i kategorii: `test-local-listing-trial.mjs`,
+`test-local-listing-categories.mjs`, `test-local-listing-trial-browser.mjs`.
+Testy opieraja sie na zanonimizowanych przypadkach, nie pobieraja platnych
+wynikow wyszukiwarki i nie publikuja ofert.
+
 Testy `test-local-photo-ai.mjs`, `test-local-photo-ai-browser.mjs` oraz
 `test-local-photo-ai-db.mjs` obejmuja walidacje, konta, tokeny, leasing,
 odlaczenie, TTL, kolejke, brak fallbacku i oddzielenie cache providerow.
