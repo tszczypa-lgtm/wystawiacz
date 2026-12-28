@@ -17,11 +17,13 @@
   el("betaCancelAI").textContent = "Przerwij";
   comment.querySelector(".beta-comment-row").append(el("betaSuggest"), el("betaCancelAI"));
   const batchButton=document.createElement("button");batchButton.id="betaSuggestSelected";batchButton.type="button";batchButton.textContent="Wype\u0142nij AI zaznaczone";
+  const recheckButton=document.createElement('button');recheckButton.id='betaRecheckSelected';recheckButton.type='button';recheckButton.textContent='Sprawdź ponownie zaznaczone';recheckButton.title='Ponawia analizę także gotowych aukcji. Poprawia pola automatyczne, chroni ręczne zmiany i nie publikuje.';
   const batchCancel=document.createElement("button");batchCancel.id="betaCancelBatch";batchCancel.type="button";batchCancel.textContent="Przerwij AI";batchCancel.hidden=true;
   const batchStatus=document.createElement("small");batchStatus.id="betaBatchStatus";batchStatus.setAttribute("role","status");
   renderBatchToolbar();
-  el("publishSelectedProducts").before(batchButton,batchCancel,batchStatus);
+  el("publishSelectedProducts").before(batchButton,recheckButton,batchCancel,batchStatus);
   batchButton.onclick=()=>void window.BetaWorkflow.fillSelected();batchCancel.onclick=()=>window.BetaWorkflow.cancelAI();
+  recheckButton.onclick=()=>void window.BetaWorkflow.fillSelected({recheck:true});
   try { el("betaConsent").checked=window.BetaStorage.getItem("ai-processing-consent")==="true"; } catch {}
   el("betaConsent").addEventListener("change",()=>window.BetaStorage.setItem("ai-processing-consent",String(el("betaConsent").checked)));
   document.querySelector(".photos-card .card-heading").after(comment);

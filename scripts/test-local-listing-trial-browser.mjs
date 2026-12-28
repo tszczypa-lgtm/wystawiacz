@@ -5,6 +5,7 @@ import {pathToFileURL} from 'node:url';
 const root=new URL('../public/',import.meta.url),calls=[],errors=[];
 let textOnline=true,textEnabled=true,parallelism=1,parallelBusy=false;
 let categoryMode='',categoryJobs=0;
+let acceptDialogs=true;
 let result={catalogVerified:false,provider:'local-trial',proposal:{title:'Sterownik silnika 169102698R',partName:'Sterownik silnika',partNumber:'169102698R',description:'Dodatkowe oznaczenie Bosch: 0261 S16 707',additionalNumbers:['0261 S16 707'],pricePLN:null,conditionNotes:null,side:null,location:null,vehicleId:null,categoryId:null,parameters:[],evidence:[],warnings:['PROBA bez katalogu'],questions:[]}};
 const server=createServer(async(req,res)=>{
  const path=new URL(req.url,'http://fixture').pathname;let body='';for await(const chunk of req)body+=chunk;
@@ -36,7 +37,7 @@ const server=createServer(async(req,res)=>{
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href),browser=await chromium.launch({channel:'chrome',headless:true});
 try{
- const page=await browser.newPage();page.on('pageerror',error=>errors.push(error.message));page.on('dialog',dialog=>dialog.accept());
+ const page=await browser.newPage();page.on('pageerror',error=>errors.push(error.message));page.on('dialog',dialog=>acceptDialogs?dialog.accept():dialog.dismiss());
  await page.goto(`http://127.0.0.1:${server.address().port}/wystawiacz-beta/index.html#owner=00000000-0000-0000-0000-000000000001&release=1&mode=phone`);await page.waitForFunction(()=>window.BetaWorkflow?.canEdit());
  await page.evaluate(()=>{
   for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
@@ -84,6 +85,29 @@ try{
  await page.waitForFunction(()=>state.products[1].enteredPartNumber==='169102698R'&&/uzupelniono/.test(state.products[1].betaAIResult));
  await page.waitForFunction(()=>document.getElementById('betaCancelAI').disabled);
  assert.equal(calls.some(call=>/\/(suggest|ocr|select-number|transcribe)$/.test(call.path)),false,'Normal and batch local routes never call OpenAI');
+ const draftPosts=()=>calls.filter(call=>call.path.endsWith('/draft/job')&&call.method==='POST');
+ await page.evaluate(()=>{
+  selectedProductIds.clear();for(const product of state.products)selectedProductIds.add(product.id);
+  const photoNames=state.products[0].photoNames;
+  state.products.push({...getFormProduct('published'),id:'published',allegroOfferId:'100999',title:'Juz wystawiona',photoNames});selectedProductIds.add('published');
+  state.products.push({...getFormProduct('not-selected'),id:'not-selected',title:'Czesc 99',photoNames});BetaWorkflow.refresh();
+ });
+ const beforeRecheck=draftPosts().length;
+ await page.locator('#betaSuggestSelected').click();
+ assert.match(await page.locator('#betaBatchStatus').textContent(),/Gotowe pominiete: 2/);
+ assert.equal(draftPosts().length,beforeRecheck,'Normal bulk fill skips completed items');
+ acceptDialogs=false;await page.locator('#betaRecheckSelected').click();acceptDialogs=true;
+ assert.equal(draftPosts().length,beforeRecheck,'Cancelling recheck does not enqueue anything');
+ await page.locator('#betaRecheckSelected').click();
+ assert.match(await page.locator('#betaBatchStatus').textContent(),/Ponowne sprawdzenie.*Dodano do kolejki: 2/);
+ await page.waitForFunction(()=>document.getElementById('betaCancelAI').disabled);
+ assert.equal(draftPosts().length,beforeRecheck+2,'Only selected unpublished items rechecked');
+ assert.deepEqual(await page.evaluate(()=>state.products.slice(0,2).map(p=>p.price)),['900','900'],'Recheck preserves manual prices');
+ const afterRecheck=draftPosts().length;
+ await page.locator('#betaSuggestSelected').click();
+ assert.match(await page.locator('#betaBatchStatus').textContent(),/Gotowe pominiete: 2/);
+ assert.equal(draftPosts().length,afterRecheck,'One-off recheck never disables normal ready-item skipping');
+ await page.evaluate(()=>{state.products=state.products.filter(p=>!['published','not-selected'].includes(p.id));selectedProductIds.clear();selectedProductIds.add('normal-2');BetaWorkflow.refresh();});
  result={...result,proposal:{...result.proposal,title:'Sterownik poduszek 98221SG230',partName:'Sterownik poduszek',partNumber:'98221SG230',description:'Sterownik poduszek. Oznaczenie 150800-3650.'}};
  await page.evaluate(()=>{
   const p=state.products[0];p.enteredPartNumber='150800';p.title='150800 - Czesc uzywana';p.descriptionText='Czesc uzywana. Stan do sprawdzenia.';p.betaAIApplied={number:p.enteredPartNumber,title:p.title,description:p.descriptionText};

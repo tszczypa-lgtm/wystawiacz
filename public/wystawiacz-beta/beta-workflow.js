@@ -146,6 +146,10 @@
     el("betaUseWeb").disabled = el("betaFillEmpty").disabled = el("betaConsent").disabled = el("betaSkipCodePhotos").disabled = pending || Boolean(batch);
     el("betaModeStandard").disabled = el("betaModeAI").disabled = el("betaModeAssistant").disabled = recording || pending || Boolean(batch) || Boolean(qrControl?.busy);
     if (el("betaSuggestSelected")) el("betaSuggestSelected").disabled = !aiAvailable || !ready || recording || pending || Boolean(batch) || (!window.BetaRelease&&backgroundPumping) || Boolean(qrControl?.busy) || !state.products.some(p => selectedProductIds.has(p.id));
+    if(el('betaRecheckSelected')){
+      el('betaRecheckSelected').hidden=!(window.BetaRelease||localFull);
+      el('betaRecheckSelected').disabled=el('betaSuggestSelected').disabled;
+    }
     if (el("betaCancelBatch")) el("betaCancelBatch").hidden = !batch&&!backgroundPumping;
     document.querySelectorAll(".details-card,#summaryCard,#photoBrowser,#photoBrowserEmpty,#folderSummary").forEach(node=>{node.inert=Boolean(batch)||rolling;});
     document.querySelectorAll("#productList [data-select-product-id]").forEach(input => { input.disabled = Boolean(batch) || batchPublishing || publishingProducts.has(input.dataset.selectProductId); });
@@ -882,23 +886,25 @@
       }
     });
   });
-  async function fillSelected() {
+  async function fillSelected(options={}) {
+    const recheck=options.recheck===true;
     if(window.BetaRelease||localFullSelected()){
       if(!writable()||!aiAvailable)return;
       if(!localFullSelected()&&!el("betaConsent").checked){status("Zaznacz zgode w Opcjach AI.",true);document.dispatchEvent(new Event("wystawiacz-ai-options"));return;}
       if(activeProductId)saveActiveProductDraft();
       const selected=state.products.filter(product=>selectedProductIds.has(product.id));
+      if(recheck&&(!selected.length||!confirm('Sprawdzic ponownie zaznaczone aukcje, takze juz uzupelnione? AI moze poprawic puste i automatyczne pola. Reczne zmiany i wystawione aukcje pozostana chronione. Niczego nie publikujemy.')))return;
       let imagesAllowed=window.BetaStorage.getItem(photoConsentKey())==="true";
       if(!imagesAllowed&&selected.some(product=>product.photoNames?.some(name=>state.localPhotosByName.get(name)?.file))){imagesAllowed=confirm(photoConsentMessage());if(imagesAllowed)window.BetaStorage.setItem(photoConsentKey(),"true");}
       let done=0,skipped=0,added=0;
       for(const product of selected){
         if(product.allegroOfferId||product.ovokoResult?.done||product.ovokoNativeStarted||publishingProducts.has(product.id)||queuedAI(product.id)){skipped++;continue;}
         const unverifiedAuto=product.betaNumberChoice&&product.betaNumberChoice.verifiedOEM!==true&&product.betaAIApplied?.number===product.enteredPartNumber;
-        if(!product.betaNumberNeedsOEMReview&&!unverifiedAuto&&product.betaAIProposal&&product.betaAIProposalComment===product.betaComment&&!product.betaAIJob&&/gotowe|uzupelniono/.test(product.betaAIResult||"")&&!/^Czesc \d+/i.test(product.title||"")){done++;continue;}
+        if(!recheck&&!product.betaNumberNeedsOEMReview&&!unverifiedAuto&&product.betaAIProposal&&product.betaAIProposalComment===product.betaComment&&!product.betaAIJob&&/gotowe|uzupelniono/.test(product.betaAIResult||"")&&!/^Czesc \d+/i.test(product.title||"")){done++;continue;}
         if(!product.betaComment?.trim()&&!product.enteredPartNumber&&!product.photoNames?.some(name=>state.localPhotosByName.get(name)?.file)){skipped++;continue;}
         const before=backgroundQueue.length;enqueueBackgroundAI(product,{defer:true,imagesAllowed});if(backgroundQueue.length>before)added++;else skipped++;
       }
-      if(el("betaBatchStatus"))el("betaBatchStatus").textContent=`Dodano do kolejki: ${added}. Gotowe pominiete: ${done}. Pozostale pominiete: ${skipped}. Mozesz pracowac dalej.`;
+      if(el("betaBatchStatus"))el("betaBatchStatus").textContent=`${recheck?'Ponowne sprawdzenie. ':''}Dodano do kolejki: ${added}. Gotowe pominiete: ${done}. Pozostale pominiete: ${skipped}. Mozesz pracowac dalej.`;
       renderProducts();schedule();void pumpBackgroundAI();return;
     }
     if (!writable() || !aiAvailable || backgroundPumping) return;
